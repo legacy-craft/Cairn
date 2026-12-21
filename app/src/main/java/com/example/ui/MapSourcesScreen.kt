@@ -22,12 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -150,7 +146,7 @@ fun MapSourcesScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = if (source.sourceType == SourceType.WMS) Icons.Outlined.Layers else Icons.Outlined.Map,
+                            imageVector = if (source.sourceType == SourceType.WMS) CairnIcons.Layers else CairnIcons.Map,
                             contentDescription = null,
                             tint = if (source.sourceType == SourceType.WMS) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp)
@@ -277,7 +273,7 @@ fun MapSourcesScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(CairnIcons.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.maps_clear_all_auto))
                     }
@@ -420,7 +416,7 @@ private fun AddEditMapSourceDialog(
                         if (wmsLoading) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(CairnIcons.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.maps_get_capabilities))

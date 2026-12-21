@@ -35,26 +35,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AddComment
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.AltRoute
-import androidx.compose.material.icons.outlined.BatteryAlert
-import androidx.compose.material.icons.outlined.BatterySaver
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Compare
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.MyLocation
-import androidx.compose.material.icons.outlined.Navigation
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -282,7 +264,7 @@ fun RecordMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) Icons.Outlined.CloudOff else Icons.Outlined.Wifi,
+                        imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) CairnIcons.CloudOff else CairnIcons.Wifi,
                         contentDescription = stringResource(R.string.cd_map_mode),
                         tint = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else GlacierTeal,
                         modifier = Modifier.size(16.dp)
@@ -311,7 +293,7 @@ fun RecordMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = if (isBatteryExempt) Icons.Outlined.BatterySaver else Icons.Outlined.BatteryAlert,
+                        imageVector = if (isBatteryExempt) CairnIcons.BatterySaver else CairnIcons.BatteryAlert,
                         contentDescription = stringResource(R.string.cd_battery),
                         tint = if (isBatteryExempt) GlacierTeal else AlpineOrange,
                         modifier = Modifier.size(16.dp)
@@ -342,7 +324,7 @@ fun RecordMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CloudDownload,
+                        imageVector = CairnIcons.CloudDownload,
                         contentDescription = stringResource(R.string.cd_download_area),
                         tint = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
@@ -374,7 +356,7 @@ fun RecordMapScreen(
                     modifier = Modifier.testTag("record_camera_mode_toggle")
                 ) {
                     Icon(
-                        imageVector = if (isPov) Icons.Outlined.Navigation else Icons.Outlined.Explore,
+                        imageVector = if (isPov) CairnIcons.Navigation else CairnIcons.Explore,
                         contentDescription = stringResource(if (isPov) R.string.cd_pov_active else R.string.cd_north_active),
                         tint = if (isPov) Color(0xFF190801) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -402,7 +384,7 @@ fun RecordMapScreen(
                     onClick = { viewModel.updateCamera(lat, lon, zoom - 1f) },
                     modifier = Modifier.testTag("zoom_out_button")
                 ) {
-                    Icon(Icons.Outlined.Remove, contentDescription = stringResource(R.string.cd_zoom_out), modifier = Modifier.size(20.dp))
+                    Icon(CairnIcons.Remove, contentDescription = stringResource(R.string.cd_zoom_out), modifier = Modifier.size(20.dp))
                 }
             }
             Surface(
@@ -415,7 +397,7 @@ fun RecordMapScreen(
                     modifier = Modifier.testTag("ghost_tracks_toggle")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AltRoute,
+                        imageVector = CairnIcons.AltRoute,
                         contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
                         tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -433,7 +415,7 @@ fun RecordMapScreen(
                         modifier = Modifier.testTag("quick_field_note_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AddComment,
+                            imageVector = CairnIcons.AddComment,
                             contentDescription = stringResource(R.string.cd_quick_note),
                             tint = Color(0xFF1A1302),
                             modifier = Modifier.size(20.dp)
@@ -451,7 +433,7 @@ fun RecordMapScreen(
                     modifier = Modifier.testTag("recenter_gps_button")
                 ) {
                     Icon(
-                        Icons.Outlined.MyLocation,
+                        CairnIcons.MyLocation,
                         contentDescription = stringResource(R.string.cd_recenter_gps),
                         tint = if (rec.hasGpsLock) GlacierTeal else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -512,7 +494,7 @@ fun RecordMapScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Flag,
+                            imageVector = CairnIcons.Flag,
                             contentDescription = null,
                             tint = SummitGold,
                             modifier = Modifier.size(20.dp)
@@ -615,7 +597,7 @@ fun RecordMapScreen(
                                 onClick = { viewModel.setBlendMode(mode) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (mode == LayerBlendMode.CURTAIN) Icons.Outlined.Compare else Icons.Outlined.Layers,
+                                        imageVector = if (mode == LayerBlendMode.CURTAIN) CairnIcons.Compare else CairnIcons.Layers,
                                         contentDescription = null,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -867,7 +849,7 @@ fun RecordMapScreen(
                             .fillMaxWidth()
                             .testTag("field_note_pick_photo_button")
                     ) {
-                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(CairnIcons.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(if (pickedPhotoUri != null) R.string.dialog_note_change_photo else R.string.dialog_note_pick_photo))
                     }
@@ -936,7 +918,7 @@ private fun RecordingControlDeck(
                         onClick = { onSelectProfile(profile) },
                         label = { Text(stringResource(L10n.activityShortRes(profile)), style = MaterialTheme.typography.labelLarge) },
                         leadingIcon = if (profile == ActivityProfile.CUSTOM) {
-                            { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                            { Icon(CairnIcons.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) }
                         } else null,
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = AlpineOrange.copy(alpha = 0.22f),
@@ -1008,7 +990,7 @@ private fun RecordingControlDeck(
                                 .testTag("pause_resume_button")
                         ) {
                             Icon(
-                                if (recPhase == RecordingPhase.RECORDING) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                if (recPhase == RecordingPhase.RECORDING) CairnIcons.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = null,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1030,7 +1012,7 @@ private fun RecordingControlDeck(
                                 .height(54.dp)
                                 .testTag("stop_recording_button")
                         ) {
-                            Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Icon(CairnIcons.Stop, contentDescription = null, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.record_stop_btn), fontWeight = FontWeight.Bold)
                         }
@@ -1163,7 +1145,7 @@ private fun DownloadAreaCard(
                         .fillMaxWidth()
                         .height(48.dp)
                 ) {
-                    Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(CairnIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         stringResource(if (estimatedTiles > 4000) R.string.dl_too_many else R.string.dl_start),

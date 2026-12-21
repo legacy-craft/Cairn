@@ -23,10 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Terrain
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -128,7 +125,7 @@ fun TracksScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.testTag("import_gpx_button")
                 ) {
-                    Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(CairnIcons.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.tracks_import_gpx), fontWeight = FontWeight.Bold)
                 }
@@ -188,7 +185,7 @@ fun TracksScreen(
                                         .weight(1f)
                                         .testTag("load_demo_track_button")
                                 ) {
-                                    Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(CairnIcons.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
                                 }
@@ -322,7 +319,7 @@ private fun TrackCard(
                         .height(44.dp)
                         .testTag("open_video_button")
                 ) {
-                    Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold)
                 }

@@ -82,7 +82,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build APK (release if signing secrets exist, otherwise debug)
+      - name: Build shrunk Release APK
         id: build_apk
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -91,27 +91,41 @@ jobs:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           SAFE_TAG="${TAG_NAME//[^a-zA-Z0-9._-]/_}"
+          if [[ "$TAG_NAME" == v* ]]; then
+            APP_VERSION="${TAG_NAME#v}"
+          else
+            APP_VERSION="0.1-${SAFE_TAG}"
+          fi
           mkdir -p dist-apk
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             export KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
             printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
-            ./gradlew :app:assembleRelease --no-daemon --stacktrace
-            APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-            cp "$APK_SRC" "dist-apk/cairn-${SAFE_TAG}.apk"
-            echo "variant=release" >> "$GITHUB_OUTPUT"
           else
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
-            APK_SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-            cp "$APK_SRC" "dist-apk/cairn-${SAFE_TAG}.apk"
-            echo "variant=debug" >> "$GITHUB_OUTPUT"
+            export KEYSTORE_PATH="$RUNNER_TEMP/ci-release.jks"
+            rm -f "$KEYSTORE_PATH"
+            keytool -importkeystore -noprompt \
+              -srckeystore debug.keystore \
+              -destkeystore "$KEYSTORE_PATH" \
+              -srcstorepass android \
+              -deststorepass android \
+              -srcalias androiddebugkey \
+              -destalias upload \
+              -srckeypass android \
+              -destkeypass android
+            export STORE_PASSWORD="android"
+            export KEY_PASSWORD="android"
           fi
+          ./gradlew :app:assembleRelease -PversionNameOverride="$APP_VERSION" --no-daemon --stacktrace
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_SRC" "dist-apk/cairn-${SAFE_TAG}.apk"
           echo "apk_path=dist-apk/cairn-${SAFE_TAG}.apk" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=cairn-${SAFE_TAG}" >> "$GITHUB_OUTPUT"
           ls -lh dist-apk/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cairn-apk-${{ steps.build_apk.outputs.variant }}
+          name: ${{ steps.build_apk.outputs.artifact_name }}
           path: ${{ steps.build_apk.outputs.apk_path }}
           retention-days: 30
 

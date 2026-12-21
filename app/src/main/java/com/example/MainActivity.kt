@@ -14,15 +14,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MovieCreation
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.MovieCreation
-import androidx.compose.material.icons.outlined.MyLocation
-import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -46,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.L10n
 import com.example.ui.AppTab
+import com.example.ui.CairnIcons
 import com.example.ui.MapSourcesScreen
 import com.example.ui.RecordMapScreen
 import com.example.ui.SentieroViewModel
@@ -175,8 +167,8 @@ private fun ActiveTabContent(
 }
 
 private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
-    AppTab.RECORD -> if (selected) Icons.Filled.MyLocation else Icons.Outlined.MyLocation
-    AppTab.TRACKS -> if (selected) Icons.Filled.Route else Icons.Outlined.Route
-    AppTab.VIDEO -> if (selected) Icons.Filled.MovieCreation else Icons.Outlined.MovieCreation
-    AppTab.MAPS -> if (selected) Icons.Filled.Layers else Icons.Outlined.Layers
+    AppTab.RECORD -> if (selected) CairnIcons.FilledMyLocation else CairnIcons.MyLocation
+    AppTab.TRACKS -> if (selected) CairnIcons.FilledRoute else CairnIcons.Route
+    AppTab.VIDEO -> if (selected) CairnIcons.FilledMovieCreation else CairnIcons.MovieCreation
+    AppTab.MAPS -> if (selected) CairnIcons.FilledLayers else CairnIcons.Layers
 }

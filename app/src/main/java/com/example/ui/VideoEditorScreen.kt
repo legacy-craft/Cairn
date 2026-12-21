@@ -30,25 +30,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.ArrowDownward
-import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Comment
-import androidx.compose.material.icons.outlined.Compare
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.Landscape
-import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.MovieCreation
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Navigation
-import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Terrain
-import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -79,6 +64,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -92,7 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.audio.LiveSoundtrackPlayer
 import com.example.data.CameraOrientationMode
@@ -257,7 +242,7 @@ fun VideoEditorScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(CairnIcons.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
                                 }
@@ -282,7 +267,7 @@ fun VideoEditorScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            Icon(Icons.Outlined.MovieCreation, contentDescription = stringResource(R.string.action_open), tint = MaterialTheme.colorScheme.primary)
+                                            Icon(CairnIcons.MovieCreation, contentDescription = stringResource(R.string.action_open), tint = MaterialTheme.colorScheme.primary)
                                         }
                                     }
                                 }
@@ -376,7 +361,7 @@ fun VideoEditorScreen(
                                     modifier = Modifier.testTag("preview_play_pause_button")
                                 ) {
                                     Icon(
-                                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        imageVector = if (isPlaying) CairnIcons.Pause else Icons.Outlined.PlayArrow,
                                         contentDescription = stringResource(if (isPlaying) R.string.record_pause_btn else R.string.record_resume_btn),
                                         tint = MaterialTheme.colorScheme.primary
                                     )
@@ -499,7 +484,7 @@ fun VideoEditorScreen(
                                 onClick = { viewModel.updateVideoConfig { it.copy(cameraMode = mode) } },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (mode == CameraOrientationMode.POV) Icons.Outlined.Navigation else Icons.Outlined.Explore,
+                                        imageVector = if (mode == CameraOrientationMode.POV) CairnIcons.Navigation else CairnIcons.Explore,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -578,7 +563,7 @@ fun VideoEditorScreen(
 
             // 3. Privacy Trim
             item {
-                EditorSectionCard(stringResource(R.string.video_privacy_section), Icons.Outlined.Shield) {
+                EditorSectionCard(stringResource(R.string.video_privacy_section), CairnIcons.Shield) {
                     val presets = listOf(0f, 300f, 500f, 1000f)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(presets) { meters ->
@@ -642,7 +627,7 @@ fun VideoEditorScreen(
                                 onClick = { viewModel.updateVideoConfig { it.copy(blendMode = mode) } },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (mode == LayerBlendMode.CURTAIN) Icons.Outlined.Compare else Icons.Outlined.Layers,
+                                        imageVector = if (mode == LayerBlendMode.CURTAIN) CairnIcons.Compare else CairnIcons.Layers,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -770,7 +755,7 @@ fun VideoEditorScreen(
                             .fillMaxWidth()
                             .testTag("pick_photos_button")
                     ) {
-                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(CairnIcons.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             stringResource(
@@ -869,15 +854,31 @@ fun VideoEditorScreen(
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            if (pin.uriString.isNotBlank()) {
-                                                AsyncImage(
-                                                    model = Uri.parse(pin.uriString),
+                                            val thumbBmp = previewPhotos[pin.id]
+                                            if (thumbBmp != null) {
+                                                Image(
+                                                    bitmap = thumbBmp.asImageBitmap(),
                                                     contentDescription = pin.fileName,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier
                                                         .size(54.dp)
                                                         .clip(RoundedCornerShape(10.dp))
                                                 )
+                                            } else if (pin.uriString.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                                    modifier = Modifier.size(54.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = CairnIcons.AddPhotoAlternate,
+                                                            contentDescription = pin.fileName,
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                            modifier = Modifier.size(22.dp)
+                                                        )
+                                                    }
+                                                }
                                             } else {
                                                 Surface(
                                                     shape = RoundedCornerShape(10.dp),
@@ -886,7 +887,7 @@ fun VideoEditorScreen(
                                                 ) {
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(
-                                                            imageVector = Icons.Outlined.Comment,
+                                                            imageVector = CairnIcons.Comment,
                                                             contentDescription = stringResource(R.string.source_match_field_note),
                                                             tint = MaterialTheme.colorScheme.tertiary,
                                                             modifier = Modifier.size(24.dp)
@@ -908,10 +909,10 @@ fun VideoEditorScreen(
                                                 )
                                             }
                                             IconButton(onClick = { viewModel.movePhotoPin(realIdx, -1) }) {
-                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Icon(CairnIcons.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { viewModel.movePhotoPin(realIdx, 1) }) {
-                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Icon(CairnIcons.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { viewModel.removePhotoPin(pin.id) }) {
                                                 Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(18.dp))
@@ -943,7 +944,7 @@ fun VideoEditorScreen(
                                                 FilterChip(
                                                     selected = false,
                                                     onClick = { viewModel.pinPhotoToPeak(pin.id) },
-                                                    leadingIcon = { Icon(Icons.Outlined.Landscape, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                    leadingIcon = { Icon(CairnIcons.Landscape, contentDescription = null, modifier = Modifier.size(15.dp)) },
                                                     label = { Text(stringResource(R.string.video_photo_peak_btn)) }
                                                 )
                                             }
@@ -968,7 +969,7 @@ fun VideoEditorScreen(
 
             // 5.5. Background Soundtrack Selector (0 KB procedural synth)
             item {
-                EditorSectionCard(stringResource(R.string.video_soundtrack_section), Icons.Outlined.MusicNote) {
+                EditorSectionCard(stringResource(R.string.video_soundtrack_section), CairnIcons.MusicNote) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(VideoSoundtrack.entries) { st ->
                             val selected = config.soundtrack == st
@@ -977,7 +978,7 @@ fun VideoEditorScreen(
                                 onClick = { viewModel.updateVideoConfig { it.copy(soundtrack = st) } },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = if (st == VideoSoundtrack.NONE) Icons.Outlined.VolumeOff else Icons.Outlined.MusicNote,
+                                        imageVector = if (st == VideoSoundtrack.NONE) CairnIcons.VolumeOff else CairnIcons.MusicNote,
                                         contentDescription = null,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -1139,7 +1140,7 @@ fun VideoEditorScreen(
                                 .height(54.dp)
                                 .testTag("export_mp4_button")
                         ) {
-                            Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 stringResource(R.string.video_export_btn, config.format.width, config.format.height),
