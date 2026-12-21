@@ -42,11 +42,6 @@ enum class PhotoAddMode(val label: String) {
     MANUAL("Manuale")
 }
 
-enum class LayerBlendMode(val label: String) {
-    FADE("Dissolvenza"),
-    CURTAIN("Tendina")
-}
-
 enum class RouteColorMode(val label: String) {
     SOLID("Tinta unita"),
     ELEVATION("Quota"),
@@ -60,11 +55,31 @@ enum class ActivityProfile(
     val defaultIntervalSec: Int,
     val defaultMinDistanceM: Int
 ) {
-    HIKE("Cammino / Trekking", "Trekking", 5, 8),
-    RUN("Corsa / Trail", "Trail", 2, 5),
-    BIKE("Bici / MTB", "MTB", 1, 6),
-    DRIVE("Auto / Moto", "Moto", 1, 12),
-    CUSTOM("Personalizzato", "Custom", 3, 8)
+    HIKE("Trekking", "Trekking", 3, 6),
+    BIKE("Bike", "Bike", 1, 6),
+    MOTO("Moto", "Moto", 1, 12),
+    DRIVE("Auto", "Auto", 2, 25),
+    CUSTOM("Personalizzato", "Custom", 3, 8);
+
+    companion object {
+        fun fromStored(raw: String?): ActivityProfile = when (raw) {
+            "RUN" -> HIKE
+            else -> runCatching { valueOf(raw ?: HIKE.name) }.getOrDefault(HIKE)
+        }
+    }
+}
+
+enum class ViewpointCategory {
+    PANORAMA,
+    PEAK,
+    WATER,
+    SHELTER,
+    PARKING;
+
+    companion object {
+        fun fromStored(raw: String?): ViewpointCategory =
+            runCatching { valueOf(raw ?: PANORAMA.name) }.getOrDefault(PANORAMA)
+    }
 }
 
 enum class VideoAspectFormat(
@@ -130,15 +145,10 @@ data class VideoExportConfig(
     val fps: Int = 30,
     val trimMeters: Float = 0f,
     val cameraMode: CameraOrientationMode = CameraOrientationMode.NORTH_UP,
-    val blendMode: LayerBlendMode = LayerBlendMode.FADE,
     val animateOverlayOpacity: Boolean = false,
     val overlayOpacityStart: Float = 0.45f,
     val overlayOpacityEnd: Float = 0.85f,
     val staticOverlayOpacity: Float = 0.55f,
-    val curtainPosition: Float = 0.5f,
-    val animateCurtain: Boolean = true,
-    val curtainStart: Float = 0.15f,
-    val curtainEnd: Float = 0.85f,
     val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION,
     val pauseAtPhotos: Boolean = true,
     val pauseAtPeak: Boolean = true,
@@ -156,7 +166,12 @@ data class VideoLabels(
     val maxAlt: String = "MAX ELEV.",
     val maxSpeed: String = "MAX SPEED",
     val durationFmt: String = "DURATION %s",
-    val privacyFmt: String = "PRIVACY ±%dm"
+    val privacyFmt: String = "PRIVACY ±%dm",
+    val start: String = "START",
+    val avgSpeed: String = "AVG SPEED",
+    val time: String = "TIME",
+    val photo: String = "PHOTO",
+    val summit: String = "SUMMIT"
 )
 
 data class SourceCacheUsage(
@@ -170,7 +185,15 @@ data class SourceCacheUsage(
 
 data class WmsLayerInfo(
     val name: String,
-    val title: String
+    val title: String,
+    val abstractText: String = ""
+)
+
+data class WmsCapabilitiesResult(
+    val layers: List<WmsLayerInfo> = emptyList(),
+    val suggestedGetMapUrl: String? = null,
+    val serviceTitle: String = "",
+    val supportedFormats: List<String> = emptyList()
 )
 
 data class DownloadAreaProgress(
@@ -182,4 +205,10 @@ data class DownloadAreaProgress(
     val sourceName: String = "",
     val completed: Boolean = false,
     val cancelled: Boolean = false
+)
+
+data class MeasuredPoint(
+    val lat: Double,
+    val lon: Double,
+    val label: String = ""
 )

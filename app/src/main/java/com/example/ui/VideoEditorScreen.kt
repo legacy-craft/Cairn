@@ -83,7 +83,6 @@ import com.example.audio.LiveSoundtrackPlayer
 import com.example.data.CameraOrientationMode
 import com.example.data.GeoUtils
 import com.example.data.L10n
-import com.example.data.LayerBlendMode
 import com.example.data.PhotoAddMode
 import com.example.data.PhotoPlacementFilter
 import com.example.data.RouteColorMode
@@ -619,97 +618,36 @@ fun VideoEditorScreen(
                             )
                         }
                     }
-                    Text(stringResource(R.string.video_blend_mode_label), style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LayerBlendMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = config.blendMode == mode,
-                                onClick = { viewModel.updateVideoConfig { it.copy(blendMode = mode) } },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (mode == LayerBlendMode.CURTAIN) CairnIcons.Compare else CairnIcons.Layers,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                label = { Text(stringResource(L10n.blendModeLabelRes(mode))) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier.testTag("video_blend_${mode.name.lowercase()}")
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(stringResource(R.string.video_fade_animate), style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = config.animateOverlayOpacity,
+                            onCheckedChange = { checked ->
+                                viewModel.updateVideoConfig { it.copy(animateOverlayOpacity = checked) }
+                            }
+                        )
                     }
-
-                    if (config.blendMode == LayerBlendMode.CURTAIN) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(stringResource(R.string.video_curtain_animate), style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = config.animateCurtain,
-                                onCheckedChange = { checked ->
-                                    viewModel.updateVideoConfig { it.copy(animateCurtain = checked) }
-                                }
-                            )
-                        }
-                        if (config.animateCurtain) {
-                            Text(stringResource(R.string.video_curtain_start, (config.curtainStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.curtainStart,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainStart = v) } },
-                                valueRange = 0.05f..0.95f
-                            )
-                            Text(stringResource(R.string.video_curtain_end, (config.curtainEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.curtainEnd,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainEnd = v) } },
-                                valueRange = 0.05f..0.95f
-                            )
-                        } else {
-                            Text(stringResource(R.string.video_curtain_static, (config.curtainPosition * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.curtainPosition,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainPosition = v) } },
-                                valueRange = 0.05f..0.95f
-                            )
-                        }
+                    if (config.animateOverlayOpacity) {
+                        Text(stringResource(R.string.video_fade_start, (config.overlayOpacityStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.overlayOpacityStart,
+                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityStart = v) } }
+                        )
+                        Text(stringResource(R.string.video_fade_end, (config.overlayOpacityEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.overlayOpacityEnd,
+                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityEnd = v) } }
+                        )
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(stringResource(R.string.video_fade_animate), style = MaterialTheme.typography.bodyMedium)
-                            Switch(
-                                checked = config.animateOverlayOpacity,
-                                onCheckedChange = { checked ->
-                                    viewModel.updateVideoConfig { it.copy(animateOverlayOpacity = checked) }
-                                }
-                            )
-                        }
-                        if (config.animateOverlayOpacity) {
-                            Text(stringResource(R.string.video_fade_start, (config.overlayOpacityStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.overlayOpacityStart,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityStart = v) } }
-                            )
-                            Text(stringResource(R.string.video_fade_end, (config.overlayOpacityEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.overlayOpacityEnd,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityEnd = v) } }
-                            )
-                        } else {
-                            Text(stringResource(R.string.video_fade_static, (config.staticOverlayOpacity * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                            Slider(
-                                value = config.staticOverlayOpacity,
-                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(staticOverlayOpacity = v) } }
-                            )
-                        }
+                        Text(stringResource(R.string.video_fade_static, (config.staticOverlayOpacity * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.staticOverlayOpacity,
+                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(staticOverlayOpacity = v) } }
+                        )
                     }
                 }
             }

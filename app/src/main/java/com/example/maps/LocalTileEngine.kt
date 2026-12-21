@@ -17,8 +17,12 @@ import com.example.data.SourceType
 import com.example.data.TileCacheDao
 import com.example.data.TileCacheEntryEntity
 import com.example.data.TileMode
+import com.example.data.WmsCapabilitiesResult
 import com.example.data.WmsLayerInfo
 import com.example.data.WmsVersion
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+import org.w3c.dom.Node
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -408,6 +412,20 @@ class LocalTileEngine(
     }
 
     /** Builds either an XYZ tile URL or a standard WMS GetMap URL with correct axis ordering */
+    fun sanitizeWmsBaseUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val qIdx = trimmed.indexOf('?')
+        if (qIdx < 0) return trimmed.trimEnd('&', '?')
+        val hostAndPath = trimmed.substring(0, qIdx)
+        val queryStr = trimmed.substring(qIdx + 1).trimEnd('&', '?')
+        val preservedParams = queryStr.split("&").filter { param ->
+            val key = param.substringBefore("=").trim().uppercase(java.util.Locale.US)
+            key !in setOf("SERVICE", "REQUEST", "VERSION", "LAYERS", "STYLES", "FORMAT", "BBOX", "WIDTH", "HEIGHT", "CRS", "SRS", "TRANSPARENT") && key.isNotEmpty()
+        }
+        return if (preservedParams.isEmpty()) hostAndPath else "$hostAndPath?${preservedParams.joinToString("&")}"
+    }
+
+    /** Builds either an XYZ tile URL or a standard WMS GetMap URL with correct axis ordering */
     fun buildTileUrl(source: MapSourceEntity, z: Int, x: Int, y: Int): String {
         return when (source.sourceType) {
             SourceType.XYZ -> {
@@ -420,32 +438,34 @@ class LocalTileEngine(
                     .replace("{y}", y.toString())
             }
             SourceType.WMS -> {
-                val base = source.urlTemplate.trim().trimEnd('&', '?')
+                val base = sanitizeWmsBaseUrl(source.urlTemplate)
                 val sep = if (base.contains("?")) "&" else "?"
                 val ver = source.parsedWmsVersion
                 val crs = source.parsedWmsCrs
                 val crsParamKey = if (ver == WmsVersion.V1_3_0) "CRS" else "SRS"
                 val bbox = GeoUtils.formatWmsBbox(z, x, y, ver, crs)
                 val transparent = if (source.wmsTransparent && source.wmsFormat.contains("png", true)) "TRUE" else "FALSE"
+                val fmt = if (source.wmsFormat.isBlank()) "image/png" else source.wmsFormat.trim()
+                val layers = source.wmsLayers.trim()
                 "$base${sep}SERVICE=WMS&REQUEST=GetMap&VERSION=${ver.paramValue}" +
-                    "&LAYERS=${Uri.encode(source.wmsLayers)}" +
+                    "&LAYERS=$layers" +
                     "&STYLES=" +
-                    "&FORMAT=${Uri.encode(source.wmsFormat)}" +
+                    "&FORMAT=$fmt" +
                     "&TRANSPARENT=$transparent" +
                     "&WIDTH=256&HEIGHT=256" +
-                    "&$crsParamKey=${Uri.encode(crs.code)}" +
+                    "&$crsParamKey=${crs.code}" +
                     "&BBOX=$bbox"
             }
         }
     }
 
-    /** Fetches and parses WMS GetCapabilities XML to let users pick available layers */
+    /** Fetches and parses WMS GetCapabilities XML to let users pick available layers and auto-discover endpoints */
     suspend fun fetchWmsCapabilities(
         endpointUrl: String,
         version: WmsVersion
-    ): Result<List<WmsLayerInfo>> = withContext(Dispatchers.IO) {
+    ): Result<WmsCapabilitiesResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val base = endpointUrl.trim().trimEnd('&', '?')
+            val base = sanitizeWmsBaseUrl(endpointUrl)
             val sep = if (base.contains("?")) "&" else "?"
             val url = "$base${sep}SERVICE=WMS&REQUEST=GetCapabilities&VERSION=${version.paramValue}"
             val req = Request.Builder()
@@ -455,68 +475,97 @@ class LocalTileEngine(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val xmlBytes = resp.body?.bytes() ?: error("Risposta vuota")
-                parseWmsLayers(xmlBytes)
+                parseWmsCapabilities(xmlBytes)
             }
         }
     }
 
-    private fun parseWmsLayers(xmlBytes: ByteArray): List<WmsLayerInfo> {
-        val layers = mutableListOf<WmsLayerInfo>()
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    private fun parseWmsCapabilities(xmlBytes: ByteArray): WmsCapabilitiesResult {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isValidating = false
+        }
+        val builder = factory.newDocumentBuilder()
+        val doc = builder.parse(ByteArrayInputStream(xmlBytes))
 
-        var inLayer = false
-        var depth = 0
-        var layerDepth = -1
-        var curName = ""
-        var curTitle = ""
-        var curTag = ""
+        // 1. Service Title
+        var serviceTitle = ""
+        val serviceNodes = doc.getElementsByTagName("Service")
+        if (serviceNodes.length > 0) {
+            val sEl = serviceNodes.item(0) as? Element
+            val titleNode = sEl?.getElementsByTagName("Title")?.item(0)
+            serviceTitle = titleNode?.textContent?.trim().orEmpty()
+        }
 
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    depth += 1
-                    curTag = parser.name ?: ""
-                    if (curTag.equals("Layer", ignoreCase = true)) {
-                        inLayer = true
-                        layerDepth = depth
-                        curName = ""
-                        curTitle = ""
-                    }
-                }
-                XmlPullParser.TEXT -> {
-                    val text = parser.text?.trim().orEmpty()
-                    if (inLayer && text.isNotEmpty() && depth == layerDepth + 1) {
-                        when {
-                            curTag.equals("Name", ignoreCase = true) -> curName = text
-                            curTag.equals("Title", ignoreCase = true) -> curTitle = text
-                        }
-                    }
-                }
-                XmlPullParser.END_TAG -> {
-                    val tag = parser.name ?: ""
-                    if (tag.equals("Layer", ignoreCase = true) && inLayer) {
-                        if (curName.isNotBlank()) {
-                            layers.add(
-                                WmsLayerInfo(
-                                    name = curName,
-                                    title = curTitle.ifBlank { curName }
-                                )
-                            )
-                        }
-                        inLayer = false
-                        curName = ""
-                        curTitle = ""
-                    }
-                    depth -= 1
-                    curTag = ""
+        // 2. GetMap OnlineResource URL
+        var suggestedGetMapUrl: String? = null
+        val getMapNodes = doc.getElementsByTagName("GetMap")
+        if (getMapNodes.length > 0) {
+            val gmEl = getMapNodes.item(0) as? Element
+            val resNodes = gmEl?.getElementsByTagName("OnlineResource")
+            if (resNodes != null && resNodes.length > 0) {
+                val resEl = resNodes.item(0) as? Element
+                val href = resEl?.getAttribute("xlink:href")?.ifBlank { null }
+                    ?: resEl?.getAttribute("href")?.ifBlank { null }
+                if (!href.isNullOrBlank()) {
+                    suggestedGetMapUrl = href.trim()
                 }
             }
-            event = parser.next()
         }
-        return layers.distinctBy { it.name }
+
+        // 3. Supported Formats
+        val formats = mutableListOf<String>()
+        if (getMapNodes.length > 0) {
+            val gmEl = getMapNodes.item(0) as? Element
+            val fmtNodes = gmEl?.getElementsByTagName("Format")
+            if (fmtNodes != null) {
+                for (i in 0 until fmtNodes.length) {
+                    val fmt = fmtNodes.item(i)?.textContent?.trim().orEmpty()
+                    if (fmt.startsWith("image/", ignoreCase = true)) {
+                        formats.add(fmt)
+                    }
+                }
+            }
+        }
+
+        // 4. Layers (find all Layer tags, extract immediate Name, Title, Abstract)
+        val layers = mutableListOf<WmsLayerInfo>()
+        val layerNodes = doc.getElementsByTagName("Layer")
+        for (i in 0 until layerNodes.length) {
+            val node = layerNodes.item(i) as? Element ?: continue
+            var name = ""
+            var title = ""
+            var abstractText = ""
+            val children = node.childNodes
+            for (j in 0 until children.length) {
+                val child = children.item(j)
+                if (child.nodeType == Node.ELEMENT_NODE) {
+                    val el = child as Element
+                    val tagName = el.localName ?: el.tagName
+                    when {
+                        tagName.equals("Name", ignoreCase = true) -> name = el.textContent.trim()
+                        tagName.equals("Title", ignoreCase = true) -> title = el.textContent.trim()
+                        tagName.equals("Abstract", ignoreCase = true) -> abstractText = el.textContent.trim()
+                    }
+                }
+            }
+            if (name.isNotBlank()) {
+                layers.add(
+                    WmsLayerInfo(
+                        name = name,
+                        title = title.ifBlank { name },
+                        abstractText = abstractText
+                    )
+                )
+            }
+        }
+
+        return WmsCapabilitiesResult(
+            layers = layers.distinctBy { it.name },
+            suggestedGetMapUrl = suggestedGetMapUrl,
+            serviceTitle = serviceTitle,
+            supportedFormats = formats.distinct()
+        )
     }
 
     private fun fetchTileBytes(source: MapSourceEntity, z: Int, x: Int, y: Int): ByteArray? {
@@ -532,7 +581,7 @@ class LocalTileEngine(
                         val ct = resp.header("Content-Type").orEmpty()
                         if (ct.isNotEmpty() && !ct.contains("image", ignoreCase = true)) return null
                         val bytes = resp.body?.bytes() ?: return null
-                        return if (bytes.size < 100) null else bytes
+                        return if (bytes.size < 32) null else bytes
                     }
                     if (resp.code in 400..499 && resp.code != 429) return null
                 }
@@ -603,6 +652,15 @@ class LocalTileEngine(
             else -> tileCacheDao.getPathsForSourceAndTier(sourceId, tier.name)
         }
         paths.forEach { File(it).delete() }
+        val safeSource = sourceId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        when (tier) {
+            CacheTier.AUTO -> File(autoRootDir, safeSource).deleteRecursively()
+            CacheTier.MANUAL -> File(manualRootDir, safeSource).deleteRecursively()
+            null -> {
+                File(autoRootDir, safeSource).deleteRecursively()
+                File(manualRootDir, safeSource).deleteRecursively()
+            }
+        }
         if (tier == null) {
             tileCacheDao.deleteAllForSource(sourceId)
         } else {
@@ -618,9 +676,26 @@ class LocalTileEngine(
     suspend fun clearAllAutoCache() = withContext(Dispatchers.IO) {
         val paths = tileCacheDao.getAllAutoPaths()
         paths.forEach { File(it).delete() }
+        purgeDirContents(autoRootDir)
         tileCacheDao.clearAuto()
         memoryCache.evictAll()
         notifyTileUpdated()
+    }
+
+    suspend fun clearAllMapCache() = withContext(Dispatchers.IO) {
+        val paths = tileCacheDao.getAllPaths()
+        paths.forEach { File(it).delete() }
+        purgeDirContents(autoRootDir)
+        purgeDirContents(manualRootDir)
+        tileCacheDao.clearAll()
+        memoryCache.evictAll()
+        notifyTileUpdated()
+    }
+
+    private fun purgeDirContents(dir: File) {
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) child.deleteRecursively() else child.delete()
+        }
     }
 
     private fun tileFile(tier: CacheTier, sourceId: String, z: Int, x: Int, y: Int): File {

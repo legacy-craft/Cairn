@@ -8,6 +8,9 @@
     <string name="notif_recording_paused">Enregistrement en pause</string>
     <string name="notif_searching_gps">Recherche du signal GPS…</string>
     <string name="notif_new_segment">Nouveau segment</string>
+    <string name="notif_warm_title">Veille GPS active</string>
+    <string name="notif_warm_locked">Verrouillé (±%1$d m) • Prêt au réveil</string>
+    <string name="default_track_title">Sortie %1$s</string>
 
     <!-- Navigation Tabs -->
     <string name="tab_record">Enregistrer</string>
@@ -35,8 +38,6 @@
     <string name="cam_mode_north_short">Nord</string>
     <string name="cam_mode_pov">POV 3D</string>
     <string name="cam_mode_pov_short">3D</string>
-    <string name="blend_fade">Fondu</string>
-    <string name="blend_curtain">Rideau</string>
     <string name="color_solid">Uni</string>
     <string name="color_elevation">Altitude</string>
     <string name="color_speed">Vitesse</string>
@@ -47,16 +48,21 @@
     <string name="photo_filter_manual">Manuelles</string>
     <string name="photo_add_auto">Auto (EXIF)</string>
     <string name="photo_add_manual">Manuel</string>
-    <string name="activity_hike">Randonnée / Trek</string>
-    <string name="activity_hike_short">Rando</string>
-    <string name="activity_run">Trail / Course</string>
-    <string name="activity_run_short">Trail</string>
-    <string name="activity_bike">Vélo / VTT</string>
-    <string name="activity_bike_short">VTT</string>
-    <string name="activity_drive">Auto / Moto</string>
-    <string name="activity_drive_short">Moto</string>
+    <string name="activity_hike">Trekking</string>
+    <string name="activity_hike_short">Trekking</string>
+    <string name="activity_bike">Bike</string>
+    <string name="activity_bike_short">Bike</string>
+    <string name="activity_moto">Moto</string>
+    <string name="activity_moto_short">Moto</string>
+    <string name="activity_drive">Auto</string>
+    <string name="activity_drive_short">Auto</string>
     <string name="activity_custom">Personnalisé</string>
     <string name="activity_custom_short">Perso</string>
+    <string name="vp_cat_panorama">Panorama</string>
+    <string name="vp_cat_peak">Sommet / Col</string>
+    <string name="vp_cat_water">Source</string>
+    <string name="vp_cat_shelter">Refuge / Abri</string>
+    <string name="vp_cat_parking">Parking</string>
     <string name="video_fmt_vertical">9:16 Reels / TikTok</string>
     <string name="video_fmt_square">1:1 Carré</string>
     <string name="source_match_manual">Manuel</string>
@@ -68,7 +74,12 @@
     <string name="record_battery_warn">Batterie</string>
     <string name="record_area_btn">Zone</string>
     <string name="record_overlay_fallback">Couche</string>
-    <string name="record_curtain_pct">Rideau %1$d%%</string>
+    <string name="record_overlay_pct">Couche : %1$s • %2$d%%</string>
+    <string name="gps_chip_locked">GPS ±%1$dm</string>
+    <string name="gps_chip_searching">GPS…</string>
+    <string name="gps_chip_standby">Veille ±%1$dm</string>
+    <string name="gps_chip_standby_searching">Veille…</string>
+    <string name="gps_chip_off">GPS Off</string>
     <string name="record_return_title">Retour au départ (%1$d m)</string>
     <string name="record_return_subtitle">Immobile depuis ~2 min : arrêter et sauver ?</string>
     <string name="record_start_btn">DÉMARRER LA TRACE GPS</string>
@@ -83,15 +94,24 @@
     <string name="hud_fix_seg">FIX / SEG</string>
     <string name="cd_map_mode">Mode cartes</string>
     <string name="cd_battery">Optimisation batterie</string>
+    <string name="cd_gps_status">État GPS et veille rapide</string>
     <string name="cd_download_area">Télécharger une zone hors ligne</string>
     <string name="cd_zoom_in">Zoom avant</string>
     <string name="cd_zoom_out">Zoom arrière</string>
     <string name="cd_recenter_gps">Centrer sur le GPS</string>
+    <string name="cd_follow_gps_on">Suivi GPS actif (appuyer pour libérer)</string>
+    <string name="cd_follow_gps_off">Carte libre (appuyer pour suivre le GPS)</string>
+    <string name="cd_viewpoints">Points de vue enregistrés</string>
+    <string name="cd_add_viewpoint">Marquer un point de vue</string>
     <string name="cd_pov_active">Vue POV 3D active, passer au Nord en haut</string>
     <string name="cd_north_active">Vue Nord active, passer en POV 3D</string>
     <string name="cd_ghost_hide">Masquer les traces fantômes</string>
     <string name="cd_ghost_show">Afficher les traces fantômes</string>
     <string name="cd_quick_note">Enregistrer une note ou photo rapide</string>
+    <string name="cd_collapse_rec_panel">Réduire le panneau d’enregistrement</string>
+    <string name="cd_expand_rec_panel">Ouvrir le panneau d’enregistrement</string>
+    <string name="rec_badge_live">REC</string>
+    <string name="rec_badge_paused">PAUSE</string>
 
     <!-- Record Dialogs -->
     <string name="dialog_stop_title">Arrêter et enregistrer la trace ?</string>
@@ -112,6 +132,30 @@
     <string name="dialog_note_pick_photo">Joindre une photo (sans permission)</string>
     <string name="dialog_note_change_photo">Photo choisie (modifier)</string>
     <string name="dialog_note_save">Sauver sur la trace</string>
+    <string name="dialog_warm_title">État GPS et Veille rapide</string>
+    <string name="dialog_warm_desc">Cairn vous localise même sans enregistrer. Activez la Veille chaude pour garder le GPS prêt écran éteint, sans créer puis supprimer de fausses traces.</string>
+    <string name="dialog_warm_accuracy">Précision actuelle : ±%1$d m</string>
+    <string name="dialog_warm_no_fix">Recherche de signal satellite / fusionné…</string>
+    <string name="dialog_warm_switch">Garder le GPS chaud écran éteint</string>
+    <string name="dialog_warm_recheck">Actualiser le GPS maintenant</string>
+
+    <!-- Viewpoints -->
+    <string name="vp_dialog_new_title">Nouveau point de vue</string>
+    <string name="vp_dialog_edit_title">Modifier le point de vue</string>
+    <string name="vp_name_label">Nom (ex. Sommet, Source)</string>
+    <string name="vp_note_label">Note (optionnelle)</string>
+    <string name="vp_coords_hint">Astuce : appui long n’importe où sur la carte pour placer un repère.</string>
+    <string name="vp_distance_from_you">Distance depuis vous : %1$s</string>
+    <string name="vp_center_btn">Centrer</string>
+    <string name="vp_edit_btn">Modifier</string>
+    <string name="vp_list_title">Points de vue (%1$d)</string>
+    <string name="vp_list_empty">Aucun point de vue enregistré. Faites un appui long sur la carte ou touchez Marquer ici.</string>
+    <string name="vp_add_gps_btn">Marquer ici (GPS)</string>
+    <string name="beeline_distance_label">À vol d’oiseau : %1$s (%2$d° %3$s)</string>
+    <string name="beeline_badge_short">Vol d’oiseau : %1$s • %2$d° %3$s</string>
+    <string name="beeline_measure_btn">Mesurer à vol d’oiseau</string>
+    <string name="beeline_no_gps">En attente du GPS pour mesurer la distance</string>
+    <string name="vp_longpress_title">Point sélectionné sur la carte</string>
 
     <!-- Download Area -->
     <string name="dl_title">Télécharger zone hors ligne • %1$s</string>
@@ -138,12 +182,16 @@
     <string name="tracks_stat_max_alt">Alt. max</string>
     <string name="tracks_stat_duration">Durée</string>
     <string name="tracks_create_video">Créer vidéo</string>
+    <string name="dialog_share_gpx_title">Partager la trace GPX</string>
+    <string name="dialog_share_gpx_body">Coupez éventuellement le départ et l’arrivée autour de chez vous ou du parking avant d’envoyer ce fichier .gpx.</string>
+    <string name="dialog_share_gpx_original">Original (sans coupe)</string>
+    <string name="dialog_share_gpx_trimmed">Confidentialité ±%1$d m</string>
 
     <!-- Video Editor Screen -->
     <string name="video_title">Studio Vidéo</string>
     <string name="video_subtitle">MP4 social H.264 • Zéro métadonnée GPS dans le fichier exporté</string>
     <string name="video_empty_title">Sélectionner une trace GPX</string>
-    <string name="video_empty_body">Choisissez une trace enregistrée ou importée pour l’animer avec photos EXIF, vue POV 3D, couches WMS et statistiques filtrées.</string>
+    <string name="video_empty_body">Choisissez une trace enregistrée ou importée pour l’animer avec photos EXIF, vue POV 3D, fondu WMS et statistiques filtrées.</string>
     <string name="video_camera_section">Orientation caméra vidéo</string>
     <string name="video_camera_desc_pov">Vue navigateur 3D : perspective inclinée avec horizon suivant votre direction tout en gardant textes, HUD et photos droits.</string>
     <string name="video_camera_desc_north">Carte plane classique verrouillée Nord en haut.</string>
@@ -154,14 +202,9 @@
     <string name="video_stat_max_spd">Vit. max</string>
     <string name="video_privacy_section">Confidentialité • Couper départ et arrivée</string>
     <string name="video_privacy_current">Coupe actuelle : ±%1$d m masqués sur la carte et dans la vidéo</string>
-    <string name="video_layers_section">Cartes et comparaison WMS</string>
+    <string name="video_layers_section">Cartes et fondu WMS</string>
     <string name="video_base_layer">Couche de base</string>
     <string name="video_overlay_layer">Couche superposée</string>
-    <string name="video_blend_mode_label">Mode de comparaison</string>
-    <string name="video_curtain_animate">Animer le rideau dans la vidéo</string>
-    <string name="video_curtain_start">Départ rideau : %1$d%%</string>
-    <string name="video_curtain_end">Arrivée rideau : %1$d%%</string>
-    <string name="video_curtain_static">Position fixe du rideau : %1$d%%</string>
     <string name="video_fade_animate">Animer le fondu dans le temps</string>
     <string name="video_fade_start">Début : %1$d%%</string>
     <string name="video_fade_end">Fin : %1$d%%</string>
@@ -215,6 +258,11 @@
     <string name="render_max_speed">VITESSE MAX</string>
     <string name="render_duration">DURÉE %1$s</string>
     <string name="render_privacy">CONFID. ±%1$dm</string>
+    <string name="render_start">DÉPART</string>
+    <string name="render_avg_speed">VITESSE MOY.</string>
+    <string name="render_time">TEMPS</string>
+    <string name="render_photo">PHOTO</string>
+    <string name="render_summit">SOMMET</string>
 
     <!-- Map Sources Screen -->
     <string name="maps_title">Cartes et WMS</string>
@@ -223,10 +271,15 @@
     <string name="maps_use_overlay">Comme couche</string>
     <string name="maps_cache_line">Manuel : %1$s (%2$d) • Auto : %3$s (%4$d)</string>
     <string name="maps_storage_title">Stockage des tuiles hors ligne</string>
+    <string name="maps_storage_total">Total : %1$s</string>
     <string name="maps_manual_areas">Zones manuelles</string>
     <string name="maps_auto_lru">Cache auto (LRU)</string>
     <string name="maps_auto_limit">Limite du cache auto : %1$d Mo</string>
     <string name="maps_clear_all_auto">Vider tout le cache automatique</string>
+    <string name="maps_clear_all_total">Vider TOUT le cache cartes</string>
+    <string name="maps_clear_all_confirm_title">Vider tout le cache cartes ?</string>
+    <string name="maps_clear_all_confirm_body">Toutes les tuiles en cache (%1$s) seront supprimées, y compris les zones hors ligne téléchargées manuellement.</string>
+    <string name="maps_clear_all_confirm_btn">Tout vider</string>
     <string name="maps_dialog_new">Nouvelle source de carte</string>
     <string name="maps_dialog_edit">Modifier la source</string>
     <string name="maps_name_label">Nom de la source</string>
@@ -242,6 +295,35 @@
     <string name="maps_transparent">Transparence de la couche (PNG)</string>
     <string name="maps_attribution">Attribution de la carte</string>
     <string name="maps_custom_attr_default">Source personnalisée locale</string>
+    <string name="wms_dialog_layers_title">Couches WMS</string>
+    <string name="wms_select_button">SÉLECTIONNER</string>
+    <string name="wms_search_layers">Rechercher par nom ou titre…</string>
+    <string name="wms_connecting">Connexion au serveur WMS…</string>
+    <string name="wms_connected_count">%1$d couches disponibles</string>
+    <string name="wms_suggested_url_title">Changer d\'URL ?</string>
+    <string name="wms_suggested_url_body">Le serveur WMS suggère d\'utiliser l\'URL :\n%1$s\nAppliquer la suggestion ?</string>
+    <string name="wms_apply_suggestion">Appliquer</string>
+    <string name="wms_ignore_suggestion">Ignorer</string>
+    <string name="wms_select_all">Tout sélectionner</string>
+    <string name="wms_deselect_all">Tout désélectionner</string>
+    <string name="wms_zoom_range_label">Niveaux de zoom : %1$d – %2$d</string>
+    <string name="wms_no_layers_selected">Aucune couche sélectionnée (appuyez sur SÉLECTIONNER)</string>
+
+    <!-- Backup & Restore (Uninstall-Proof) -->
+    <string name="backup_title">Sauvegarde et Restauration</string>
+    <string name="backup_card_title">Sauvegarde et Restauration (survit à la désinstallation)</string>
+    <string name="backup_desc_scoped">Les traces GPX et réglages sont copiés automatiquement dans Documents/Cairn/. Liez un dossier ou exportez un fichier pour tout restaurer en un geste après réinstallation.</string>
+    <string name="backup_desc_legacy">Liez un dossier ou exportez un fichier de sauvegarde pour restaurer traces, points de vue, cartes perso et réglages après désinstallation.</string>
+    <string name="backup_last_sync">Dernière synchro : %1$s</string>
+    <string name="backup_link_folder">Lier / Restaurer un dossier</string>
+    <string name="backup_folder_connected">Dossier lié : %1$s</string>
+    <string name="backup_sync_now">Sauver</string>
+    <string name="backup_restore_btn">Restaurer</string>
+    <string name="backup_change_folder">Changer</string>
+    <string name="backup_unlink_folder">Délier</string>
+    <string name="backup_export_file">Exporter sauvegarde</string>
+    <string name="backup_restore_file">Restaurer fichier</string>
+    <string name="backup_empty_restore_btn">Restaurer sauvegarde / traces</string>
 
     <!-- ViewModel Feedback / Toasts -->
     <string name="msg_track_saved">Trace enregistrée en GPX local !</string>
@@ -262,6 +344,12 @@
     <string name="msg_wms_error">Erreur GetCapabilities : %1$s</string>
     <string name="msg_cache_cleared">Cache vidé</string>
     <string name="msg_auto_cache_cleared">Cache automatique vidé</string>
+    <string name="msg_all_cache_cleared">Tout le cache cartes vidé</string>
+    <string name="msg_backup_exported">Sauvegarde créée (%1$d traces, réglages et repères)</string>
+    <string name="msg_backup_restored">Restaurés : %1$d traces, %2$d repères, %3$d cartes</string>
+    <string name="msg_backup_folder_linked">Dossier de sauvegarde lié et synchronisé</string>
+    <string name="msg_backup_folder_unlinked">Dossier de sauvegarde délié</string>
+    <string name="msg_backup_error">Erreur sauvegarde : %1$s</string>
     <string name="msg_gpx_imported">Fichier GPX importé !</string>
     <string name="msg_gpx_error">Erreur GPX : %1$s</string>
     <string name="msg_demo_ready">Trace démo Tre Cime prête !</string>
@@ -275,4 +363,11 @@
     <string name="msg_photo_peak">Photo placée au sommet (%1$d m)</string>
     <string name="msg_photo_reapplied">Position mise à jour : %1$s</string>
     <string name="msg_perm_location">L’autorisation de localisation est requise pour enregistrer une trace GPS</string>
+    <string name="msg_follow_on">Carte verrouillée sur la position GPS</string>
+    <string name="msg_follow_off">Carte libre : explorez partout</string>
+    <string name="msg_warm_on">Veille GPS chaude active : verrouillage rapide</string>
+    <string name="msg_warm_off">Veille GPS désactivée</string>
+    <string name="msg_vp_saved">Point de vue enregistré !</string>
+    <string name="msg_vp_deleted">Point de vue supprimé</string>
+    <string name="msg_share_gpx_too_short">Trace trop courte pour ±%1$d m : partage du GPX complet</string>
 </resources>

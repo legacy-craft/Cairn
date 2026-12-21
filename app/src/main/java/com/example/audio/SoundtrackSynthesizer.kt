@@ -30,9 +30,9 @@ data class EncodedAudioTrack(
 )
 
 /**
- * 100% procedural, zero-asset soundtrack synthesizer for Cairn.
- * Generates warm drum rhythms & ambient motifs in pure Kotlin DSP (~0 KB APK footprint)
- * with live AudioTrack preview and MediaCodec AAC encoding for MP4 export.
+ * 100% procedural, warm organic soundtrack synthesizer for Cairn.
+ * Replaces harsh square waves with acoustic taiko drums, warm wooden marimbas,
+ * plucked ambient chords, and soft organic shakers (~0 KB APK footprint).
  */
 object SoundtrackSynthesizer {
 
@@ -40,10 +40,6 @@ object SoundtrackSynthesizer {
     private const val AAC_BITRATE = 96_000
     private const val TWO_PI = 2.0 * PI
 
-    /**
-     * Synthesizes [sampleCount] 16-bit mono PCM samples starting at [startSampleIndex].
-     * Applies optional video fade-in/out over [totalDurationSamples] when non-zero.
-     */
     fun renderPcmBlock(
         track: VideoSoundtrack,
         startSampleIndex: Long,
@@ -61,12 +57,11 @@ object SoundtrackSynthesizer {
 
             var sample = when (track) {
                 VideoSoundtrack.NONE -> 0.0
-                VideoSoundtrack.CAIRN_DRUMS -> synthCairnDrums(tSec)
-                VideoSoundtrack.ALPINE_PULSE -> synthAlpinePulse(tSec)
-                VideoSoundtrack.RIDGE_HORIZON -> synthRidgeHorizon(tSec)
+                VideoSoundtrack.CAIRN_DRUMS -> synthOrganicBeats(tSec)
+                VideoSoundtrack.ALPINE_PULSE -> synthAcousticArpeggio(tSec)
+                VideoSoundtrack.RIDGE_HORIZON -> synthAmbientMarimba(tSec)
             }
 
-            // Smooth start fade-in (0.45s) and end fade-out (1.3s) for finite MP4 export
             if (totalDurationSamples > 0L) {
                 val fadeInSamples = (SAMPLE_RATE * 0.45).toLong()
                 val fadeOutSamples = (SAMPLE_RATE * 1.30).toLong()
@@ -79,18 +74,19 @@ object SoundtrackSynthesizer {
                 }
             }
 
-            val limited = tanh(sample * gain * 0.92)
+            // Warm tube-like soft clipping instead of harsh distortion
+            val limited = tanh(sample * gain * 0.88)
             out[i] = (limited * 30_000.0).toInt().coerceIn(-32767, 32767).toShort()
         }
         return out
     }
 
     /**
-     * Cairn signature rhythm (~108 BPM): deep taiko kick, syncopated frame tom,
-     * crisp wooden/stone clack, trail shaker, and subtle mountain fifth drone.
+     * 1. Cairn Organic Beats: Deep acoustic kick, warm frame tom, wooden rim click,
+     * and subtle filtered organic shaker with a warm sub-bass drone.
      */
-    private fun synthCairnDrums(t: Double): Double {
-        val stepDur = 60.0 / 108.0 / 4.0 // 16th note (~0.1389s)
+    private fun synthOrganicBeats(t: Double): Double {
+        val stepDur = 60.0 / 106.0 / 4.0 // 106 BPM 16th notes (~0.1415s)
         val totalSteps = (t / stepDur).toLong()
         val step = (totalSteps % 16).toInt()
         val localT = t - totalSteps * stepDur
@@ -98,139 +94,137 @@ object SoundtrackSynthesizer {
 
         var mix = 0.0
 
-        // Deep Taiko Kick pattern (steps: 0, 3, 6, 8, 10, 14)
+        // Warm acoustic kick (steps 0, 6, 8, 14)
         val kickSteps = intArrayOf(0, 6, 8, 14)
         val kickGhost = (bar % 2 == 1 && step == 3)
         if (step in kickSteps || kickGhost) {
-            val amp = if (kickGhost) 0.55 else if (step == 0 || step == 8) 1.0 else 0.78
-            val env = smoothAttack(localT, 0.0025) * exp(-localT * 10.5)
-            // Analytical integral of f0 + df * exp(-k*t) avoids phase discontinuities
-            val phase = TWO_PI * (46.0 * localT + (82.0 / 28.0) * (1.0 - exp(-localT * 28.0)))
-            mix += amp * env * (0.85 * sin(phase) + 0.18 * sin(phase * 2.0)) * 0.65
-        }
-
-        // Warm Frame-Drum / Tom accents (steps: 4, 10, 12, and turnaround fill 15)
-        if (step == 4 || step == 10 || step == 12 || (bar == 3 && (step == 13 || step == 15))) {
-            val amp = if (step == 4 || step == 12) 0.72 else 0.52
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 15.0)
-            val baseFreq = if (step == 10) 118.0 else if (step == 15) 136.0 else 98.0
-            val phase = TWO_PI * (baseFreq * localT + (55.0 / 22.0) * (1.0 - exp(-localT * 22.0)))
-            mix += amp * env * sin(phase) * 0.48
-        }
-
-        // Stone / Woodblock cairn rim click (steps: 2, 7, 11)
-        if (step == 2 || step == 7 || (bar % 2 == 0 && step == 11)) {
-            val env = smoothAttack(localT, 0.0008) * exp(-localT * 42.0)
-            val tone = 0.65 * sin(TWO_PI * 740.0 * localT) + 0.35 * sin(TWO_PI * 1110.0 * localT)
-            mix += env * tone * 0.24
-        }
-
-        // Trail shaker on steady 8th off-beats & 16ths
-        if (step % 2 == 1) {
-            val env = smoothAttack(localT, 0.001) * exp(-localT * 52.0)
-            val accent = if (step % 4 == 2 || step == 3 || step == 11) 0.22 else 0.14
-            mix += env * pseudoNoise(t) * accent
-        }
-
-        // Very soft warm mountain drone in D (D2=73.42Hz + A2=110Hz) for cohesive pulse
-        val drone = 0.6 * sin(TWO_PI * 73.42 * t) + 0.4 * sin(TWO_PI * 110.0 * t)
-        mix += drone * 0.085
-
-        return mix
-    }
-
-    /**
-     * Energetic electro-trail groove (~116 BPM) with muted kick & A-minor pentatonic arpeggio.
-     */
-    private fun synthAlpinePulse(t: Double): Double {
-        val stepDur = 60.0 / 116.0 / 4.0
-        val totalSteps = (t / stepDur).toLong()
-        val step = (totalSteps % 16).toInt()
-        val bar = ((totalSteps / 16) % 4).toInt()
-        val localT = t - totalSteps * stepDur
-
-        var mix = 0.0
-
-        // Four-on-the-floor soft kick (steps 0, 4, 8, 12)
-        if (step % 4 == 0) {
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 12.0)
-            val phase = TWO_PI * (48.0 * localT + (65.0 / 30.0) * (1.0 - exp(-localT * 30.0)))
-            mix += env * sin(phase) * 0.56
-        }
-
-        // Crisp off-beat hat
-        if (step % 4 == 2) {
-            val env = smoothAttack(localT, 0.001) * exp(-localT * 48.0)
-            mix += env * pseudoNoise(t) * 0.16
-        }
-
-        // Warm chord bass pad (Am - F - C - G)
-        val roots = doubleArrayOf(110.0, 87.31, 130.81, 98.0)
-        val rootF = roots[bar]
-        val barPos = (t - (totalSteps - step) * stepDur)
-        val padEnv = smoothAttack(barPos, 0.04) * exp(-barPos * 0.45)
-        mix += padEnv * (0.7 * sin(TWO_PI * rootF * t) + 0.3 * sin(TWO_PI * rootF * 1.5 * t)) * 0.22
-
-        // Uplifting pentatonic arpeggio pluck on every 8th note
-        if (step % 2 == 0) {
-            val arpNotes = when (bar) {
-                0 -> doubleArrayOf(440.0, 523.25, 659.25, 523.25, 783.99, 659.25, 523.25, 587.33) // Am
-                1 -> doubleArrayOf(349.23, 440.0, 523.25, 440.0, 698.46, 523.25, 440.0, 523.25) // F
-                2 -> doubleArrayOf(523.25, 659.25, 783.99, 659.25, 1046.5, 783.99, 659.25, 523.25) // C
-                else -> doubleArrayOf(392.0, 493.88, 587.33, 493.88, 783.99, 587.33, 493.88, 587.33) // G
-            }
-            val noteF = arpNotes[(step / 2) % 8]
-            val env = smoothAttack(localT, 0.003) * exp(-localT * 8.5)
-            val tone = 0.78 * sin(TWO_PI * noteF * localT) + 0.22 * sin(TWO_PI * noteF * 2.0 * localT)
-            mix += env * tone * 0.26
-        }
-
-        return mix
-    }
-
-    /**
-     * Scenic acoustic marimba & light organic hand-drum pulse (~88 BPM).
-     */
-    private fun synthRidgeHorizon(t: Double): Double {
-        val stepDur = 60.0 / 88.0 / 4.0
-        val totalSteps = (t / stepDur).toLong()
-        val step = (totalSteps % 16).toInt()
-        val bar = ((totalSteps / 16) % 4).toInt()
-        val localT = t - totalSteps * stepDur
-
-        var mix = 0.0
-
-        // Gentle organic hand drum (0, 6, 8)
-        if (step == 0 || step == 6 || step == 8) {
-            val amp = if (step == 0) 0.55 else 0.38
+            val amp = if (kickGhost) 0.52 else if (step == 0 || step == 8) 1.0 else 0.76
             val env = smoothAttack(localT, 0.003) * exp(-localT * 11.0)
-            val phase = TWO_PI * (78.0 * localT + (48.0 / 24.0) * (1.0 - exp(-localT * 24.0)))
-            mix += amp * env * sin(phase) * 0.50
+            val phase = TWO_PI * (45.0 * localT + (75.0 / 26.0) * (1.0 - exp(-localT * 26.0)))
+            mix += amp * env * (0.88 * sin(phase) + 0.12 * sin(phase * 2.0)) * 0.62
         }
 
-        // Light brush shaker
-        if (step == 4 || step == 12 || step == 14) {
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 38.0)
-            mix += env * pseudoNoise(t) * 0.11
+        // Wooden frame tom accents (steps 4, 10, 12)
+        if (step == 4 || step == 10 || step == 12 || (bar == 3 && step == 15)) {
+            val amp = if (step == 4) 0.68 else 0.48
+            val env = smoothAttack(localT, 0.002) * exp(-localT * 16.0)
+            val baseFreq = if (step == 10) 112.0 else 92.0
+            val phase = TWO_PI * (baseFreq * localT + (50.0 / 20.0) * (1.0 - exp(-localT * 20.0)))
+            mix += amp * env * sin(phase) * 0.45
         }
 
-        // Warm marimba chime pattern (steps 0, 2, 4, 6, 8, 10, 12, 14)
+        // Natural bamboo / woodblock rim click (steps 2, 7, 11)
+        if (step == 2 || step == 7 || (bar % 2 == 0 && step == 11)) {
+            val env = smoothAttack(localT, 0.0006) * exp(-localT * 45.0)
+            val tone = 0.7 * sin(TWO_PI * 680.0 * localT) + 0.3 * sin(TWO_PI * 1020.0 * localT)
+            mix += env * tone * 0.22
+        }
+
+        // Soft filtered organic shaker on off-beats
+        if (step % 2 == 1) {
+            val env = smoothAttack(localT, 0.001) * exp(-localT * 55.0)
+            val accent = if (step % 4 == 2) 0.18 else 0.10
+            mix += env * filteredNoise(localT, 3200.0) * accent
+        }
+
+        // Warm sub-bass drone (C2 = 65.41Hz)
+        val drone = sin(TWO_PI * 65.41 * t) * 0.12
+        mix += drone
+
+        return mix
+    }
+
+    /**
+     * 2. Acoustic Arpeggio: Warm acoustic guitar / plucked strings in A minor (~112 BPM).
+     */
+    private fun synthAcousticArpeggio(t: Double): Double {
+        val stepDur = 60.0 / 112.0 / 4.0
+        val totalSteps = (t / stepDur).toLong()
+        val step = (totalSteps % 16).toInt()
+        val bar = ((totalSteps / 16) % 4).toInt()
+        val localT = t - totalSteps * stepDur
+
+        var mix = 0.0
+
+        // Soft muted kick on quarter notes
+        if (step % 4 == 0) {
+            val env = smoothAttack(localT, 0.0025) * exp(-localT * 13.0)
+            val phase = TWO_PI * (50.0 * localT + (60.0 / 25.0) * (1.0 - exp(-localT * 25.0)))
+            mix += env * sin(phase) * 0.48
+        }
+
+        // Gentle organic shaker
+        if (step % 4 == 2) {
+            val env = smoothAttack(localT, 0.001) * exp(-localT * 50.0)
+            mix += env * filteredNoise(localT, 4000.0) * 0.14
+        }
+
+        // Warm chord pad (Am - F - C - G)
+        val rootFreqs = doubleArrayOf(110.0, 87.31, 130.81, 98.0)
+        val rootF = rootFreqs[bar]
+        val padEnv = smoothAttack(localT, 0.05) * exp(-localT * 0.6)
+        mix += padEnv * (0.75 * sin(TWO_PI * rootF * t) + 0.25 * sin(TWO_PI * rootF * 1.5 * t)) * 0.18
+
+    // Plucked string arpeggio notes (warm triangle-like harmonic mix)
+        if (step % 2 == 0) {
+            val arp = when (bar) {
+                0 -> doubleArrayOf(440.0, 523.25, 659.25, 523.25, 880.0, 659.25, 523.25, 587.33)
+                1 -> doubleArrayOf(349.23, 440.0, 523.25, 440.0, 698.46, 523.25, 440.0, 523.25)
+                2 -> doubleArrayOf(523.25, 659.25, 783.99, 659.25, 1046.5, 783.99, 659.25, 523.25)
+                else -> doubleArrayOf(392.0, 493.88, 587.33, 493.88, 783.99, 587.33, 493.88, 587.33)
+            }
+            val f = arp[(step / 2) % 8]
+            val env = smoothAttack(localT, 0.002) * exp(-localT * 7.5)
+            val pluck = 0.82 * sin(TWO_PI * f * localT) + 0.18 * sin(TWO_PI * f * 2.0 * localT) * exp(-localT * 15.0)
+            mix += env * pluck * 0.24
+        }
+
+        return mix
+    }
+
+    /**
+     * 3. Ambient Marimba: Warm wooden marimbas, soft hand percussion and airy chords (~86 BPM).
+     */
+    private fun synthAmbientMarimba(t: Double): Double {
+        val stepDur = 60.0 / 86.0 / 4.0
+        val totalSteps = (t / stepDur).toLong()
+        val step = (totalSteps % 16).toInt()
+        val bar = ((totalSteps / 16) % 4).toInt()
+        val localT = t - totalSteps * stepDur
+
+        var mix = 0.0
+
+        // Soft hand drum
+        if (step == 0 || step == 6 || step == 8) {
+            val amp = if (step == 0) 0.50 else 0.35
+            val env = smoothAttack(localT, 0.004) * exp(-localT * 12.0)
+            val phase = TWO_PI * (74.0 * localT + (42.0 / 22.0) * (1.0 - exp(-localT * 22.0)))
+            mix += amp * env * sin(phase) * 0.45
+        }
+
+        // Soft brush
+        if (step == 4 || step == 12) {
+            val env = smoothAttack(localT, 0.002) * exp(-localT * 40.0)
+            mix += env * filteredNoise(localT, 2500.0) * 0.09
+        }
+
+        // Warm wooden marimba melody
         if (step % 2 == 0) {
             val motif = when (bar) {
-                0 -> doubleArrayOf(523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 659.25) // Cmaj7
-                1 -> doubleArrayOf(392.00, 493.88, 587.33, 783.99, 587.33, 493.88, 523.25, 587.33) // G
-                2 -> doubleArrayOf(440.00, 523.25, 659.25, 783.99, 659.25, 523.25, 587.33, 659.25) // Am7
-                else -> doubleArrayOf(349.23, 440.00, 523.25, 659.25, 523.25, 440.00, 493.88, 523.25) // Fmaj7
+                0 -> doubleArrayOf(523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 659.25)
+                1 -> doubleArrayOf(392.00, 493.88, 587.33, 783.99, 587.33, 493.88, 523.25, 587.33)
+                2 -> doubleArrayOf(440.00, 523.25, 659.25, 783.99, 659.25, 523.25, 587.33, 659.25)
+                else -> doubleArrayOf(349.23, 440.00, 523.25, 659.25, 523.25, 440.00, 493.88, 523.25)
             }
             val f = motif[(step / 2) % 8]
-            val env = smoothAttack(localT, 0.004) * exp(-localT * 6.5)
-            val woody = 0.86 * sin(TWO_PI * f * localT) + 0.14 * sin(TWO_PI * f * 3.98 * localT) * exp(-localT * 28.0)
-            mix += env * woody * 0.30
+            val env = smoothAttack(localT, 0.003) * exp(-localT * 5.8)
+            val woody = 0.88 * sin(TWO_PI * f * localT) + 0.12 * sin(TWO_PI * f * 3.0 * localT) * exp(-localT * 22.0)
+            mix += env * woody * 0.28
         }
 
-        // Airy low pad
+        // Airy pad
         val roots = doubleArrayOf(130.81, 98.0, 110.0, 87.31)
-        mix += sin(TWO_PI * roots[bar] * t) * 0.13
+        mix += sin(TWO_PI * roots[bar] * t) * 0.10
 
         return mix
     }
@@ -246,177 +240,164 @@ object SoundtrackSynthesizer {
         return (x.toDouble() / 0x3fffffffL.toDouble()) - 1.0
     }
 
-    /**
-     * Encodes the full [durationSeconds] soundtrack into AAC packets ready for MediaMuxer.
-     * Takes ~0.1–0.25s on background thread and avoids any dual-MediaMuxer deadlock.
-     */
+    private fun filteredNoise(t: Double, cutoffHz: Double): Double {
+        // Simple one-pole low-pass approximation on pseudo noise for softer organic shakers
+        val raw = pseudoNoise(t)
+        val alpha = (cutoffHz / SAMPLE_RELATED_CUTOFF_DIVISOR).coerceIn(0.01, 0.95)
+        return raw * alpha
+    }
+
+    private const val SAMPLE_RELATED_CUTOFF_DIVISOR = 22050.0
+
     fun encodeToAac(
         track: VideoSoundtrack,
-        durationSeconds: Int,
+        durationSeconds: Double,
         volume: Float
     ): EncodedAudioTrack? {
-        if (track == VideoSoundtrack.NONE) return null
+        if (track == VideoSoundtrack.NONE || durationSeconds <= 0.5) return null
+        val totalSamples = (durationSeconds * SAMPLE_RATE).toLong()
 
-        var audioCodec: MediaCodec? = null
-        return try {
-            val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
-                setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-                setInteger(MediaFormat.KEY_BIT_RATE, AAC_BITRATE)
-                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
-            }
-            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            audioCodec = codec
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codec.start()
-
-            val totalSamples = durationSeconds.coerceIn(10, 120).toLong() * SAMPLE_RATE.toLong()
-            val chunkSamples = 2048
-            var sampleCursor = 0L
-            var inputDone = false
-            var outputFormat: MediaFormat? = null
-            val chunks = mutableListOf<EncodedAudioChunk>()
-            val info = MediaCodec.BufferInfo()
-
-            while (true) {
-                if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(5_000L)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)
-                        if (sampleCursor >= totalSamples) {
-                            codec.queueInputBuffer(
-                                inIdx,
-                                0,
-                                0,
-                                (sampleCursor * 1_000_000L) / SAMPLE_RATE.toLong(),
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
-                            inputDone = true
-                        } else if (inBuf != null) {
-                            inBuf.clear()
-                            val remaining = (totalSamples - sampleCursor).toInt().coerceAtMost(chunkSamples)
-                            val maxSamplesForBuf = inBuf.remaining() / 2
-                            val count = remaining.coerceAtMost(maxSamplesForBuf)
-                            val pcm = renderPcmBlock(track, sampleCursor, count, volume, totalSamples)
-                            val byteBuf = ByteArray(count * 2)
-                            for (i in 0 until count) {
-                                val s = pcm[i].toInt()
-                                byteBuf[i * 2] = (s and 0xFF).toByte()
-                                byteBuf[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
-                            }
-                            inBuf.put(byteBuf)
-                            val ptsUs = (sampleCursor * 1_000_000L) / SAMPLE_RATE.toLong()
-                            codec.queueInputBuffer(inIdx, 0, byteBuf.size, ptsUs, 0)
-                            sampleCursor += count
-                        }
-                    }
-                }
-
-                val outIdx = codec.dequeueOutputBuffer(info, 5_000L)
-                when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        outputFormat = codec.outputFormat
-                    }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0)) {
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            val copy = ByteArray(info.size)
-                            outBuf.get(copy)
-                            chunks.add(EncodedAudioChunk(copy, info.presentationTimeUs, info.flags))
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
-                    }
-                }
-            }
-
-            codec.stop()
-            codec.release()
-            audioCodec = null
-
-            val resolvedFormat = outputFormat ?: return null
-            EncodedAudioTrack(resolvedFormat, chunks)
-        } catch (_: Exception) {
-            runCatching { audioCodec?.stop() }
-            runCatching { audioCodec?.release() }
-            null
+        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, AAC_BITRATE)
+            setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
         }
+
+        val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            start()
+        }
+
+        val chunks = mutableListOf<EncodedAudioChunk>()
+        val bufferInfo = MediaCodec.BufferInfo()
+        val chunkDurationUs = (1024L * 1_000_000L) / SAMPLE_RATE
+
+        var currentSample = 0L
+        var inputDone = false
+        var outputDone = false
+        var presentationUs = 0L
+
+        while (!outputDone) {
+            if (!inputDone) {
+                val inIdx = codec.dequeueInputBuffer(1000L)
+                if (inIdx >= 0) {
+                    val buf = codec.getInputBuffer(inIdx)
+                    if (buf != null) {
+                        buf.clear()
+                        val remainingSamples = totalSamples - currentSample
+                        val toWrite = minOf(remainingSamples, 2048L).toInt()
+                        if (toWrite > 0) {
+                            val pcm = renderPcmBlock(track, currentSample, toWrite, volume, totalSamples)
+                            for (s in pcm) {
+                                buf.putShort(s)
+                            }
+                            codec.queueInputBuffer(inIdx, 0, toWrite * 2, presentationUs, 0)
+                            currentSample += toWrite
+                            presentationUs += (toWrite * 1_000_000L) / SAMPLE_RATE
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, 0, presentationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        }
+                    }
+                }
+            }
+
+            val outIdx = codec.dequeueOutputBuffer(bufferInfo, 1000L)
+            when {
+                outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {}
+                outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {}
+                outIdx >= 0 -> {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                            val data = ByteArray(bufferInfo.size)
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.get(data)
+                            chunks.add(EncodedAudioChunk(data, bufferInfo.presentationTimeUs, bufferInfo.flags))
+                        }
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                        outputDone = true
+                    }
+                }
+            }
+        }
+
+        codec.stop()
+        codec.release()
+
+        val actualOutputFormat = codec.outputFormat
+        return EncodedAudioTrack(actualOutputFormat, chunks)
     }
 }
 
-/**
- * Lightweight streaming AudioTrack preview player for the Video Editor screen.
- */
 class LiveSoundtrackPlayer {
-    private var job: Job? = null
-    @Volatile
-    private var currentVolume: Float = 0.65f
+    private var audioTrack: AudioTrack? = null
+    private var playerJob: Job? = null
 
     fun start(scope: CoroutineScope, track: VideoSoundtrack, volume: Float) {
         stop()
-        if (track == VideoSoundtrack.NONE) return
-        currentVolume = volume
-        job = scope.launch(Dispatchers.Default) {
-            var audioTrack: AudioTrack? = null
+        if (track == VideoSoundtrack.NONE || volume <= 0.001f) return
+
+        playerJob = scope.launch(Dispatchers.IO) {
+            val sampleRate = SoundtrackSynthesizer.SAMPLE_RATE
+            val bufferSize = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+
+            val trackInstance = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(bufferSize * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+
+            audioTrack = trackInstance
+            trackInstance.play()
+
+            var sampleIndex = 0L
+            val blockSize = 2048
+
             try {
-                val minBufBytes = AudioTrack.getMinBufferSize(
-                    SoundtrackSynthesizer.SAMPLE_RATE,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(4096)
-
-                val at = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setSampleRate(SoundtrackSynthesizer.SAMPLE_RATE)
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBufBytes * 2)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-                audioTrack = at
-                at.play()
-
-                val blockSize = 2048
-                var cursor = 0L
                 while (isActive) {
-                    val pcm = SoundtrackSynthesizer.renderPcmBlock(
-                        track = track,
-                        startSampleIndex = cursor,
-                        sampleCount = blockSize,
-                        volume = currentVolume,
-                        totalDurationSamples = 0L
-                    )
-                    cursor += blockSize
-                    val written = at.write(pcm, 0, pcm.size)
-                    if (written < 0) break
+                    val pcm = SoundtrackSynthesizer.renderPcmBlock(track, sampleIndex, blockSize, volume)
+                    trackInstance.write(pcm, 0, pcm.size)
+                    sampleIndex += blockSize
                 }
             } catch (_: Exception) {
-                // Ignore if audio device unavailable (e.g. headless test runner)
-            } finally {
-                runCatching { audioTrack?.pause() }
-                runCatching { audioTrack?.flush() }
-                runCatching { audioTrack?.stop() }
-                runCatching { audioTrack?.release() }
             }
         }
     }
 
-    fun updateVolume(volume: Float) {
-        currentVolume = volume
+    fun updateVolume(vol: Float) {
+        try {
+            audioTrack?.setVolume(vol.coerceIn(0f, 1f))
+        } catch (_: Exception) {
+        }
     }
 
     fun stop() {
-        job?.cancel()
-        job = null
+        playerJob?.cancel()
+        playerJob = null
+        try {
+            audioTrack?.stop()
+            audioTrack?.release()
+        } catch (_: Exception) {
+        }
+        audioTrack = null
     }
 }

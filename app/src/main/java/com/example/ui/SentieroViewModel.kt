@@ -1,15 +1,19 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.SentieroApp
 import com.example.data.ActivityProfile
+import com.example.data.BackupManager
 import com.example.data.BoundingBox
 import com.example.data.CacheTier
 import com.example.data.CameraOrientationMode
@@ -19,8 +23,8 @@ import com.example.data.ExifPhotoReader
 import com.example.data.GeoUtils
 import com.example.data.GpxCodec
 import com.example.data.L10n
-import com.example.data.LayerBlendMode
 import com.example.data.MapSourceEntity
+import com.example.data.MeasuredPoint
 import com.example.data.PhotoAddMode
 import com.example.data.PhotoPinItem
 import com.example.data.PhotoPlacementFilter
@@ -32,20 +36,30 @@ import com.example.data.TrackNoteEntity
 import com.example.data.TrackPointEntity
 import com.example.data.UserMapPreferences
 import com.example.data.VideoExportConfig
+import com.example.data.ViewpointCategory
+import com.example.data.ViewpointEntity
+import com.example.data.WmsCapabilitiesResult
 import com.example.data.WmsLayerInfo
 import com.example.data.WmsVersion
+import com.example.gps.GpsLocationClient
 import com.example.gps.LocationRecordingService
+import com.example.gps.RecordingPhase
 import com.example.gps.RecordingSnapshot
 import com.example.video.ExportProgress
 import com.example.video.ReliveFrameRenderer
 import com.example.video.ReliveVideoExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +93,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     val tracks: StateFlow<List<TrackEntity>> = db.trackDao().observeCompletedTracks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val viewpoints: StateFlow<List<ViewpointEntity>> = db.viewpointDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val recordingState: StateFlow<RecordingSnapshot> = LocationRecordingService.state
 
     private val _activeNotes = MutableStateFlow<List<TrackNoteEntity>>(emptyList())
@@ -106,7 +123,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Interactive map camera state
+    // Interactive map camera state (restored from DataStore on startup or snapped to first GPS fix)
     private val _cameraLat = MutableStateFlow(46.5405)
     val cameraLat: StateFlow<Double> = _cameraLat.asStateFlow()
 
@@ -115,6 +132,19 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     private val _cameraZoom = MutableStateFlow(12.0f)
     val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
+
+    private val _isFollowingGps = MutableStateFlow(true)
+    val isFollowingGps: StateFlow<Boolean> = _isFollowingGps.asStateFlow()
+
+    private val _measuredPoint = MutableStateFlow<MeasuredPoint?>(null)
+    val measuredPoint: StateFlow<MeasuredPoint?> = _measuredPoint.asStateFlow()
+
+    private var cameraSaveJob: Job? = null
+    private var isForegroundActive = false
+
+    private val previewGpsClient = GpsLocationClient(app) { loc ->
+        LocationRecordingService.updateForegroundPreviewFix(loc)
+    }
 
     // Download Area state
     private val _downloadProgress = MutableStateFlow(DownloadAreaProgress())
@@ -168,20 +198,52 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
     // WMS Capabilities transient state
+    private val _wmsCapabilitiesResult = MutableStateFlow<WmsCapabilitiesResult?>(null)
+    val wmsCapabilitiesResult: StateFlow<WmsCapabilitiesResult?> = _wmsCapabilitiesResult.asStateFlow()
     private val _wmsLayers = MutableStateFlow<List<WmsLayerInfo>>(emptyList())
     val wmsLayers: StateFlow<List<WmsLayerInfo>> = _wmsLayers.asStateFlow()
+    private val _wmsSuggestedUrl = MutableStateFlow<String?>(null)
+    val wmsSuggestedUrl: StateFlow<String?> = _wmsSuggestedUrl.asStateFlow()
     private val _wmsLoading = MutableStateFlow(false)
     val wmsLoading: StateFlow<Boolean> = _wmsLoading.asStateFlow()
     private val _wmsError = MutableStateFlow<String?>(null)
     val wmsError: StateFlow<String?> = _wmsError.asStateFlow()
 
+    // Backup & Restore state
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+    private var autoBackupJob: Job? = null
+
     init {
-        // Restore last camera & keep tile engine LRU cap in sync
         viewModelScope.launch {
-            prefsStore.prefsFlow.collect { p ->
-                tileEngine.autoCacheLimitMb = p.autoCacheLimitMb
+            val initialPrefs = prefsStore.prefsFlow.first()
+            tileEngine.autoCacheLimitMb = initialPrefs.autoCacheLimitMb
+            if (initialPrefs.hasSavedCamera) {
+                _cameraLat.value = initialPrefs.lastMapLat
+                _cameraLon.value = initialPrefs.lastMapLon
+                _cameraZoom.value = initialPrefs.lastMapZoom
+                _isFollowingGps.value = false
+            } else {
+                // First run: follow the very first real GPS fix automatically instead of Cortina
+                _isFollowingGps.value = true
             }
+            if (initialPrefs.warmGpsStandby &&
+                hasLocationPermission() &&
+                recordingState.value.phase == RecordingPhase.IDLE &&
+                !recordingState.value.isWarmStandby
+            ) {
+                LocationRecordingService.startWarmStandby(app)
+            }
+            prefsStore.prefsFlow
+                .map { it.copy(lastBackupMs = 0L) }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { p ->
+                    tileEngine.autoCacheLimitMb = p.autoCacheLimitMb
+                    scheduleAutoBackup()
+                }
         }
+
         viewModelScope.launch {
             tracks.collect { list ->
                 val missing = list.filter { !_trackPointsCache.value.containsKey(it.id) }
@@ -194,9 +256,18 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
-        // Automatically observe field notes for the active recording track and handle finished recordings
+
+        // Follow live GPS fixes when locked + observe active track notes + handle finished recordings
         viewModelScope.launch {
             recordingState.collect { snap ->
+                if (snap.hasGpsLock && snap.lastLat != null && snap.lastLon != null && _isFollowingGps.value) {
+                    val targetZoom = if (_cameraZoom.value < 13.5f) 15.0f else _cameraZoom.value
+                    _cameraLat.value = snap.lastLat
+                    _cameraLon.value = snap.lastLon
+                    _cameraZoom.value = targetZoom
+                    saveCameraDebounced(snap.lastLat, snap.lastLon, targetZoom)
+                }
+
                 if (snap.activeTrackId != observedNoteTrackId) {
                     observedNoteTrackId = snap.activeTrackId
                     noteObserverJob?.cancel()
@@ -221,6 +292,76 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    override fun onCleared() {
+        previewGpsClient.stop()
+        super.onCleared()
+    }
+
+    fun hasLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    fun onForegroundResume() {
+        isForegroundActive = true
+        if (!hasLocationPermission()) {
+            LocationRecordingService.setForegroundSearching(false)
+            return
+        }
+        val snap = recordingState.value
+        if (prefs.value.warmGpsStandby && snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
+            LocationRecordingService.startWarmStandby(app)
+        } else if (snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
+            LocationRecordingService.setForegroundSearching(true)
+            previewGpsClient.startContinuous(2500L)
+        }
+    }
+
+    fun onForegroundPause() {
+        isForegroundActive = false
+        previewGpsClient.stop()
+        LocationRecordingService.setForegroundSearching(false)
+    }
+
+    fun refreshForegroundGps(showToastIfDenied: Boolean = false) {
+        if (!hasLocationPermission()) {
+            if (showToastIfDenied) {
+                _toastMessage.value = app.getString(R.string.msg_perm_location)
+            }
+            return
+        }
+        val snap = recordingState.value
+        if (snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
+            LocationRecordingService.setForegroundSearching(true)
+            previewGpsClient.startContinuous(2500L)
+        } else {
+            previewGpsClient.fetchImmediateFix()
+        }
+    }
+
+    fun setWarmGpsStandby(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setWarmGpsStandby(enabled)
+            if (enabled) {
+                if (hasLocationPermission()) {
+                    previewGpsClient.stop()
+                    LocationRecordingService.startWarmStandby(app)
+                    _toastMessage.value = app.getString(R.string.msg_warm_on)
+                } else {
+                    _toastMessage.value = app.getString(R.string.msg_perm_location)
+                }
+            } else {
+                LocationRecordingService.stopWarmStandby(app)
+                if (isForegroundActive && hasLocationPermission() && recordingState.value.phase == RecordingPhase.IDLE) {
+                    LocationRecordingService.setForegroundSearching(true)
+                    previewGpsClient.startContinuous(2500L)
+                }
+                _toastMessage.value = app.getString(R.string.msg_warm_off)
+            }
+        }
+    }
+
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
     }
@@ -233,21 +374,105 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         _toastMessage.value = msg
     }
 
-    fun updateCamera(lat: Double, lon: Double, zoom: Float) {
+    /** Called by map touch pan/zoom gestures: updates viewport AND auto-detaches GPS lock (MyTrail-style) */
+    fun onUserPanMap(lat: Double, lon: Double, zoom: Float) {
+        val clampedZoom = zoom.coerceIn(3f, 18f)
         _cameraLat.value = lat
         _cameraLon.value = lon
-        _cameraZoom.value = zoom.coerceIn(3f, 18f)
+        _cameraZoom.value = clampedZoom
+        if (_isFollowingGps.value) {
+            _isFollowingGps.value = false
+        }
+        saveCameraDebounced(lat, lon, clampedZoom)
     }
 
-    fun centerOnGps() {
+    fun adjustCameraZoom(delta: Float) {
+        val nextZoom = (_cameraZoom.value + delta).coerceIn(3f, 18f)
+        _cameraZoom.value = nextZoom
+        saveCameraDebounced(_cameraLat.value, _cameraLon.value, nextZoom)
+    }
+
+    /** MyTrail-style toggle: centers & locks on GPS if detached, or detaches if currently locked */
+    fun toggleFollowGps() {
+        if (_isFollowingGps.value) {
+            _isFollowingGps.value = false
+            _toastMessage.value = app.getString(R.string.msg_follow_off)
+            return
+        }
         val snap = recordingState.value
+        _isFollowingGps.value = true
         if (snap.lastLat != null && snap.lastLon != null) {
+            val z = if (_cameraZoom.value < 14f) 15.2f else _cameraZoom.value
             _cameraLat.value = snap.lastLat
             _cameraLon.value = snap.lastLon
-            if (_cameraZoom.value < 14f) _cameraZoom.value = 15f
+            _cameraZoom.value = z
+            saveCameraDebounced(snap.lastLat, snap.lastLon, z)
+            _toastMessage.value = app.getString(R.string.msg_follow_on)
         } else {
+            refreshForegroundGps(showToastIfDenied = true)
             _toastMessage.value = app.getString(R.string.msg_no_gps)
         }
+    }
+
+    private fun saveCameraDebounced(lat: Double, lon: Double, zoom: Float) {
+        cameraSaveJob?.cancel()
+        cameraSaveJob = viewModelScope.launch {
+            delay(500L)
+            prefsStore.saveLastCamera(lat, lon, zoom)
+        }
+    }
+
+    // --- Straight-line (beeline) distance & Viewpoints ---
+    fun setMeasuredPoint(point: MeasuredPoint?) {
+        _measuredPoint.value = point
+    }
+
+    fun saveViewpoint(
+        existingId: Long? = null,
+        name: String,
+        note: String,
+        category: ViewpointCategory,
+        lat: Double,
+        lon: Double,
+        ele: Double = 0.0
+    ) {
+        val cleanName = name.trim().ifBlank { app.getString(L10n.viewpointCategoryRes(category)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val entity = ViewpointEntity(
+                id = existingId ?: 0L,
+                name = cleanName,
+                note = note.trim(),
+                category = category.name,
+                lat = lat,
+                lon = lon,
+                ele = ele,
+                createdAtMs = System.currentTimeMillis()
+            )
+            if (existingId != null && existingId > 0L) {
+                db.viewpointDao().update(entity)
+            } else {
+                db.viewpointDao().insert(entity)
+            }
+            _toastMessage.value = app.getString(R.string.msg_vp_saved)
+            scheduleAutoBackup()
+        }
+    }
+
+    fun deleteViewpoint(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.viewpointDao().deleteById(id)
+            _toastMessage.value = app.getString(R.string.msg_vp_deleted)
+            scheduleAutoBackup()
+        }
+    }
+
+    fun focusViewpoint(vp: ViewpointEntity) {
+        _isFollowingGps.value = false
+        val targetZoom = maxOf(_cameraZoom.value, 15.2f)
+        _cameraLat.value = vp.lat
+        _cameraLon.value = vp.lon
+        _cameraZoom.value = targetZoom
+        saveCameraDebounced(vp.lat, vp.lon, targetZoom)
     }
 
     fun setBaseSource(id: String) {
@@ -288,14 +513,6 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 app.getString(R.string.msg_cam_north)
             }
         }
-    }
-
-    fun setBlendMode(mode: LayerBlendMode) {
-        viewModelScope.launch { prefsStore.setBlendMode(mode) }
-    }
-
-    fun setCurtainPosition(pos: Float) {
-        viewModelScope.launch { prefsStore.setCurtainPosition(pos) }
     }
 
     fun toggleGhostTracks() {
@@ -387,6 +604,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startRecording() {
+        previewGpsClient.stop()
         val p = prefs.value
         val interval = if (p.activityProfile == ActivityProfile.CUSTOM) p.customIntervalSec else p.activityProfile.defaultIntervalSec
         val minDist = if (p.activityProfile == ActivityProfile.CUSTOM) p.customMinDistanceM else p.activityProfile.defaultMinDistanceM
@@ -423,6 +641,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             db.mapSourceDao().upsert(source)
             _toastMessage.value = app.getString(R.string.msg_source_saved, source.name)
+            scheduleAutoBackup()
         }
     }
 
@@ -433,19 +652,27 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             if (prefs.value.baseSourceId == id) prefsStore.setBaseSourceId("opentopomap")
             if (prefs.value.overlaySourceId == id) prefsStore.setOverlaySourceId("esri_imagery")
             _toastMessage.value = app.getString(R.string.msg_source_removed)
+            scheduleAutoBackup()
         }
     }
 
     fun fetchWmsCapabilities(url: String, version: WmsVersion) {
+        if (url.isBlank()) return
         viewModelScope.launch {
             _wmsLoading.value = true
             _wmsError.value = null
             _wmsLayers.value = emptyList()
+            _wmsSuggestedUrl.value = null
+            _wmsCapabilitiesResult.value = null
             val result = tileEngine.fetchWmsCapabilities(url, version)
             _wmsLoading.value = false
-            result.onSuccess { list ->
-                _wmsLayers.value = list
-                if (list.isEmpty()) _wmsError.value = app.getString(R.string.msg_wms_empty)
+            result.onSuccess { caps ->
+                _wmsCapabilitiesResult.value = caps
+                _wmsLayers.value = caps.layers
+                _wmsSuggestedUrl.value = caps.suggestedGetMapUrl
+                if (caps.layers.isEmpty()) {
+                    _wmsError.value = app.getString(R.string.msg_wms_empty)
+                }
             }.onFailure { err ->
                 _wmsError.value = app.getString(R.string.msg_wms_error, err.localizedMessage ?: "")
             }
@@ -453,7 +680,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearWmsCapabilitiesState() {
+        _wmsCapabilitiesResult.value = null
         _wmsLayers.value = emptyList()
+        _wmsSuggestedUrl.value = null
         _wmsError.value = null
         _wmsLoading.value = false
     }
@@ -472,6 +701,131 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun clearAllMapCache() {
+        viewModelScope.launch {
+            tileEngine.clearAllMapCache()
+            _toastMessage.value = app.getString(R.string.msg_all_cache_cleared)
+        }
+    }
+
+    // --- Uninstall-Proof Local Backup & Sync ---
+    private fun scheduleAutoBackup() {
+        autoBackupJob?.cancel()
+        autoBackupJob = viewModelScope.launch {
+            delay(1800L)
+            BackupManager.autoMirrorSnapshot(app, db, prefsStore)
+        }
+    }
+
+    fun exportBackupToUri(targetUri: Uri) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            val res = BackupManager.exportToUri(app, db, prefsStore, targetUri)
+            _backupBusy.value = false
+            res.onSuccess { count ->
+                _toastMessage.value = app.getString(R.string.msg_backup_exported, count)
+            }.onFailure { err ->
+                _toastMessage.value = app.getString(R.string.msg_backup_error, err.localizedMessage ?: "")
+            }
+        }
+    }
+
+    fun importBackupFromUri(sourceUri: Uri, restoreSettings: Boolean = true) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            val res = BackupManager.restoreFromFileUri(app, db, prefsStore, sourceUri, restoreSettings)
+            _backupBusy.value = false
+            res.onSuccess { sum ->
+                _toastMessage.value = app.getString(
+                    R.string.msg_backup_restored,
+                    sum.restoredTracks,
+                    sum.restoredViewpoints,
+                    sum.restoredMapSources
+                )
+            }.onFailure { err ->
+                _toastMessage.value = app.getString(R.string.msg_backup_error, err.localizedMessage ?: "")
+            }
+        }
+    }
+
+    fun linkAndSyncBackupFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            _backupBusy.value = true
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            prefsStore.setBackupTreeUri(treeUri.toString())
+
+            val hasExistingLocalData = withContext(Dispatchers.IO) {
+                db.trackDao().getCompletedTracks().isNotEmpty() || db.viewpointDao().getAll().isNotEmpty()
+            }
+            val restoreRes = BackupManager.restoreFromTreeUri(
+                context = app,
+                db = db,
+                prefsStore = prefsStore,
+                treeUri = treeUri,
+                restoreSettings = !hasExistingLocalData
+            )
+            val restored = restoreRes.getOrNull()
+            BackupManager.syncToTreeUri(app, db, prefsStore, treeUri)
+            _backupBusy.value = false
+
+            if (restored != null && (restored.restoredTracks > 0 || restored.restoredViewpoints > 0 || restored.restoredMapSources > 0 || restored.restoredSettings)) {
+                _toastMessage.value = app.getString(
+                    R.string.msg_backup_restored,
+                    restored.restoredTracks,
+                    restored.restoredViewpoints,
+                    restored.restoredMapSources
+                )
+            } else {
+                _toastMessage.value = app.getString(R.string.msg_backup_folder_linked)
+            }
+        }
+    }
+
+    fun syncLinkedBackupFolderNow() {
+        val uriStr = prefs.value.backupTreeUri ?: return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            val res = BackupManager.syncToTreeUri(app, db, prefsStore, Uri.parse(uriStr))
+            _backupBusy.value = false
+            res.onSuccess { count ->
+                _toastMessage.value = app.getString(R.string.msg_backup_exported, count)
+            }.onFailure { err ->
+                _toastMessage.value = app.getString(R.string.msg_backup_error, err.localizedMessage ?: "")
+            }
+        }
+    }
+
+    fun restoreFromLinkedBackupFolder() {
+        val uriStr = prefs.value.backupTreeUri ?: return
+        viewModelScope.launch {
+            _backupBusy.value = true
+            val res = BackupManager.restoreFromTreeUri(app, db, prefsStore, Uri.parse(uriStr), restoreSettings = true)
+            _backupBusy.value = false
+            res.onSuccess { sum ->
+                _toastMessage.value = app.getString(
+                    R.string.msg_backup_restored,
+                    sum.restoredTracks,
+                    sum.restoredViewpoints,
+                    sum.restoredMapSources
+                )
+            }.onFailure { err ->
+                _toastMessage.value = app.getString(R.string.msg_backup_error, err.localizedMessage ?: "")
+            }
+        }
+    }
+
+    fun unlinkBackupFolder() {
+        viewModelScope.launch {
+            prefsStore.setBackupTreeUri(null)
+            _toastMessage.value = app.getString(R.string.msg_backup_folder_unlinked)
+        }
+    }
+
     // --- Tracks & GPX ---
     fun importGpxUri(uri: Uri) {
         viewModelScope.launch {
@@ -483,13 +837,15 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     val stats = GeoUtils.computeStats(rawPts)
                     val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }
                     val file = File(gpxDir, "imported_${System.currentTimeMillis()}.gpx")
-                    file.writeText(GpxCodec.buildGpxXml(title, "Importata GPX", rawPts), Charsets.UTF_8)
+                    val gpxXml = GpxCodec.buildGpxXml(title, "Importata GPX", rawPts)
+                    file.writeText(gpxXml, Charsets.UTF_8)
+                    val startedAt = rawPts.first().timeMs
 
                     val trackId = db.trackDao().insertTrack(
                         TrackEntity(
                             title = title,
                             activityProfile = "Importata GPX",
-                            startedAtMs = rawPts.first().timeMs,
+                            startedAtMs = startedAt,
                             endedAtMs = rawPts.last().timeMs,
                             durationMs = stats.durationMs,
                             distanceMeters = stats.distanceMeters,
@@ -503,11 +859,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                         )
                     )
                     db.trackDao().insertPoints(rawPts.map { it.copy(trackId = trackId) })
+                    BackupManager.mirrorTrackGpxToDocuments(app, title, startedAt, gpxXml)
                     trackId
                 }
             }
             result.onSuccess { id ->
                 _toastMessage.value = app.getString(R.string.msg_gpx_imported)
+                scheduleAutoBackup()
                 openTrackInVideo(id)
             }.onFailure { err ->
                 _toastMessage.value = app.getString(R.string.msg_gpx_error, err.localizedMessage ?: "")
@@ -562,20 +920,39 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 _photoPins.value = emptyList()
             }
             _toastMessage.value = app.getString(R.string.msg_track_deleted)
+            scheduleAutoBackup()
         }
     }
 
-    fun shareTrackGpx(track: TrackEntity) {
+    fun shareTrackGpx(track: TrackEntity, trimMeters: Float = 0f) {
         viewModelScope.launch {
+            var tooShortNotice = false
             val file = withContext(Dispatchers.IO) {
+                val rawPts = db.trackDao().getPointsForTrack(track.id)
+                if (trimMeters > 1f && rawPts.size >= 4) {
+                    val trimmed = GeoUtils.slicePrivacyTrim(rawPts, trimMeters)
+                    if (trimmed.size < rawPts.size) {
+                        val shareDir = File(app.cacheDir, "share").apply { mkdirs() }
+                        val f = File(
+                            shareDir,
+                            "cairn_priv_${trimMeters.toInt()}m_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(track.startedAtMs))}.gpx"
+                        )
+                        f.writeText(GpxCodec.buildGpxXml(track.title, track.activityProfile, trimmed), Charsets.UTF_8)
+                        return@withContext f
+                    } else {
+                        tooShortNotice = true
+                    }
+                }
                 val existing = File(track.gpxFilePath)
                 if (existing.exists() && existing.length() > 0L) existing else {
-                    val pts = db.trackDao().getPointsForTrack(track.id)
                     val dir = File(app.filesDir, "gpx").apply { mkdirs() }
                     val f = File(dir, "cairn_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(track.startedAtMs))}.gpx")
-                    f.writeText(GpxCodec.buildGpxXml(track.title, track.activityProfile, pts), Charsets.UTF_8)
+                    f.writeText(GpxCodec.buildGpxXml(track.title, track.activityProfile, rawPts), Charsets.UTF_8)
                     f
                 }
+            }
+            if (tooShortNotice) {
+                _toastMessage.value = app.getString(R.string.msg_share_gpx_too_short, trimMeters.toInt())
             }
             runCatching {
                 val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
@@ -613,8 +990,6 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             val initDur = (recommendedBase / initSpeed).toInt().coerceIn(10, 120)
             _videoConfig.value = _videoConfig.value.copy(
                 staticOverlayOpacity = p.overlayOpacity,
-                blendMode = p.blendMode,
-                curtainPosition = p.curtainPosition,
                 routeColorMode = p.routeColorMode,
                 baseDurationSeconds = recommendedBase,
                 playbackSpeed = initSpeed,
@@ -659,10 +1034,6 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             _previewPhotoBitmaps.value = bmpMap
 
             _activeTab.value = AppTab.VIDEO
-            if (pts.isNotEmpty()) {
-                _cameraLat.value = pts.first().lat
-                _cameraLon.value = pts.first().lon
-            }
             preloadPreviewTiles()
         }
     }

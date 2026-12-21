@@ -11,21 +11,16 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,12 +62,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -81,9 +76,10 @@ import com.example.data.BoundingBox
 import com.example.data.CameraOrientationMode
 import com.example.data.GeoUtils
 import com.example.data.L10n
-import com.example.data.LayerBlendMode
+import com.example.data.MeasuredPoint
 import com.example.data.RouteColorMode
 import com.example.data.TileMode
+import com.example.data.ViewpointEntity
 import com.example.gps.BatteryOptimizationHelper
 import com.example.gps.RecordingPhase
 import com.example.maps.TileMapCanvas
@@ -100,6 +96,14 @@ import com.example.ui.theme.TelemetryMediumStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
+private enum class PendingPermAction {
+    NONE,
+    START_RECORDING,
+    FOLLOW_GPS,
+    WARM_STANDBY,
+    REFRESH_GPS
+}
+
 @Composable
 fun RecordMapScreen(
     viewModel: SentieroViewModel,
@@ -115,6 +119,9 @@ fun RecordMapScreen(
     val dlProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val activeNotes by viewModel.activeNotes.collectAsStateWithLifecycle()
     val trackPointsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
+    val isFollowingGps by viewModel.isFollowingGps.collectAsStateWithLifecycle()
+    val viewpoints by viewModel.viewpoints.collectAsStateWithLifecycle()
+    val measuredPoint by viewModel.measuredPoint.collectAsStateWithLifecycle()
 
     val baseSource = sources.find { it.id == prefs.baseSourceId } ?: sources.firstOrNull()
     val overlaySource = sources.find { it.id == prefs.overlaySourceId }
@@ -132,6 +139,19 @@ fun RecordMapScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showCustomGpsDialog by remember { mutableStateOf(false) }
     var showFieldNoteDialog by remember { mutableStateOf(false) }
+    var isDeckMinimized by remember { mutableStateOf(false) }
+    LaunchedEffect(rec.phase) {
+        if (rec.phase == RecordingPhase.IDLE) {
+            isDeckMinimized = false
+        }
+    }
+    var showWarmStandbyDialog by remember { mutableStateOf(false) }
+    var showViewpointsList by remember { mutableStateOf(false) }
+    var pendingLongPressLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var selectedViewpoint by remember { mutableStateOf<ViewpointEntity?>(null) }
+    var editingViewpointTarget by remember { mutableStateOf<Triple<ViewpointEntity?, Double, Double>?>(null) }
+    var pendingPermAction by remember { mutableStateOf(PendingPermAction.NONE) }
+    var hasPermissionState by remember { mutableStateOf(viewModel.hasLocationPermission()) }
     var visibleBounds by remember { mutableStateOf(BoundingBox(46.50, 12.08, 46.58, 12.20)) }
     var dlMinZoom by remember { mutableFloatStateOf(11f) }
     var dlMaxZoom by remember { mutableFloatStateOf(15f) }
@@ -143,28 +163,65 @@ fun RecordMapScreen(
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        val hasFine = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (hasFine) {
-            viewModel.startRecording()
-        } else {
+        hasPermissionState = granted || viewModel.hasLocationPermission()
+        val action = pendingPermAction
+        pendingPermAction = PendingPermAction.NONE
+        if (hasPermissionState) {
+            when (action) {
+                PendingPermAction.START_RECORDING -> viewModel.startRecording()
+                PendingPermAction.FOLLOW_GPS -> {
+                    viewModel.refreshForegroundGps()
+                    viewModel.toggleFollowGps()
+                }
+                PendingPermAction.WARM_STANDBY -> viewModel.setWarmGpsStandby(true)
+                PendingPermAction.REFRESH_GPS, PendingPermAction.NONE -> viewModel.refreshForegroundGps()
+            }
+        } else if (action != PendingPermAction.NONE) {
             viewModel.showMessage(context.getString(R.string.msg_perm_location))
         }
     }
 
+    fun launchLocationPermission(action: PendingPermAction) {
+        pendingPermAction = action
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        permLauncher.launch(perms)
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        hasPermissionState = granted
+        if (granted) {
+            viewModel.refreshForegroundGps()
+        } else {
+            launchLocationPermission(PendingPermAction.REFRESH_GPS)
+        }
+    }
+
     fun requestStartRecording() {
-        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (hasFine) {
+        val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (hasLoc) {
             viewModel.startRecording()
         } else {
-            val perms = buildList {
-                add(Manifest.permission.ACCESS_FINE_LOCATION)
-                add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }.toTypedArray()
-            permLauncher.launch(perms)
+            launchLocationPermission(PendingPermAction.START_RECORDING)
+        }
+    }
+
+    fun requestFollowGps() {
+        val hasLoc = viewModel.hasLocationPermission()
+        if (hasLoc) {
+            viewModel.toggleFollowGps()
+        } else {
+            launchLocationPermission(PendingPermAction.FOLLOW_GPS)
         }
     }
 
@@ -175,16 +232,18 @@ fun RecordMapScreen(
             baseSource = baseSource,
             overlaySource = overlaySource,
             overlayOpacity = prefs.overlayOpacity,
-            blendMode = prefs.blendMode,
-            curtainPosition = prefs.curtainPosition,
             tileMode = prefs.tileMode,
             centerLat = lat,
             centerLon = lon,
             zoom = zoom,
-            onCameraChange = viewModel::updateCamera,
+            onCameraChange = viewModel::onUserPanMap,
             trackPoints = rec.points,
             ghostTracks = ghostTracks,
             fieldNotes = activeNotes,
+            viewpoints = viewpoints,
+            measuredPoint = measuredPoint,
+            onMapLongPress = { pLat, pLon -> pendingLongPressLatLon = pLat to pLon },
+            onViewpointClick = { vp -> selectedViewpoint = vp },
             routeColorMode = prefs.routeColorMode,
             currentGpsLat = rec.lastLat,
             currentGpsLon = rec.lastLon,
@@ -195,31 +254,6 @@ fun RecordMapScreen(
             onVisibleBoundsChanged = { visibleBounds = it },
             modifier = Modifier.fillMaxSize()
         )
-
-        // Direct vertical drag handle on the split-curtain divider (48dp touch strip, zero pan conflict elsewhere)
-        if (prefs.blendMode == LayerBlendMode.CURTAIN && !showDownloadSheet) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val density = LocalDensity.current
-                val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-                val halfHandlePx = with(density) { 24.dp.toPx() }
-                val handleOffsetX = (widthPx * prefs.curtainPosition - halfHandlePx).roundToInt()
-                val dragState = rememberDraggableState { delta ->
-                    val next = (prefs.curtainPosition + delta / widthPx).coerceIn(0.05f, 0.95f)
-                    viewModel.setCurtainPosition(next)
-                }
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(handleOffsetX, 0) }
-                        .width(48.dp)
-                        .fillMaxHeight()
-                        .draggable(
-                            state = dragState,
-                            orientation = Orientation.Horizontal
-                        )
-                        .testTag("curtain_drag_handle")
-                )
-            }
-        }
 
         // Subtle top gradient scrim for legible floating pills
         Box(
@@ -233,12 +267,12 @@ fun RecordMapScreen(
                 )
         )
 
-        // Top floating control bar: Auto/Offline toggle, Battery status, Download Area
+        // Top floating control bar: Auto/Offline toggle, GPS/Standby chip, Battery status, Download Area
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topPadding.calculateTopPadding() + 10.dp, start = 14.dp, end = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(top = topPadding.calculateTopPadding() + 10.dp, start = 12.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Hybrid Auto / Solo Offline quick toggle
@@ -259,9 +293,9 @@ fun RecordMapScreen(
                     .testTag("tile_mode_toggle")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) CairnIcons.CloudOff else CairnIcons.Wifi,
@@ -271,8 +305,53 @@ fun RecordMapScreen(
                     )
                     Text(
                         text = stringResource(L10n.tileModeLabelRes(prefs.tileMode)),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
                         color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            // Live GPS & Warm Standby status chip
+            val gpsChipColor = when {
+                !hasPermissionState -> SignalRed
+                rec.isWarmStandby && rec.hasGpsLock -> GlacierTeal
+                rec.hasGpsLock -> GlacierTeal
+                rec.isWarmStandby || rec.isSearchingGps -> SummitGold
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val gpsChipLabel = when {
+                !hasPermissionState -> stringResource(R.string.gps_chip_off)
+                rec.isWarmStandby && rec.hasGpsLock -> stringResource(R.string.gps_chip_standby, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
+                rec.isWarmStandby -> stringResource(R.string.gps_chip_standby_searching)
+                rec.hasGpsLock -> stringResource(R.string.gps_chip_locked, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
+                else -> stringResource(R.string.gps_chip_searching)
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (rec.isWarmStandby) SlatePineElevated.copy(alpha = 0.95f) else SlatePineCard.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, gpsChipColor.copy(alpha = 0.72f)),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { showWarmStandbyDialog = true }
+                    .testTag("gps_warm_standby_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (rec.hasGpsLock) CairnIcons.FilledMyLocation else CairnIcons.MyLocation,
+                        contentDescription = stringResource(R.string.cd_gps_status),
+                        tint = gpsChipColor,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = gpsChipLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = gpsChipColor,
+                        maxLines = 1
                     )
                 }
             }
@@ -288,20 +367,14 @@ fun RecordMapScreen(
                     .testTag("battery_status_chip")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (isBatteryExempt) CairnIcons.BatterySaver else CairnIcons.BatteryAlert,
                         contentDescription = stringResource(R.string.cd_battery),
                         tint = if (isBatteryExempt) GlacierTeal else AlpineOrange,
                         modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(if (isBatteryExempt) R.string.record_battery_ok else R.string.record_battery_warn),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isBatteryExempt) GlacierTeal else AlpineOrange
                     )
                 }
             }
@@ -319,7 +392,7 @@ fun RecordMapScreen(
                     .testTag("download_area_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -331,19 +404,20 @@ fun RecordMapScreen(
                     )
                     Text(
                         text = stringResource(R.string.record_area_btn),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
                         color = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
         }
 
-        // Right-side map camera mode (Nord / POV), zoom & recenter floating buttons
+        // Right-side map camera mode (Nord / POV), zoom, viewpoints & MyTrail Follow/Detach buttons
         val isPov = prefs.recordCameraMode == CameraOrientationMode.POV
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp, bottom = 180.dp),
+                .padding(end = 12.dp, bottom = 148.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
@@ -369,7 +443,7 @@ fun RecordMapScreen(
                 border = BorderStroke(1.dp, SlatePineOutline)
             ) {
                 IconButton(
-                    onClick = { viewModel.updateCamera(lat, lon, zoom + 1f) },
+                    onClick = { viewModel.adjustCameraZoom(+1f) },
                     modifier = Modifier.testTag("zoom_in_button")
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.cd_zoom_in), modifier = Modifier.size(20.dp))
@@ -381,7 +455,7 @@ fun RecordMapScreen(
                 border = BorderStroke(1.dp, SlatePineOutline)
             ) {
                 IconButton(
-                    onClick = { viewModel.updateCamera(lat, lon, zoom - 1f) },
+                    onClick = { viewModel.adjustCameraZoom(-1f) },
                     modifier = Modifier.testTag("zoom_out_button")
                 ) {
                     Icon(CairnIcons.Remove, contentDescription = stringResource(R.string.cd_zoom_out), modifier = Modifier.size(20.dp))
@@ -400,6 +474,23 @@ fun RecordMapScreen(
                         imageVector = CairnIcons.AltRoute,
                         contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
                         tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (viewpoints.isNotEmpty()) SlatePineElevated.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, if (viewpoints.isNotEmpty()) SummitGold.copy(alpha = 0.7f) else SlatePineOutline)
+            ) {
+                IconButton(
+                    onClick = { showViewpointsList = true },
+                    modifier = Modifier.testTag("viewpoints_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Place,
+                        contentDescription = stringResource(R.string.cd_viewpoints),
+                        tint = if (viewpoints.isNotEmpty()) SummitGold else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -425,48 +516,122 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = SlatePineCard.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, SlatePineOutline)
+                color = if (isFollowingGps) GlacierTeal.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, if (isFollowingGps) GlacierTeal else SlatePineOutline)
             ) {
                 IconButton(
-                    onClick = { viewModel.centerOnGps() },
+                    onClick = { requestFollowGps() },
                     modifier = Modifier.testTag("recenter_gps_button")
                 ) {
                     Icon(
-                        CairnIcons.MyLocation,
-                        contentDescription = stringResource(R.string.cd_recenter_gps),
-                        tint = if (rec.hasGpsLock) GlacierTeal else MaterialTheme.colorScheme.onSurface,
+                        imageVector = if (isFollowingGps) CairnIcons.FilledMyLocation else CairnIcons.MyLocation,
+                        contentDescription = stringResource(
+                            if (isFollowingGps) R.string.cd_follow_gps_on else R.string.cd_follow_gps_off
+                        ),
+                        tint = when {
+                            isFollowingGps -> Color(0xFF021A15)
+                            rec.hasGpsLock -> GlacierTeal
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        // Attribution pill (always visible as required by OSM/OpenTopoMap/CyclOSM/Esri)
-        val attrText = buildString {
-            baseSource?.let { append(it.attribution) }
-            val overlayActive = prefs.blendMode == LayerBlendMode.CURTAIN || prefs.overlayOpacity > 0.05f
-            if (overlayActive && overlaySource != null && overlaySource.id != baseSource?.id) {
-                append(" + ")
-                append(overlaySource.name)
+        // Top-left Attribution + optional Beeline straight-line measurement HUD banner
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = topPadding.calculateTopPadding() + 58.dp, start = 14.dp, end = 86.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val attrText = buildString {
+                baseSource?.let { append(it.attribution) }
+                if (prefs.overlayOpacity > 0.05f && overlaySource != null && overlaySource.id != baseSource?.id) {
+                    append(" + ")
+                    append(overlaySource.name)
+                }
             }
-        }
-        if (attrText.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Color(0xA60A110E),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = topPadding.calculateTopPadding() + 62.dp, start = 14.dp, end = 90.dp)
-            ) {
-                Text(
-                    text = attrText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                    color = Color(0xFFD0DBD5),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+            if (attrText.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xA60A110E)
+                ) {
+                    Text(
+                        text = attrText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                        color = Color(0xFFD0DBD5),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            measuredPoint?.let { mp ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SlatePineElevated.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, SummitGold),
+                    modifier = Modifier.testTag("beeline_hud_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = CairnIcons.AltRoute,
+                            contentDescription = null,
+                            tint = SummitGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            if (mp.label.isNotBlank()) {
+                                Text(
+                                    text = mp.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val gpsLat = rec.lastLat
+                            val gpsLon = rec.lastLon
+                            val beelineText = if (gpsLat != null && gpsLon != null) {
+                                val distM = GeoUtils.haversineMeters(gpsLat, gpsLon, mp.lat, mp.lon)
+                                val brg = GeoUtils.bearingDegrees(gpsLat, gpsLon, mp.lat, mp.lon)
+                                stringResource(
+                                    R.string.beeline_badge_short,
+                                    GeoUtils.formatDistance(distM),
+                                    brg.roundToInt(),
+                                    GeoUtils.cardinalDirection(brg)
+                                )
+                            } else {
+                                stringResource(R.string.beeline_no_gps)
+                            }
+                            Text(
+                                text = beelineText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SummitGold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.setMeasuredPoint(null) },
+                            modifier = Modifier.testTag("close_beeline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = stringResource(R.string.action_close),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -526,8 +691,10 @@ fun RecordMapScreen(
                 }
             }
 
+            val showExpandedDeck = rec.phase == RecordingPhase.IDLE || !isDeckMinimized
+
             // Compact route coloring selector + min/max legend strip while recording
-            if (rec.phase != RecordingPhase.IDLE && !showDownloadSheet) {
+            AnimatedVisibility(visible = rec.phase != RecordingPhase.IDLE && !showDownloadSheet && showExpandedDeck) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = SlatePineCard.copy(alpha = 0.90f),
@@ -578,90 +745,49 @@ fun RecordMapScreen(
                 }
             }
 
-            // Persistent real-time Overlay Compare Control (Fade vs Vertical Curtain)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = SlatePineCard.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, SlatePineOutline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            // Compact real-time Overlay Fade Opacity bar (hidden while recording panel is minimized for full-map view)
+            AnimatedVisibility(visible = showExpandedDeck || showDownloadSheet) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SlatePineCard.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, SlatePineOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        LayerBlendMode.entries.forEach { mode ->
-                            val active = prefs.blendMode == mode
-                            FilterChip(
-                                selected = active,
-                                onClick = { viewModel.setBlendMode(mode) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (mode == LayerBlendMode.CURTAIN) CairnIcons.Compare else CairnIcons.Layers,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                },
-                                label = { Text(stringResource(L10n.blendModeLabelRes(mode)), style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AlpineOrange.copy(alpha = 0.22f),
-                                    selectedLabelColor = AlpineOrange,
-                                    selectedLeadingIconColor = AlpineOrange
-                                ),
-                                modifier = Modifier.testTag("record_blend_${mode.name.lowercase()}")
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            imageVector = CairnIcons.Layers,
+                            contentDescription = null,
+                            tint = AlpineOrange,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
-                            text = overlaySource?.name ?: stringResource(R.string.record_overlay_fallback),
+                            text = stringResource(
+                                R.string.record_overlay_pct,
+                                overlaySource?.name ?: stringResource(R.string.record_overlay_fallback),
+                                (prefs.overlayOpacity * 100).roundToInt()
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.width(126.dp)
                         )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val isCurtain = prefs.blendMode == LayerBlendMode.CURTAIN
-                        Text(
-                            text = if (isCurtain) {
-                                stringResource(R.string.record_curtain_pct, (prefs.curtainPosition * 100).roundToInt())
-                            } else {
-                                "${(prefs.overlayOpacity * 100).roundToInt()}%"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AlpineOrange,
-                            modifier = Modifier.width(82.dp)
+                        Slider(
+                            value = prefs.overlayOpacity,
+                            onValueChange = { viewModel.setOverlayOpacity(it) },
+                            valueRange = 0f..1f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = AlpineOrange,
+                                activeTrackColor = AlpineOrange
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("overlay_opacity_slider")
                         )
-                        if (isCurtain) {
-                            Slider(
-                                value = prefs.curtainPosition,
-                                onValueChange = { viewModel.setCurtainPosition(it) },
-                                valueRange = 0.05f..0.95f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AlpineOrange,
-                                    activeTrackColor = AlpineOrange
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("curtain_position_slider")
-                            )
-                        } else {
-                            Slider(
-                                value = prefs.overlayOpacity,
-                                onValueChange = { viewModel.setOverlayOpacity(it) },
-                                valueRange = 0f..1f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = AlpineOrange,
-                                    activeTrackColor = AlpineOrange
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("overlay_opacity_slider")
-                            )
-                        }
                     }
                 }
             }
@@ -689,7 +815,7 @@ fun RecordMapScreen(
                 )
             }
 
-            AnimatedVisibility(visible = !showDownloadSheet) {
+            AnimatedVisibility(visible = !showDownloadSheet && showExpandedDeck) {
                 RecordingControlDeck(
                     recPhase = rec.phase,
                     distanceMeters = rec.distanceMeters,
@@ -711,8 +837,61 @@ fun RecordMapScreen(
                     onStart = { requestStartRecording() },
                     onPause = { viewModel.pauseRecording() },
                     onResume = { viewModel.resumeRecording() },
-                    onRequestStop = { showStopConfirm = true }
+                    onRequestStop = { showStopConfirm = true },
+                    onCollapse = { isDeckMinimized = true }
                 )
+            }
+
+            // OsmAnd-style floating map REC button to recall the recording deck when minimized
+            AnimatedVisibility(visible = !showDownloadSheet && rec.phase != RecordingPhase.IDLE && isDeckMinimized) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start
+                ) {
+                    val isRecActive = rec.phase == RecordingPhase.RECORDING
+                    val accent = if (isRecActive) SignalRed else SummitGold
+                    Surface(
+                        shape = CircleShape,
+                        color = SlatePineElevated.copy(alpha = 0.95f),
+                        border = BorderStroke(1.5.dp, accent),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(CircleShape)
+                            .clickable { isDeckMinimized = false }
+                            .testTag("expand_recording_panel_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Text(
+                                text = stringResource(if (isRecActive) R.string.rec_badge_live else R.string.rec_badge_paused),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                            Text(
+                                text = "${GeoUtils.formatDistance(rec.distanceMeters)} • ${GeoUtils.formatDuration(rec.elapsedMs)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = JetBrainsMonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Icon(
+                                imageVector = CairnIcons.ArrowUpward,
+                                contentDescription = stringResource(R.string.cd_expand_rec_panel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -872,6 +1051,109 @@ fun RecordMapScreen(
             }
         )
     }
+
+    if (showWarmStandbyDialog) {
+        WarmStandbyDialog(
+            hasPermission = hasPermissionState,
+            hasFix = rec.hasGpsLock,
+            accuracyM = rec.lastAccuracyM,
+            warmStandbyEnabled = prefs.warmGpsStandby,
+            onToggleWarmStandby = { enabled ->
+                if (enabled && !viewModel.hasLocationPermission()) {
+                    launchLocationPermission(PendingPermAction.WARM_STANDBY)
+                } else {
+                    viewModel.setWarmGpsStandby(enabled)
+                }
+            },
+            onRefreshGpsNow = { viewModel.refreshForegroundGps(showToastIfDenied = true) },
+            onRequestPermission = { launchLocationPermission(PendingPermAction.REFRESH_GPS) },
+            onDismiss = { showWarmStandbyDialog = false }
+        )
+    }
+
+    pendingLongPressLatLon?.let { (pLat, pLon) ->
+        MapLongPressDialog(
+            targetLat = pLat,
+            targetLon = pLon,
+            gpsLat = rec.lastLat,
+            gpsLon = rec.lastLon,
+            onMeasureBeeline = {
+                viewModel.setMeasuredPoint(MeasuredPoint(pLat, pLon))
+                pendingLongPressLatLon = null
+            },
+            onSaveViewpoint = {
+                pendingLongPressLatLon = null
+                editingViewpointTarget = Triple(null, pLat, pLon)
+            },
+            onDismiss = { pendingLongPressLatLon = null }
+        )
+    }
+
+    if (showViewpointsList) {
+        ViewpointsListDialog(
+            viewpoints = viewpoints,
+            gpsLat = rec.lastLat,
+            gpsLon = rec.lastLon,
+            onAddCurrentLocation = {
+                showViewpointsList = false
+                val targetLat = rec.lastLat ?: lat
+                val targetLon = rec.lastLon ?: lon
+                editingViewpointTarget = Triple(null, targetLat, targetLon)
+            },
+            onSelectViewpoint = { vp ->
+                showViewpointsList = false
+                viewModel.focusViewpoint(vp)
+                selectedViewpoint = vp
+            },
+            onDismiss = { showViewpointsList = false }
+        )
+    }
+
+    selectedViewpoint?.let { vp ->
+        ViewpointDetailDialog(
+            viewpoint = vp,
+            gpsLat = rec.lastLat,
+            gpsLon = rec.lastLon,
+            onMeasureBeeline = {
+                viewModel.setMeasuredPoint(MeasuredPoint(vp.lat, vp.lon, vp.name))
+                selectedViewpoint = null
+            },
+            onCenter = {
+                viewModel.focusViewpoint(vp)
+                selectedViewpoint = null
+            },
+            onEdit = {
+                selectedViewpoint = null
+                editingViewpointTarget = Triple(vp, vp.lat, vp.lon)
+            },
+            onDelete = {
+                viewModel.deleteViewpoint(vp.id)
+                selectedViewpoint = null
+            },
+            onDismiss = { selectedViewpoint = null }
+        )
+    }
+
+    editingViewpointTarget?.let { (existing, tLat, tLon) ->
+        ViewpointEditorDialog(
+            initial = existing,
+            targetLat = tLat,
+            targetLon = tLon,
+            onSave = { name, note, cat ->
+                viewModel.saveViewpoint(
+                    existingId = existing?.id,
+                    name = name,
+                    note = note,
+                    category = cat,
+                    lat = tLat,
+                    lon = tLon,
+                    ele = existing?.ele ?: rec.currentAltitudeM
+                )
+                editingViewpointTarget = null
+            },
+            onDismiss = { editingViewpointTarget = null }
+        )
+    }
 }
 
 @Composable
@@ -890,7 +1172,8 @@ private fun RecordingControlDeck(
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
-    onRequestStop: () -> Unit
+    onRequestStop: () -> Unit,
+    onCollapse: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -909,22 +1192,44 @@ private fun RecordingControlDeck(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Activity Profile quick row
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(ActivityProfile.entries) { profile ->
-                    val selected = profile == selectedProfile
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectProfile(profile) },
-                        label = { Text(stringResource(L10n.activityShortRes(profile)), style = MaterialTheme.typography.labelLarge) },
-                        leadingIcon = if (profile == ActivityProfile.CUSTOM) {
-                            { Icon(CairnIcons.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) }
-                        } else null,
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AlpineOrange.copy(alpha = 0.22f),
-                            selectedLabelColor = AlpineOrange
+            // Activity Profile quick row + minimize button during active recording
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(ActivityProfile.entries) { profile ->
+                        val selected = profile == selectedProfile
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectProfile(profile) },
+                            label = { Text(stringResource(L10n.activityShortRes(profile)), style = MaterialTheme.typography.labelLarge) },
+                            leadingIcon = if (profile == ActivityProfile.CUSTOM) {
+                                { Icon(CairnIcons.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                            } else null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AlpineOrange.copy(alpha = 0.22f),
+                                selectedLabelColor = AlpineOrange
+                            )
                         )
-                    )
+                    }
+                }
+                if (recPhase != RecordingPhase.IDLE) {
+                    IconButton(
+                        onClick = onCollapse,
+                        modifier = Modifier.testTag("collapse_recording_panel_button")
+                    ) {
+                        Icon(
+                            imageVector = CairnIcons.ArrowDownward,
+                            contentDescription = stringResource(R.string.cd_collapse_rec_panel),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 

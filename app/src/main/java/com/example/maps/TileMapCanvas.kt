@@ -5,16 +5,23 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -26,19 +33,25 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.BoundingBox
 import com.example.data.GeoUtils
-import com.example.data.LayerBlendMode
 import com.example.data.MapSourceEntity
+import com.example.data.MeasuredPoint
 import com.example.data.RouteColorMode
 import com.example.data.TileMode
 import com.example.data.TrackNoteEntity
 import com.example.data.TrackPointEntity
+import com.example.data.ViewpointCategory
+import com.example.data.ViewpointEntity
 import com.example.ui.theme.AlpineOrange
 import com.example.ui.theme.GlacierTeal
 import com.example.ui.theme.SlatePineBg
@@ -55,10 +68,10 @@ import kotlin.math.sin
 
 /**
  * Shared 3D perspective camera transform helper used by both TileMapCanvas and ReliveFrameRenderer.
- * Tilts the flat map around X for an authentic sat-nav / Relive 3D flyover feel with horizon haze.
+ * Tilts the flat map around X for an authentic, comfortable 3D flyover feel with horizon haze.
  */
 object Map3DCamera {
-    const val MAX_POV_TILT_DEG = 56f
+    const val MAX_POV_TILT_DEG = 46f
 
     fun buildPerspectiveMatrix(
         pivotX: Float,
@@ -96,11 +109,11 @@ object Map3DCamera {
 
 /**
  * High-performance Compose dual-layer raster tile map with:
- * - Real-time cross-fade opacity OR vertical split-curtain ("Before / After") compare
- * - Smooth North-up (0° flat) and true 3D Perspective POV Navigator mode (56° tilt + horizon haze)
+ * - Real-time cross-fade overlay opacity
+ * - Smooth North-up (0° flat) and calm 3D Perspective POV Navigator mode (46° tilt + horizon haze)
  * - 3D-elevated track ribbon with soft ground shadow when elevation data exists
  * - Ghost tracks overlay for orienting across saved .gpx trails
- * - Quick field note pins
+ * - Quick field note pins & persistent MyTrail-style Viewpoints (tap to inspect, long-press to pin)
  * - Selectable route coloring (Solid, Elevation, Speed, Grade)
  * - Silent parent-tile overzoom when offline or while loading
  */
@@ -110,8 +123,6 @@ fun TileMapCanvas(
     baseSource: MapSourceEntity?,
     overlaySource: MapSourceEntity?,
     overlayOpacity: Float,
-    blendMode: LayerBlendMode = LayerBlendMode.FADE,
-    curtainPosition: Float = 0.5f,
     tileMode: TileMode,
     centerLat: Double,
     centerLon: Double,
@@ -120,6 +131,10 @@ fun TileMapCanvas(
     trackPoints: List<TrackPointEntity> = emptyList(),
     ghostTracks: List<List<TrackPointEntity>> = emptyList(),
     fieldNotes: List<TrackNoteEntity> = emptyList(),
+    viewpoints: List<ViewpointEntity> = emptyList(),
+    measuredPoint: MeasuredPoint? = null,
+    onMapLongPress: ((lat: Double, lon: Double) -> Unit)? = null,
+    onViewpointClick: ((ViewpointEntity) -> Unit)? = null,
     routeColorMode: RouteColorMode = RouteColorMode.SOLID,
     currentGpsLat: Double? = null,
     currentGpsLon: Double? = null,
@@ -132,17 +147,27 @@ fun TileMapCanvas(
     modifier: Modifier = Modifier
 ) {
     val tileRevision by tileEngine.tileRevision.collectAsStateWithLifecycle()
-    val targetRotation = if (isPovMode) -bearingDeg else 0f
+
+    // Track shortest-arc rotation continuously so 359° -> 1° never spins full-circle
+    var continuousTargetRot by remember { mutableFloatStateOf(if (isPovMode) -bearingDeg else 0f) }
+    val rawTargetRot = if (isPovMode) -bearingDeg else 0f
+    LaunchedEffect(rawTargetRot) {
+        var delta = (rawTargetRot - (continuousTargetRot % 360f))
+        while (delta > 180f) delta -= 360f
+        while (delta < -180f) delta += 360f
+        continuousTargetRot += delta
+    }
+
     val targetTilt = if (isPovMode) Map3DCamera.MAX_POV_TILT_DEG else 0f
 
     val smoothRotation by animateFloatAsState(
-        targetValue = targetRotation,
-        animationSpec = tween(durationMillis = 360),
+        targetValue = continuousTargetRot,
+        animationSpec = tween(durationMillis = 650),
         label = "map_pov_rotation"
     )
     val smoothTilt by animateFloatAsState(
         targetValue = targetTilt,
-        animationSpec = tween(durationMillis = 420),
+        animationSpec = tween(durationMillis = 520),
         label = "map_pov_tilt"
     )
 
@@ -156,26 +181,153 @@ fun TileMapCanvas(
     val overlayPaint = remember {
         Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     }
+    val vpLabelPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.parseColor("#F1F5F2")
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
+    val vpLabelBgPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(215, 16, 24, 20)
+        }
+    }
+
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val hitRadiusPx = with(density) { 36.dp.toPx() }
+    val labelTextSizePx = with(density) { 11.dp.toPx() }
+    val vpLabelPadX = with(density) { 6.dp.toPx() }
+    val vpLabelPadY = with(density) { 3.dp.toPx() }
+    val vpLabelOffsetY = with(density) { 16.dp.toPx() }
+
+    val curLat by rememberUpdatedState(centerLat)
+    val curLon by rememberUpdatedState(centerLon)
+    val curZoom by rememberUpdatedState(zoom)
+    val curRot by rememberUpdatedState(smoothRotation)
+    val curTilt by rememberUpdatedState(smoothTilt)
+    val curViewpoints by rememberUpdatedState(viewpoints)
+    val curOnCameraChange by rememberUpdatedState(onCameraChange)
+    val curOnLongPress by rememberUpdatedState(onMapLongPress)
+    val curOnViewpointClick by rememberUpdatedState(onViewpointClick)
+
+    fun screenToLatLon(offset: Offset): Pair<Double, Double>? {
+        val w = canvasSize.width.toFloat()
+        val h = canvasSize.height.toFloat()
+        if (w <= 1f || h <= 1f) return null
+
+        val zInt = curZoom.roundToInt().coerceIn(2, 18)
+        val scaleFactor = 2.0.pow((curZoom - zInt).toDouble()).toFloat()
+        val tileSizePx = 256f * scaleFactor
+        val worldPx = (1 shl zInt) * tileSizePx
+        val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(curLat, curLon)
+        val tiltFrac = (curTilt / Map3DCamera.MAX_POV_TILT_DEG).coerceIn(0f, 1f)
+        val pivotX = w / 2f
+        val pivotY = h * (0.50f + 0.14f * tiltFrac)
+        val leftWorldPx = (cWx * worldPx).toFloat() - pivotX
+        val topWorldPx = (cWy * worldPx).toFloat() - pivotY
+
+        val pt = floatArrayOf(offset.x, offset.y)
+        if (abs(curRot) > 0.3f || abs(curTilt) > 0.3f) {
+            val mat = Map3DCamera.buildPerspectiveMatrix(
+                pivotX = pivotX,
+                pivotY = pivotY,
+                rotationDeg = curRot,
+                tiltDeg = curTilt,
+                viewW = w,
+                viewH = h,
+                zoomBoost = 1f + 0.14f * tiltFrac
+            )
+            val inv = Matrix()
+            if (mat.invert(inv)) {
+                inv.mapPoints(pt)
+            }
+        }
+        val wx = ((pt[0] + leftWorldPx) / worldPx).toDouble()
+        val wy = ((pt[1] + topWorldPx) / worldPx).toDouble()
+        return GeoUtils.worldNormalizedToLatLon(wx, wy)
+    }
+
+    fun latLonToScreenApprox(lat: Double, lon: Double): Offset? {
+        val w = canvasSize.width.toFloat()
+        val h = canvasSize.height.toFloat()
+        if (w <= 1f || h <= 1f) return null
+
+        val zInt = curZoom.roundToInt().coerceIn(2, 18)
+        val scaleFactor = 2.0.pow((curZoom - zInt).toDouble()).toFloat()
+        val tileSizePx = 256f * scaleFactor
+        val worldPx = (1 shl zInt) * tileSizePx
+        val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(curLat, curLon)
+        val tiltFrac = (curTilt / Map3DCamera.MAX_POV_TILT_DEG).coerceIn(0f, 1f)
+        val pivotX = w / 2f
+        val pivotY = h * (0.50f + 0.14f * tiltFrac)
+        val leftWorldPx = (cWx * worldPx).toFloat() - pivotX
+        val topWorldPx = (cWy * worldPx).toFloat() - pivotY
+
+        val (wx, wy) = GeoUtils.latLonToWorldNormalized(lat, lon)
+        val pt = floatArrayOf((wx * worldPx).toFloat() - leftWorldPx, (wy * worldPx).toFloat() - topWorldPx)
+        if (abs(curRot) > 0.3f || abs(curTilt) > 0.3f) {
+            val mat = Map3DCamera.buildPerspectiveMatrix(
+                pivotX = pivotX,
+                pivotY = pivotY,
+                rotationDeg = curRot,
+                tiltDeg = curTilt,
+                viewW = w,
+                viewH = h,
+                zoomBoost = 1f + 0.14f * tiltFrac
+            )
+            mat.mapPoints(pt)
+        }
+        return Offset(pt[0], pt[1])
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(SlatePineBg)
-            .pointerInput(centerLat, centerLon, zoom, smoothRotation, smoothTilt) {
+            .onSizeChanged { canvasSize = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { tapOffset ->
+                        val vpClick = curOnViewpointClick ?: return@detectTapGestures
+                        var bestVp: ViewpointEntity? = null
+                        var bestDist = hitRadiusPx
+                        for (vp in curViewpoints) {
+                            val sp = latLonToScreenApprox(vp.lat, vp.lon) ?: continue
+                            val d = hypot(tapOffset.x - sp.x, tapOffset.y - sp.y)
+                            if (d <= bestDist) {
+                                bestDist = d
+                                bestVp = vp
+                            }
+                        }
+                        if (bestVp != null) {
+                            vpClick(bestVp)
+                        }
+                    },
+                    onLongPress = { pressOffset ->
+                        val lp = curOnLongPress ?: return@detectTapGestures
+                        screenToLatLon(pressOffset)?.let { (la, lo) ->
+                            lp(la, lo)
+                        }
+                    }
+                )
+            }
+            .pointerInput(Unit) {
                 detectTransformGestures { _, pan, gestureZoom, _ ->
-                    val newZoom = (zoom + ln(gestureZoom.toDouble()).toFloat() / ln(2.0).toFloat())
+                    val newZoom = (curZoom + ln(gestureZoom.toDouble()).toFloat() / ln(2.0).toFloat())
                         .coerceIn(3.0f, 18.0f)
-                    val tiltRad = Math.toRadians(smoothTilt.toDouble())
+                    val tiltRad = Math.toRadians(curTilt.toDouble())
                     val unTiltY = pan.y / cos(tiltRad).coerceAtLeast(0.45).toFloat()
-                    val rad = Math.toRadians(-smoothRotation.toDouble())
+                    val rad = Math.toRadians(-curRot.toDouble())
                     val worldPanX = (pan.x * cos(rad) - unTiltY * sin(rad)).toFloat()
                     val worldPanY = (pan.x * sin(rad) + unTiltY * cos(rad)).toFloat()
-                    val worldSizePx = 256.0 * 2.0.pow(zoom.toDouble())
-                    val (wx, wy) = GeoUtils.latLonToWorldNormalized(centerLat, centerLon)
+                    val worldSizePx = 256.0 * 2.0.pow(curZoom.toDouble())
+                    val (wx, wy) = GeoUtils.latLonToWorldNormalized(curLat, curLon)
                     val newWx = (wx - worldPanX / worldSizePx).coerceIn(0.0, 1.0)
                     val newWy = (wy - worldPanY / worldSizePx).coerceIn(0.0, 1.0)
                     val (newLat, newLon) = GeoUtils.worldNormalizedToLatLon(newWx, newWy)
-                    onCameraChange(newLat, newLon, newZoom)
+                    curOnCameraChange(newLat, newLon, newZoom)
                 }
             }
     ) {
@@ -251,7 +403,7 @@ fun TileMapCanvas(
 
             val hasOverlay = overlaySource != null && overlaySource.id != baseSource?.id
 
-            // 1. BASE raster layer in 2D or true 3D tilted perspective
+            // 1. BASE raster layer in 2D or tilted 3D perspective
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 nc.save()
@@ -267,45 +419,18 @@ fun TileMapCanvas(
                 nc.restore()
             }
 
-            // 2. OVERLAY raster layer: Cross-Fade OR upright Vertical Split-Curtain ("Before / After")
-            if (hasOverlay && overlaySource != null) {
-                if (blendMode == LayerBlendMode.CURTAIN) {
-                    val splitX = (size.width * curtainPosition.coerceIn(0.02f, 0.98f))
-                    clipRect(left = splitX, top = 0f, right = size.width, bottom = size.height) {
-                        drawIntoCanvas { canvas ->
-                            val nc = canvas.nativeCanvas
-                            nc.save()
-                            if (isTransformed) nc.concat(perspMatrix)
-                            overlayPaint.alpha = 255
-                            drawRasterLayerNative(
-                                nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
-                                leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint
-                            )
-                            nc.restore()
-                        }
-                    }
-                    // Crisp upright vertical split divider line & handle
-                    drawLine(
-                        color = Color(0xEEFFFFFF),
-                        start = Offset(splitX, 0f),
-                        end = Offset(splitX, size.height),
-                        strokeWidth = 3.5f
+            // 2. OVERLAY raster layer: smooth Cross-Fade opacity
+            if (hasOverlay && overlaySource != null && overlayOpacity > 0.01f) {
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    nc.save()
+                    if (isTransformed) nc.concat(perspMatrix)
+                    overlayPaint.alpha = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt()
+                    drawRasterLayerNative(
+                        nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
+                        leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint
                     )
-                    drawCircle(color = Color(0xDD101915), radius = 16f, center = Offset(splitX, size.height * 0.44f))
-                    drawCircle(color = Color.White, radius = 14f, center = Offset(splitX, size.height * 0.44f), style = Stroke(width = 3f))
-                    drawCircle(color = AlpineOrange, radius = 5f, center = Offset(splitX, size.height * 0.44f))
-                } else if (overlayOpacity > 0.01f) {
-                    drawIntoCanvas { canvas ->
-                        val nc = canvas.nativeCanvas
-                        nc.save()
-                        if (isTransformed) nc.concat(perspMatrix)
-                        overlayPaint.alpha = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt()
-                        drawRasterLayerNative(
-                            nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
-                            leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint
-                        )
-                        nc.restore()
-                    }
+                    nc.restore()
                 }
             }
 
@@ -321,7 +446,7 @@ fun TileMapCanvas(
                 )
             }
 
-            // 3. Projected Ghost tracks, 3D-elevated active route, notes, peak pin & GPS chevron
+            // 3. Projected Ghost tracks, 3D-elevated active route, notes, viewpoints, peak pin & GPS chevron
             if (ghostTracks.isNotEmpty()) {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
                 for (ghost in ghostTracks) {
@@ -356,7 +481,6 @@ fun TileMapCanvas(
                     return Offset(base.x, base.y - lift)
                 }
 
-                // Draw subtle ground shadow & vertical elevation curtain in 3D POV mode
                 if (tiltFrac > 0.1f) {
                     val shadowPath = Path()
                     var lastSeg = -1
@@ -450,12 +574,87 @@ fun TileMapCanvas(
                 drawCircle(color = SummitGold, radius = 6f, center = np)
             }
 
+            // Persistent MyTrail-style Viewpoints
+            if (viewpoints.isNotEmpty()) {
+                vpLabelPaint.textSize = labelTextSizePx
+                viewpoints.forEach { vp ->
+                    val sp = projectedScreen(vp.lat, vp.lon)
+                    if (sp.x in -100f..(size.width + 100f) && sp.y in -100f..(size.height + 100f)) {
+                        val pinColor = viewpointColor(ViewpointCategory.fromStored(vp.category))
+                        drawCircle(color = pinColor.copy(alpha = 0.25f), radius = 24f, center = sp)
+                        drawCircle(color = Color(0xFF0E1412), radius = 13f, center = sp)
+                        drawCircle(color = Color.White, radius = 11f, center = sp)
+                        drawCircle(color = pinColor, radius = 7.5f, center = sp)
+
+                        if (zoom >= 10.5f && vp.name.isNotBlank()) {
+                            val label = if (vp.name.length > 18) vp.name.take(17) + "…" else vp.name
+                            val tw = vpLabelPaint.measureText(label)
+                            val cx = sp.x
+                            val topY = sp.y + vpLabelOffsetY
+                            drawIntoCanvas { canvas ->
+                                val nc = canvas.nativeCanvas
+                                val bg = RectF(
+                                    cx - tw / 2f - vpLabelPadX,
+                                    topY,
+                                    cx + tw / 2f + vpLabelPadX,
+                                    topY + labelTextSizePx + vpLabelPadY * 2f
+                                )
+                                vpLabelBgPaint.color = android.graphics.Color.argb(215, 16, 24, 20)
+                                nc.drawRoundRect(bg, 10f, 10f, vpLabelBgPaint)
+                                vpLabelBgPaint.color = pinColor.toArgb()
+                                val bar = RectF(bg.left, bg.top, bg.left + 4f, bg.bottom)
+                                nc.drawRoundRect(bar, 4f, 4f, vpLabelBgPaint)
+                                nc.drawText(label, cx + 2f, topY + labelTextSizePx + vpLabelPadY * 0.5f, vpLabelPaint)
+                            }
+                        }
+                    }
+                }
+            }
+
             // Summit Peak marker
             if (peakPoint != null) {
                 val pk = projectedScreen(peakPoint.first, peakPoint.second)
                 drawCircle(color = Color(0x55F5C451), radius = 18f, center = pk)
                 drawCircle(color = SummitGold, radius = 9f, center = pk)
                 drawCircle(color = SlatePineBg, radius = 4f, center = pk)
+            }
+
+            // Straight-line beeline ruler from current GPS to selected/measured point
+            if (measuredPoint != null) {
+                val tp = projectedScreen(measuredPoint.lat, measuredPoint.lon)
+                if (currentGpsLat != null && currentGpsLon != null) {
+                    val gp = projectedScreen(currentGpsLat, currentGpsLon)
+                    drawLine(
+                        color = SummitGold.copy(alpha = 0.9f),
+                        start = gp,
+                        end = tp,
+                        strokeWidth = 4.5f,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f))
+                    )
+                    val distM = GeoUtils.haversineMeters(currentGpsLat, currentGpsLon, measuredPoint.lat, measuredPoint.lon)
+                    val brg = GeoUtils.bearingDegrees(currentGpsLat, currentGpsLon, measuredPoint.lat, measuredPoint.lon)
+                    val badge = "${GeoUtils.formatDistance(distM)} • ${brg.roundToInt()}° ${GeoUtils.cardinalDirection(brg)}"
+                    val midX = (gp.x + tp.x) / 2f
+                    val midY = (gp.y + tp.y) / 2f
+                    vpLabelPaint.textSize = labelTextSizePx * 1.05f
+                    val tw = vpLabelPaint.measureText(badge)
+                    drawIntoCanvas { canvas ->
+                        val nc = canvas.nativeCanvas
+                        val bg = RectF(
+                            midX - tw / 2f - vpLabelPadX * 1.3f,
+                            midY - labelTextSizePx * 0.65f - vpLabelPadY,
+                            midX + tw / 2f + vpLabelPadX * 1.3f,
+                            midY + labelTextSizePx * 0.65f + vpLabelPadY
+                        )
+                        vpLabelBgPaint.color = android.graphics.Color.argb(232, 16, 24, 20)
+                        nc.drawRoundRect(bg, 14f, 14f, vpLabelBgPaint)
+                        nc.drawText(badge, midX, midY + labelTextSizePx * 0.36f, vpLabelPaint)
+                    }
+                }
+                drawCircle(color = SummitGold.copy(alpha = 0.28f), radius = 22f, center = tp)
+                drawCircle(color = Color.White, radius = 10f, center = tp)
+                drawCircle(color = SummitGold, radius = 6.5f, center = tp)
             }
 
             // Live GPS puck / upright 3D navigator chevron
@@ -508,6 +707,14 @@ fun TileMapCanvas(
             }
         }
     }
+}
+
+fun viewpointColor(cat: ViewpointCategory): Color = when (cat) {
+    ViewpointCategory.PANORAMA -> GlacierTeal
+    ViewpointCategory.PEAK -> SummitGold
+    ViewpointCategory.WATER -> Color(0xFF38BDF8)
+    ViewpointCategory.SHELTER -> AlpineOrange
+    ViewpointCategory.PARKING -> Color(0xFFA78BFA)
 }
 
 private fun DrawScope.drawCartographicGrid(

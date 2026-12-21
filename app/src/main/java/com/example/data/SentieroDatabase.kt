@@ -64,9 +64,10 @@ object PresetMapSources {
         TrackEntity::class,
         TrackPointEntity::class,
         TileCacheEntryEntity::class,
-        TrackNoteEntity::class
+        TrackNoteEntity::class,
+        ViewpointEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SentieroDatabase : RoomDatabase() {
@@ -74,6 +75,7 @@ abstract class SentieroDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun tileCacheDao(): TileCacheDao
     abstract fun trackNoteDao(): TrackNoteDao
+    abstract fun viewpointDao(): ViewpointDao
 
     companion object {
         private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
@@ -97,6 +99,25 @@ abstract class SentieroDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `viewpoints` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `lat` REAL NOT NULL,
+                        `lon` REAL NOT NULL,
+                        `ele` REAL NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: SentieroDatabase? = null
 
@@ -107,7 +128,7 @@ abstract class SentieroDatabase : RoomDatabase() {
                     SentieroDatabase::class.java,
                     "sentiero_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

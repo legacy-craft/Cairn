@@ -16,7 +16,6 @@ import com.example.R
 import com.example.audio.SoundtrackSynthesizer
 import com.example.data.GeoUtils
 import com.example.data.L10n
-import com.example.data.LayerBlendMode
 import com.example.data.MapSourceEntity
 import com.example.data.PhotoPinItem
 import com.example.data.TileMode
@@ -87,8 +86,7 @@ object ReliveVideoExporter {
             }
 
             val needOverlay = overlaySource != null && overlaySource.id != baseSource.id &&
-                (config.blendMode == LayerBlendMode.CURTAIN ||
-                    if (config.animateOverlayOpacity) maxOf(config.overlayOpacityStart, config.overlayOpacityEnd) > 0.02f else config.staticOverlayOpacity > 0.02f)
+                (if (config.animateOverlayOpacity) maxOf(config.overlayOpacityStart, config.overlayOpacityEnd) > 0.02f else config.staticOverlayOpacity > 0.02f)
 
             val overlayTiles = if (needOverlay && overlaySource != null) {
                 onProgress(ExportProgress(true, context.getString(R.string.export_preload_overlay), 0.20f))
@@ -124,7 +122,7 @@ object ReliveVideoExporter {
                 onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))
                 SoundtrackSynthesizer.encodeToAac(
                     track = config.soundtrack,
-                    durationSeconds = durationSec,
+                    durationSeconds = durationSec.toDouble(),
                     volume = config.soundtrackVolume
                 )
             } else null

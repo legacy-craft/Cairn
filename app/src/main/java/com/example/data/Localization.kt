@@ -35,12 +35,6 @@ object L10n {
     }
 
     @StringRes
-    fun blendModeLabelRes(mode: LayerBlendMode): Int = when (mode) {
-        LayerBlendMode.FADE -> R.string.blend_fade
-        LayerBlendMode.CURTAIN -> R.string.blend_curtain
-    }
-
-    @StringRes
     fun routeColorLabelRes(mode: RouteColorMode): Int = when (mode) {
         RouteColorMode.SOLID -> R.string.color_solid
         RouteColorMode.ELEVATION -> R.string.color_elevation
@@ -65,10 +59,28 @@ object L10n {
     @StringRes
     fun activityShortRes(profile: ActivityProfile): Int = when (profile) {
         ActivityProfile.HIKE -> R.string.activity_hike_short
-        ActivityProfile.RUN -> R.string.activity_run_short
         ActivityProfile.BIKE -> R.string.activity_bike_short
+        ActivityProfile.MOTO -> R.string.activity_moto_short
         ActivityProfile.DRIVE -> R.string.activity_drive_short
         ActivityProfile.CUSTOM -> R.string.activity_custom_short
+    }
+
+    @StringRes
+    fun activityDisplayRes(profile: ActivityProfile): Int = when (profile) {
+        ActivityProfile.HIKE -> R.string.activity_hike
+        ActivityProfile.BIKE -> R.string.activity_bike
+        ActivityProfile.MOTO -> R.string.activity_moto
+        ActivityProfile.DRIVE -> R.string.activity_drive
+        ActivityProfile.CUSTOM -> R.string.activity_custom
+    }
+
+    @StringRes
+    fun viewpointCategoryRes(cat: ViewpointCategory): Int = when (cat) {
+        ViewpointCategory.PANORAMA -> R.string.vp_cat_panorama
+        ViewpointCategory.PEAK -> R.string.vp_cat_peak
+        ViewpointCategory.WATER -> R.string.vp_cat_water
+        ViewpointCategory.SHELTER -> R.string.vp_cat_shelter
+        ViewpointCategory.PARKING -> R.string.vp_cat_parking
     }
 
     @StringRes
@@ -109,6 +121,11 @@ object L10n {
         maxAlt = context.getString(R.string.render_max_alt),
         maxSpeed = context.getString(R.string.render_max_speed),
         durationFmt = context.getString(R.string.render_duration).replace("%1\$s", "%s"),
-        privacyFmt = context.getString(R.string.render_privacy).replace("%1\$d", "%d")
+        privacyFmt = context.getString(R.string.render_privacy).replace("%1\$d", "%d"),
+        start = context.getString(R.string.render_start),
+        avgSpeed = context.getString(R.string.render_avg_speed),
+        time = context.getString(R.string.render_time),
+        photo = context.getString(R.string.render_photo),
+        summit = context.getString(R.string.render_summit)
     )
 }

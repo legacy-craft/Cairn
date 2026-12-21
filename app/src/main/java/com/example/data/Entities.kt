@@ -114,3 +114,15 @@ data class TrackNoteEntity(
     val noteText: String,
     val photoUriString: String? = null
 )
+
+@Entity(tableName = "viewpoints")
+data class ViewpointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val note: String = "",
+    val category: String = "PANORAMA",
+    val lat: Double,
+    val lon: Double,
+    val ele: Double = 0.0,
+    val createdAtMs: Long = System.currentTimeMillis()
+)

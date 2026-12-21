@@ -1,9 +1,11 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -20,14 +22,16 @@ data class UserMapPreferences(
     val activityProfile: ActivityProfile = ActivityProfile.HIKE,
     val customIntervalSec: Int = 3,
     val customMinDistanceM: Int = 8,
-    val lastMapLat: Double = 46.5405, // Dolomiti default framing
+    val hasSavedCamera: Boolean = false,
+    val lastMapLat: Double = 46.5405,
     val lastMapLon: Double = 12.1357,
     val lastMapZoom: Float = 12.0f,
     val recordCameraMode: CameraOrientationMode = CameraOrientationMode.NORTH_UP,
-    val blendMode: LayerBlendMode = LayerBlendMode.FADE,
-    val curtainPosition: Float = 0.5f,
     val showGhostTracks: Boolean = false,
-    val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION
+    val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION,
+    val warmGpsStandby: Boolean = false,
+    val backupTreeUri: String? = null,
+    val lastBackupMs: Long = 0L
 )
 
 class PreferencesStore(private val context: Context) {
@@ -40,14 +44,16 @@ class PreferencesStore(private val context: Context) {
         val ACTIVITY_PROFILE = stringPreferencesKey("activity_profile")
         val CUSTOM_INTERVAL_SEC = intPreferencesKey("custom_interval_sec")
         val CUSTOM_MIN_DIST_M = intPreferencesKey("custom_min_dist_m")
+        val HAS_SAVED_CAMERA = booleanPreferencesKey("has_saved_camera")
         val LAST_LAT = stringPreferencesKey("last_map_lat")
         val LAST_LON = stringPreferencesKey("last_map_lon")
         val LAST_ZOOM = floatPreferencesKey("last_map_zoom")
         val RECORD_CAMERA_MODE = stringPreferencesKey("record_camera_mode")
-        val BLEND_MODE = stringPreferencesKey("blend_mode")
-        val CURTAIN_POS = floatPreferencesKey("curtain_pos")
-        val SHOW_GHOST_TRACKS = androidx.datastore.preferences.core.booleanPreferencesKey("show_ghost_tracks")
+        val SHOW_GHOST_TRACKS = booleanPreferencesKey("show_ghost_tracks")
         val ROUTE_COLOR_MODE = stringPreferencesKey("route_color_mode")
+        val WARM_GPS_STANDBY = booleanPreferencesKey("warm_gps_standby")
+        val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
+        val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
     }
 
     val prefsFlow: Flow<UserMapPreferences> = context.sentieroPrefs.data.map { p ->
@@ -59,25 +65,23 @@ class PreferencesStore(private val context: Context) {
                 TileMode.valueOf(p[Keys.TILE_MODE] ?: TileMode.AUTO.name)
             }.getOrDefault(TileMode.AUTO),
             autoCacheLimitMb = (p[Keys.AUTO_CACHE_LIMIT_MB] ?: 400).coerceIn(100, 1000),
-            activityProfile = runCatching {
-                ActivityProfile.valueOf(p[Keys.ACTIVITY_PROFILE] ?: ActivityProfile.HIKE.name)
-            }.getOrDefault(ActivityProfile.HIKE),
+            activityProfile = ActivityProfile.fromStored(p[Keys.ACTIVITY_PROFILE]),
             customIntervalSec = (p[Keys.CUSTOM_INTERVAL_SEC] ?: 3).coerceIn(1, 30),
             customMinDistanceM = (p[Keys.CUSTOM_MIN_DIST_M] ?: 8).coerceIn(1, 50),
+            hasSavedCamera = p[Keys.HAS_SAVED_CAMERA] ?: false,
             lastMapLat = p[Keys.LAST_LAT]?.toDoubleOrNull() ?: 46.5405,
             lastMapLon = p[Keys.LAST_LON]?.toDoubleOrNull() ?: 12.1357,
             lastMapZoom = (p[Keys.LAST_ZOOM] ?: 12.0f).coerceIn(2f, 18f),
             recordCameraMode = runCatching {
                 CameraOrientationMode.valueOf(p[Keys.RECORD_CAMERA_MODE] ?: CameraOrientationMode.NORTH_UP.name)
             }.getOrDefault(CameraOrientationMode.NORTH_UP),
-            blendMode = runCatching {
-                LayerBlendMode.valueOf(p[Keys.BLEND_MODE] ?: LayerBlendMode.FADE.name)
-            }.getOrDefault(LayerBlendMode.FADE),
-            curtainPosition = (p[Keys.CURTAIN_POS] ?: 0.5f).coerceIn(0.05f, 0.95f),
             showGhostTracks = p[Keys.SHOW_GHOST_TRACKS] ?: false,
             routeColorMode = runCatching {
                 RouteColorMode.valueOf(p[Keys.ROUTE_COLOR_MODE] ?: RouteColorMode.ELEVATION.name)
-            }.getOrDefault(RouteColorMode.ELEVATION)
+            }.getOrDefault(RouteColorMode.ELEVATION),
+            warmGpsStandby = p[Keys.WARM_GPS_STANDBY] ?: false,
+            backupTreeUri = p[Keys.BACKUP_TREE_URI]?.takeIf { it.isNotBlank() },
+            lastBackupMs = p[Keys.LAST_BACKUP_MS] ?: 0L
         )
     }
 
@@ -114,6 +118,7 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun saveLastCamera(lat: Double, lon: Double, zoom: Float) {
         context.sentieroPrefs.edit {
+            it[Keys.HAS_SAVED_CAMERA] = true
             it[Keys.LAST_LAT] = lat.toString()
             it[Keys.LAST_LON] = lon.toString()
             it[Keys.LAST_ZOOM] = zoom.coerceIn(2f, 18f)
@@ -124,19 +129,50 @@ class PreferencesStore(private val context: Context) {
         context.sentieroPrefs.edit { it[Keys.RECORD_CAMERA_MODE] = mode.name }
     }
 
-    suspend fun setBlendMode(mode: LayerBlendMode) {
-        context.sentieroPrefs.edit { it[Keys.BLEND_MODE] = mode.name }
-    }
-
-    suspend fun setCurtainPosition(pos: Float) {
-        context.sentieroPrefs.edit { it[Keys.CURTAIN_POS] = pos.coerceIn(0.05f, 0.95f) }
-    }
-
     suspend fun setShowGhostTracks(show: Boolean) {
         context.sentieroPrefs.edit { it[Keys.SHOW_GHOST_TRACKS] = show }
     }
 
     suspend fun setRouteColorMode(mode: RouteColorMode) {
         context.sentieroPrefs.edit { it[Keys.ROUTE_COLOR_MODE] = mode.name }
+    }
+
+    suspend fun setWarmGpsStandby(enabled: Boolean) {
+        context.sentieroPrefs.edit { it[Keys.WARM_GPS_STANDBY] = enabled }
+    }
+
+    suspend fun setBackupTreeUri(uri: String?) {
+        context.sentieroPrefs.edit {
+            if (uri.isNullOrBlank()) {
+                it.remove(Keys.BACKUP_TREE_URI)
+            } else {
+                it[Keys.BACKUP_TREE_URI] = uri
+            }
+        }
+    }
+
+    suspend fun setLastBackupMs(ms: Long) {
+        context.sentieroPrefs.edit { it[Keys.LAST_BACKUP_MS] = ms }
+    }
+
+    suspend fun restorePreferences(prefs: UserMapPreferences) {
+        context.sentieroPrefs.edit {
+            it[Keys.BASE_SOURCE_ID] = prefs.baseSourceId
+            it[Keys.OVERLAY_SOURCE_ID] = prefs.overlaySourceId
+            it[Keys.OVERLAY_OPACITY] = prefs.overlayOpacity.coerceIn(0f, 1f)
+            it[Keys.TILE_MODE] = prefs.tileMode.name
+            it[Keys.AUTO_CACHE_LIMIT_MB] = prefs.autoCacheLimitMb.coerceIn(100, 1000)
+            it[Keys.ACTIVITY_PROFILE] = prefs.activityProfile.name
+            it[Keys.CUSTOM_INTERVAL_SEC] = prefs.customIntervalSec.coerceIn(1, 30)
+            it[Keys.CUSTOM_MIN_DIST_M] = prefs.customMinDistanceM.coerceIn(1, 50)
+            it[Keys.HAS_SAVED_CAMERA] = prefs.hasSavedCamera
+            it[Keys.LAST_LAT] = prefs.lastMapLat.toString()
+            it[Keys.LAST_LON] = prefs.lastMapLon.toString()
+            it[Keys.LAST_ZOOM] = prefs.lastMapZoom.coerceIn(2f, 18f)
+            it[Keys.RECORD_CAMERA_MODE] = prefs.recordCameraMode.name
+            it[Keys.SHOW_GHOST_TRACKS] = prefs.showGhostTracks
+            it[Keys.ROUTE_COLOR_MODE] = prefs.routeColorMode.name
+            it[Keys.WARM_GPS_STANDBY] = prefs.warmGpsStandby
+        }
     }
 }

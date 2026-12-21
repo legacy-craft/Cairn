@@ -80,6 +80,8 @@ fun TracksScreen(
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
+    var pendingShareTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var showBackupDialog by remember { mutableStateOf(false) }
 
     // Zero-permission SAF GPX picker
     val gpxPicker = rememberLauncherForActivityResult(
@@ -114,6 +116,16 @@ fun TracksScreen(
                         text = stringResource(R.string.tracks_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = { showBackupDialog = true },
+                    modifier = Modifier.testTag("tracks_backup_button")
+                ) {
+                    Icon(
+                        imageVector = CairnIcons.CloudSync,
+                        contentDescription = stringResource(R.string.backup_title),
+                        tint = GlacierTeal
                     )
                 }
                 Button(
@@ -197,6 +209,17 @@ fun TracksScreen(
                                     Text(stringResource(R.string.tracks_open_gpx_btn))
                                 }
                             }
+                            OutlinedButton(
+                                onClick = { showBackupDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("restore_backup_empty_button")
+                            ) {
+                                Icon(CairnIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.backup_empty_restore_btn))
+                            }
                         }
                     }
                 }
@@ -207,11 +230,18 @@ fun TracksScreen(
                     track = track,
                     points = ptsCache[track.id].orEmpty(),
                     onOpenVideo = { viewModel.openTrackInVideo(track.id) },
-                    onShareGpx = { viewModel.shareTrackGpx(track) },
+                    onShareGpx = { pendingShareTrack = track },
                     onDelete = { pendingDelete = track }
                 )
             }
         }
+    }
+
+    if (showBackupDialog) {
+        BackupRestoreDialog(
+            viewModel = viewModel,
+            onDismiss = { showBackupDialog = false }
+        )
     }
 
     pendingDelete?.let { tr ->
@@ -230,6 +260,54 @@ fun TracksScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
+
+    pendingShareTrack?.let { tr ->
+        AlertDialog(
+            onDismissRequest = { pendingShareTrack = null },
+            title = { Text(stringResource(R.string.dialog_share_gpx_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.dialog_share_gpx_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.shareTrackGpx(tr, 0f)
+                            pendingShareTrack = null
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("share_gpx_original_button")
+                    ) {
+                        Text(stringResource(R.string.dialog_share_gpx_original), fontWeight = FontWeight.Bold)
+                    }
+                    listOf(300, 500, 1000).forEach { meters ->
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.shareTrackGpx(tr, meters.toFloat())
+                                pendingShareTrack = null
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("share_gpx_trim_${meters}m")
+                        ) {
+                            Icon(CairnIcons.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.dialog_share_gpx_trimmed, meters))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingShareTrack = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }

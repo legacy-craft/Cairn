@@ -33,6 +33,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE isRecording = 0 ORDER BY startedAtMs DESC")
     fun observeCompletedTracks(): Flow<List<TrackEntity>>
 
+    @Query("SELECT * FROM tracks WHERE isRecording = 0 ORDER BY startedAtMs DESC")
+    suspend fun getCompletedTracks(): List<TrackEntity>
+
     @Query("SELECT * FROM tracks WHERE isRecording = 1 ORDER BY startedAtMs DESC LIMIT 1")
     suspend fun getActiveRecording(): TrackEntity?
 
@@ -106,8 +109,14 @@ interface TileCacheDao {
     @Query("SELECT filePath FROM tile_cache_entries WHERE tier = 'AUTO'")
     suspend fun getAllAutoPaths(): List<String>
 
+    @Query("SELECT filePath FROM tile_cache_entries")
+    suspend fun getAllPaths(): List<String>
+
     @Query("DELETE FROM tile_cache_entries WHERE tier = 'AUTO'")
     suspend fun clearAuto()
+
+    @Query("DELETE FROM tile_cache_entries")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -123,4 +132,22 @@ interface TrackNoteDao {
 
     @Query("DELETE FROM track_notes WHERE id = :id")
     suspend fun deleteNote(id: Long)
+}
+
+@Dao
+interface ViewpointDao {
+    @Query("SELECT * FROM viewpoints ORDER BY createdAtMs DESC")
+    fun observeAll(): Flow<List<ViewpointEntity>>
+
+    @Query("SELECT * FROM viewpoints ORDER BY createdAtMs DESC")
+    suspend fun getAll(): List<ViewpointEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(viewpoint: ViewpointEntity): Long
+
+    @Update
+    suspend fun update(viewpoint: ViewpointEntity)
+
+    @Query("DELETE FROM viewpoints WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

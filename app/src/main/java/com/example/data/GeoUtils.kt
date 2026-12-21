@@ -54,6 +54,15 @@ object GeoUtils {
         return ((current + delta * alpha) + 360f) % 360f
     }
 
+    fun cardinalDirection(bearingDeg: Float): String {
+        val dirs = arrayOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")
+        // Use international E/S/W/N standard
+        val intl = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val norm = ((bearingDeg % 360f) + 360f) % 360f
+        val idx = ((norm + 22.5f) / 45f).toInt() % 8
+        return intl[idx]
+    }
+
     /** Computes a smoothed forward look-ahead bearing at a fractional index along a track */
     fun trackHeadingAt(points: List<TrackPointEntity>, indexF: Float, windowPts: Int = 5): Float {
         if (points.size < 2) return 0f
@@ -65,6 +74,46 @@ object GeoUtils {
         if (haversineMeters(a.lat, a.lon, b.lat, b.lon) < 1.5 && aheadIdx < points.lastIndex) {
             val next = points[(aheadIdx + 3).coerceAtMost(points.lastIndex)]
             return bearingDegrees(a.lat, a.lon, next.lat, next.lon)
+        }
+        return bearingDegrees(a.lat, a.lon, b.lat, b.lon)
+    }
+
+    /**
+     * Computes a smooth forward heading using a physical distance span (meters) along the track
+     * rather than raw point counts, eliminating jitter on dense GPX switchbacks.
+     */
+    fun trackHeadingByDistance(
+        points: List<TrackPointEntity>,
+        indexF: Float,
+        backMeters: Double = 45.0,
+        aheadMeters: Double = 90.0
+    ): Float {
+        if (points.size < 2) return 0f
+        val cur = indexF.toInt().coerceIn(0, points.lastIndex)
+        var backIdx = cur
+        var backDist = 0.0
+        while (backIdx > 0 && backDist < backMeters) {
+            val pPrev = points[backIdx - 1]
+            val pCurr = points[backIdx]
+            if (pPrev.segmentIndex != pCurr.segmentIndex) break
+            backDist += haversineMeters(pPrev.lat, pPrev.lon, pCurr.lat, pCurr.lon)
+            backIdx--
+        }
+
+        var aheadIdx = cur
+        var aheadDist = 0.0
+        while (aheadIdx < points.lastIndex && aheadDist < aheadMeters) {
+            val pCurr = points[aheadIdx]
+            val pNext = points[aheadIdx + 1]
+            if (pCurr.segmentIndex != pNext.segmentIndex) break
+            aheadDist += haversineMeters(pCurr.lat, pCurr.lon, pNext.lat, pNext.lon)
+            aheadIdx++
+        }
+
+        val a = points[backIdx]
+        val b = points[aheadIdx]
+        if (haversineMeters(a.lat, a.lon, b.lat, b.lon) < 4.0) {
+            return trackHeadingAt(points, indexF, windowPts = 6)
         }
         return bearingDegrees(a.lat, a.lon, b.lat, b.lon)
     }
