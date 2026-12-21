@@ -1,5 +1,9 @@
 # Cairn
 
+![Android](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android&logoColor=white)
+[![License: GPLv3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+![AI-Assisted](https://img.shields.io/badge/Development-AI--Assisted-8A2BE2)
+
 **Privacy-first offline GPS track recorder, dual-layer XYZ/WMS map viewer with cross-fade & split-curtain compare, ghost tracks, quick field notes, and Relive-style vertical video studio for Android.**
 
 Cairn runs **100% locally and anonymously** on your device — no accounts, no login, no proprietary backend, no telemetry, and no analytics. Recorded GPX tracks, map presets, offline tile caches, photos, field notes, and exported MP4 videos never leave your device unless you explicitly choose to share them.
