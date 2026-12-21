@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Cairn</string>
+    <string name="notif_channel_recording_name">Registrazione GPS</string>
+    <string name="notif_channel_recording_desc">Notifica persistente durante la registrazione di una traccia GPS in background</string>
+    <string name="notif_recording_title">Registrazione traccia attiva</string>
+    <string name="notif_recording_paused">Registrazione in pausa</string>
+</resources>

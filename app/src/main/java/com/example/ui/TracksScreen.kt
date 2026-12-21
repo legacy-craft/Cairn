@@ -1,0 +1,382 @@
+package com.example.ui
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FileUpload
+import androidx.compose.material.icons.outlined.MovieCreation
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Terrain
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.GeoUtils
+import com.example.data.TrackEntity
+import com.example.data.TrackPointEntity
+import com.example.ui.theme.AlpineOrange
+import com.example.ui.theme.GlacierTeal
+import com.example.ui.theme.SlatePineCard
+import com.example.ui.theme.SlatePineElevated
+import com.example.ui.theme.SlatePineOutline
+import com.example.ui.theme.SummitGold
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+
+@Composable
+fun TracksScreen(
+    viewModel: SentieroViewModel,
+    topPadding: PaddingValues
+) {
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
+    var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
+
+    // Zero-permission SAF GPX picker
+    val gpxPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importGpxUri(uri)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            top = topPadding.calculateTopPadding() + 16.dp,
+            bottom = 24.dp,
+            start = 16.dp,
+            end = 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Le tue tracce",
+                        style = MaterialTheme.typography.headlineLarge
+                    )
+                    Text(
+                        text = "100% locali • Nessun account o cloud",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = { gpxPicker.launch(arrayOf("*/*")) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AlpineOrange,
+                        contentColor = Color(0xFF190801)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.testTag("import_gpx_button")
+                ) {
+                    Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Importa GPX", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (tracks.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = SlatePineCard,
+                    border = BorderStroke(1.dp, SlatePineOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(190.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_empty_tracks_hero),
+                                contentDescription = "Cresta alpina delle Dolomiti",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, SlatePineCard)
+                                        )
+                                    )
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Pronto per la prima uscita?",
+                                style = MaterialTheme.typography.headlineMedium
+                            )
+                            Text(
+                                text = "Registra una traccia GPS a schermo spento, importa un file .gpx esistente oppure carica l'anello demo delle Tre Cime per provare subito l'editor video.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = { viewModel.generateDemoTrack() },
+                                    colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("load_demo_track_button")
+                                ) {
+                                    Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Traccia demo", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { gpxPicker.launch(arrayOf("*/*")) },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Apri .GPX")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            items(tracks, key = { it.id }) { track ->
+                TrackCard(
+                    track = track,
+                    points = ptsCache[track.id].orEmpty(),
+                    onOpenVideo = { viewModel.openTrackInVideo(track.id) },
+                    onShareGpx = { viewModel.shareTrackGpx(track) },
+                    onDelete = { pendingDelete = track }
+                )
+            }
+        }
+    }
+
+    pendingDelete?.let { tr ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Eliminare «${tr.title}»?") },
+            text = { Text("Il file .gpx locale e tutti i punti registrati verranno rimossi dal dispositivo.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteTrack(tr.id)
+                        pendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text("Elimina") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Annulla") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TrackCard(
+    track: TrackEntity,
+    points: List<TrackPointEntity>,
+    onOpenVideo: () -> Unit,
+    onShareGpx: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dateStr = remember(track.startedAtMs) {
+        SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.ITALIAN).format(Date(track.startedAtMs))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = SlatePineCard,
+        border = BorderStroke(1.dp, SlatePineOutline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Mini route & elevation sparkline tile
+                RouteSparklineBox(
+                    points = points,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SlatePineElevated)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$dateStr • ${track.activityProfile}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "${track.segmentCount} seg",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GlacierTeal
+                        )
+                        Text(
+                            text = "${track.pointCount} pt",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Stats Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                MiniStat("Distanza", GeoUtils.formatDistance(track.distanceMeters), MaterialTheme.colorScheme.onSurface)
+                MiniStat("D+", "+${track.elevationGainM.toInt()} m", GlacierTeal)
+                MiniStat("Quota max", "${track.maxAltitudeM.toInt()} m", SummitGold)
+                MiniStat("Durata", GeoUtils.formatDuration(track.durationMs), MaterialTheme.colorScheme.onSurface)
+            }
+
+            // Action row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onOpenVideo,
+                    colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange, contentColor = Color(0xFF190801)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("open_video_button")
+                ) {
+                    Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Crea Video", fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = onShareGpx) {
+                    Icon(Icons.Outlined.Share, contentDescription = "Condividi GPX", tint = GlacierTeal)
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Outlined.Delete, contentDescription = "Elimina traccia", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStat(label: String, value: String, color: Color) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.labelLarge, color = color)
+    }
+}
+
+@Composable
+private fun RouteSparklineBox(points: List<TrackPointEntity>, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.padding(10.dp)) {
+        if (points.size < 2) return@Canvas
+        val minLat = points.minOf { it.lat }
+        val maxLat = points.maxOf { it.lat }
+        val minLon = points.minOf { it.lon }
+        val maxLon = points.maxOf { it.lon }
+        val dLat = max(maxLat - minLat, 0.0005)
+        val dLon = max(maxLon - minLon, 0.0005)
+        val scale = minOf(size.width / dLon.toFloat(), size.height / dLat.toFloat())
+        val offX = (size.width - dLon.toFloat() * scale) / 2f
+        val offY = (size.height - dLat.toFloat() * scale) / 2f
+
+        val grouped = points.groupBy { it.segmentIndex }
+        for ((_, seg) in grouped) {
+            if (seg.size < 2) continue
+            val path = Path()
+            seg.forEachIndexed { idx, p ->
+                val x = offX + ((p.lon - minLon).toFloat() * scale)
+                val y = size.height - offY - ((p.lat - minLat).toFloat() * scale)
+                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, color = AlpineOrange, style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+        val first = points.first()
+        drawCircle(
+            color = GlacierTeal,
+            radius = 4f,
+            center = Offset(
+                offX + ((first.lon - minLon).toFloat() * scale),
+                size.height - offY - ((first.lat - minLat).toFloat() * scale)
+            )
+        )
+    }
+}

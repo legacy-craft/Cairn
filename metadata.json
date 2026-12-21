@@ -1,0 +1,6 @@
+{
+  "name": "Cairn",
+  "description": "Privacy-first offline GPS track recorder, dual-layer XYZ/WMS maps with cross-fade and split-curtain compare, ghost tracks, field notes, route coloring, and vertical MP4 video generator. 100% local, GPLv3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

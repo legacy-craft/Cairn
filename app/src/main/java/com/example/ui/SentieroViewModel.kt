@@ -1,0 +1,827 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.SentieroApp
+import com.example.data.ActivityProfile
+import com.example.data.BoundingBox
+import com.example.data.CacheTier
+import com.example.data.CameraOrientationMode
+import com.example.data.DemoTrackGenerator
+import com.example.data.DownloadAreaProgress
+import com.example.data.ExifPhotoReader
+import com.example.data.GeoUtils
+import com.example.data.GpxCodec
+import com.example.data.LayerBlendMode
+import com.example.data.MapSourceEntity
+import com.example.data.PhotoAddMode
+import com.example.data.PhotoPinItem
+import com.example.data.PhotoPlacementFilter
+import com.example.data.RouteColorMode
+import com.example.data.SourceCacheUsage
+import com.example.data.TileMode
+import com.example.data.TrackEntity
+import com.example.data.TrackNoteEntity
+import com.example.data.TrackPointEntity
+import com.example.data.UserMapPreferences
+import com.example.data.VideoExportConfig
+import com.example.data.WmsLayerInfo
+import com.example.data.WmsVersion
+import com.example.gps.LocationRecordingService
+import com.example.gps.RecordingSnapshot
+import com.example.video.ExportProgress
+import com.example.video.ReliveFrameRenderer
+import com.example.video.ReliveVideoExporter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class AppTab(val label: String) {
+    RECORD("Registra"),
+    TRACKS("Tracce"),
+    VIDEO("Video"),
+    MAPS("Mappe")
+}
+
+class SentieroViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as SentieroApp
+    private val db = app.database
+    private val prefsStore = app.preferencesStore
+    val tileEngine = app.tileEngine
+
+    private val _activeTab = MutableStateFlow(AppTab.RECORD)
+    val activeTab: StateFlow<AppTab> = _activeTab.asStateFlow()
+
+    val prefs: StateFlow<UserMapPreferences> = prefsStore.prefsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserMapPreferences())
+
+    val mapSources: StateFlow<List<MapSourceEntity>> = db.mapSourceDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val tracks: StateFlow<List<TrackEntity>> = db.trackDao().observeCompletedTracks()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val recordingState: StateFlow<RecordingSnapshot> = LocationRecordingService.state
+
+    private val _activeNotes = MutableStateFlow<List<TrackNoteEntity>>(emptyList())
+    val activeNotes: StateFlow<List<TrackNoteEntity>> = _activeNotes.asStateFlow()
+    private var observedNoteTrackId: Long? = null
+    private var noteObserverJob: Job? = null
+
+    val cacheUsage: StateFlow<List<SourceCacheUsage>> = combine(
+        mapSources,
+        db.tileCacheDao().observeUsageSummary()
+    ) { sources, sums ->
+        val bySource = sums.groupBy { it.sourceId }
+        sources.map { src ->
+            val list = bySource[src.id].orEmpty()
+            val manual = list.find { it.tier == CacheTier.MANUAL.name }
+            val auto = list.find { it.tier == CacheTier.AUTO.name }
+            SourceCacheUsage(
+                sourceId = src.id,
+                sourceName = src.name,
+                manualBytes = manual?.totalBytes ?: 0L,
+                manualCount = manual?.tileCount ?: 0,
+                autoBytes = auto?.totalBytes ?: 0L,
+                autoCount = auto?.tileCount ?: 0
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Interactive map camera state
+    private val _cameraLat = MutableStateFlow(46.5405)
+    val cameraLat: StateFlow<Double> = _cameraLat.asStateFlow()
+
+    private val _cameraLon = MutableStateFlow(12.1357)
+    val cameraLon: StateFlow<Double> = _cameraLon.asStateFlow()
+
+    private val _cameraZoom = MutableStateFlow(12.0f)
+    val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
+
+    // Download Area state
+    private val _downloadProgress = MutableStateFlow(DownloadAreaProgress())
+    val downloadProgress: StateFlow<DownloadAreaProgress> = _downloadProgress.asStateFlow()
+    private var downloadJob: Job? = null
+
+    // Track preview sparkline cache
+    private val _trackPointsCache = MutableStateFlow<Map<Long, List<TrackPointEntity>>>(emptyMap())
+    val trackPointsCache: StateFlow<Map<Long, List<TrackPointEntity>>> = _trackPointsCache.asStateFlow()
+
+    // Video Editor state
+    private val _selectedVideoTrack = MutableStateFlow<TrackEntity?>(null)
+    val selectedVideoTrack: StateFlow<TrackEntity?> = _selectedVideoTrack.asStateFlow()
+
+    private val _videoPoints = MutableStateFlow<List<TrackPointEntity>>(emptyList())
+    val videoPoints: StateFlow<List<TrackPointEntity>> = _videoPoints.asStateFlow()
+
+    private val _photoPins = MutableStateFlow<List<PhotoPinItem>>(emptyList())
+    val photoPins: StateFlow<List<PhotoPinItem>> = _photoPins.asStateFlow()
+
+    private val _photoFilter = MutableStateFlow(PhotoPlacementFilter.ALL)
+    val photoFilter: StateFlow<PhotoPlacementFilter> = _photoFilter.asStateFlow()
+
+    private val _photoAddMode = MutableStateFlow(PhotoAddMode.AUTO_EXIF)
+    val photoAddMode: StateFlow<PhotoAddMode> = _photoAddMode.asStateFlow()
+
+    private val _previewPhotoBitmaps = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val previewPhotoBitmaps: StateFlow<Map<String, Bitmap>> = _previewPhotoBitmaps.asStateFlow()
+
+    private val _videoConfig = MutableStateFlow(VideoExportConfig())
+    val videoConfig: StateFlow<VideoExportConfig> = _videoConfig.asStateFlow()
+
+    private val _videoBaseSourceId = MutableStateFlow<String?>(null)
+    val videoBaseSourceId: StateFlow<String?> = _videoBaseSourceId.asStateFlow()
+
+    private val _videoOverlaySourceId = MutableStateFlow<String?>(null)
+    val videoOverlaySourceId: StateFlow<String?> = _videoOverlaySourceId.asStateFlow()
+
+    private val _previewBaseTiles = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val previewBaseTiles: StateFlow<Map<String, Bitmap>> = _previewBaseTiles.asStateFlow()
+
+    private val _previewOverlayTiles = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val previewOverlayTiles: StateFlow<Map<String, Bitmap>> = _previewOverlayTiles.asStateFlow()
+
+    private val _exportProgress = MutableStateFlow(ExportProgress())
+    val exportProgress: StateFlow<ExportProgress> = _exportProgress.asStateFlow()
+    private var exportJob: Job? = null
+
+    // Snackbar / feedback message
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    // WMS Capabilities transient state
+    private val _wmsLayers = MutableStateFlow<List<WmsLayerInfo>>(emptyList())
+    val wmsLayers: StateFlow<List<WmsLayerInfo>> = _wmsLayers.asStateFlow()
+    private val _wmsLoading = MutableStateFlow(false)
+    val wmsLoading: StateFlow<Boolean> = _wmsLoading.asStateFlow()
+    private val _wmsError = MutableStateFlow<String?>(null)
+    val wmsError: StateFlow<String?> = _wmsError.asStateFlow()
+
+    init {
+        // Restore last camera & keep tile engine LRU cap in sync
+        viewModelScope.launch {
+            prefsStore.prefsFlow.collect { p ->
+                tileEngine.autoCacheLimitMb = p.autoCacheLimitMb
+            }
+        }
+        viewModelScope.launch {
+            tracks.collect { list ->
+                val missing = list.filter { !_trackPointsCache.value.containsKey(it.id) }
+                if (missing.isNotEmpty()) {
+                    val map = _trackPointsCache.value.toMutableMap()
+                    for (tr in missing) {
+                        map[tr.id] = db.trackDao().getPointsForTrack(tr.id)
+                    }
+                    _trackPointsCache.value = map
+                }
+            }
+        }
+        // Automatically observe field notes for the active recording track and handle finished recordings
+        viewModelScope.launch {
+            recordingState.collect { snap ->
+                if (snap.activeTrackId != observedNoteTrackId) {
+                    observedNoteTrackId = snap.activeTrackId
+                    noteObserverJob?.cancel()
+                    val activeId = snap.activeTrackId
+                    if (activeId != null) {
+                        noteObserverJob = viewModelScope.launch {
+                            db.trackNoteDao().observeNotesForTrack(activeId).collect { notes ->
+                                _activeNotes.value = notes
+                            }
+                        }
+                    } else {
+                        _activeNotes.value = emptyList()
+                    }
+                }
+                val savedId = snap.savedTrackIdEvent
+                if (savedId != null) {
+                    LocationRecordingService.clearSavedEvent()
+                    _toastMessage.value = "Traccia salvata in GPX locale!"
+                    openTrackInVideo(savedId)
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: AppTab) {
+        _activeTab.value = tab
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _toastMessage.value = msg
+    }
+
+    fun updateCamera(lat: Double, lon: Double, zoom: Float) {
+        _cameraLat.value = lat
+        _cameraLon.value = lon
+        _cameraZoom.value = zoom.coerceIn(3f, 18f)
+    }
+
+    fun centerOnGps() {
+        val snap = recordingState.value
+        if (snap.lastLat != null && snap.lastLon != null) {
+            _cameraLat.value = snap.lastLat
+            _cameraLon.value = snap.lastLon
+            if (_cameraZoom.value < 14f) _cameraZoom.value = 15f
+        } else {
+            _toastMessage.value = "Nessun fix GPS attivo al momento"
+        }
+    }
+
+    fun setBaseSource(id: String) {
+        viewModelScope.launch { prefsStore.setBaseSourceId(id) }
+    }
+
+    fun setOverlaySource(id: String) {
+        viewModelScope.launch { prefsStore.setOverlaySourceId(id) }
+    }
+
+    fun setOverlayOpacity(opacity: Float) {
+        viewModelScope.launch { prefsStore.setOverlayOpacity(opacity) }
+    }
+
+    fun toggleTileMode() {
+        val next = if (prefs.value.tileMode == TileMode.AUTO) TileMode.OFFLINE_ONLY else TileMode.AUTO
+        viewModelScope.launch {
+            prefsStore.setTileMode(next)
+            _toastMessage.value = if (next == TileMode.OFFLINE_ONLY) {
+                "Modalità Solo offline attiva"
+            } else {
+                "Modalità Auto (ibrida online/offline) attiva"
+            }
+        }
+    }
+
+    fun toggleRecordCameraMode() {
+        val next = if (prefs.value.recordCameraMode == CameraOrientationMode.NORTH_UP) {
+            CameraOrientationMode.POV
+        } else {
+            CameraOrientationMode.NORTH_UP
+        }
+        viewModelScope.launch {
+            prefsStore.setRecordCameraMode(next)
+            _toastMessage.value = if (next == CameraOrientationMode.POV) {
+                "Vista mappa: POV Navigatore"
+            } else {
+                "Vista mappa: Nord in alto"
+            }
+        }
+    }
+
+    fun setBlendMode(mode: LayerBlendMode) {
+        viewModelScope.launch { prefsStore.setBlendMode(mode) }
+    }
+
+    fun setCurtainPosition(pos: Float) {
+        viewModelScope.launch { prefsStore.setCurtainPosition(pos) }
+    }
+
+    fun toggleGhostTracks() {
+        val next = !prefs.value.showGhostTracks
+        viewModelScope.launch {
+            prefsStore.setShowGhostTracks(next)
+            _toastMessage.value = if (next) "Tracce fantasma visibili" else "Tracce fantasma nascoste"
+        }
+    }
+
+    fun setRouteColorMode(mode: RouteColorMode) {
+        viewModelScope.launch { prefsStore.setRouteColorMode(mode) }
+    }
+
+    fun dismissReturnAlert() {
+        LocationRecordingService.dismissReturnAlert()
+    }
+
+    fun saveFieldNote(noteText: String, photoUri: Uri?) {
+        val cleanText = noteText.trim()
+        if (cleanText.isEmpty() && photoUri == null) {
+            _toastMessage.value = "Scrivi una nota o scegli una foto"
+            return
+        }
+        val activeTrackId = recordingState.value.activeTrackId
+        if (activeTrackId == null) {
+            _toastMessage.value = "Avvia prima una registrazione per salvare una nota sulla traccia"
+            return
+        }
+        val snap = recordingState.value
+        val noteLat = snap.lastLat ?: _cameraLat.value
+        val noteLon = snap.lastLon ?: _cameraLon.value
+        val noteEle = snap.currentAltitudeM
+        val now = System.currentTimeMillis()
+        val persistedPhotoUri = photoUri?.let { uri ->
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            uri.toString()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = if (persistedPhotoUri != null && photoUri != null) {
+                runCatching {
+                    val notesDir = File(app.filesDir, "field_notes").apply { mkdirs() }
+                    val dst = File(notesDir, "note_${now}.jpg")
+                    app.contentResolver.openInputStream(photoUri)?.use { input ->
+                        dst.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (dst.exists() && dst.length() > 0L) Uri.fromFile(dst).toString() else persistedPhotoUri
+                }.getOrDefault(persistedPhotoUri)
+            } else null
+            db.trackNoteDao().insertNote(
+                TrackNoteEntity(
+                    trackId = activeTrackId,
+                    lat = noteLat,
+                    lon = noteLon,
+                    ele = noteEle,
+                    timeMs = now,
+                    noteText = cleanText,
+                    photoUriString = savedPath
+                )
+            )
+            _toastMessage.value = if (savedPath != null) "Foto rapida salvata sulla traccia!" else "Nota rapida salvata sulla traccia!"
+        }
+    }
+
+    fun setAutoCacheLimitMb(mb: Int) {
+        tileEngine.autoCacheLimitMb = mb
+        viewModelScope.launch { prefsStore.setAutoCacheLimitMb(mb) }
+    }
+
+    fun setActivityProfile(profile: ActivityProfile, customInterval: Int? = null, customMinDist: Int? = null) {
+        val interval = customInterval ?: profile.defaultIntervalSec
+        val minDist = customMinDist ?: profile.defaultMinDistanceM
+        viewModelScope.launch {
+            prefsStore.setActivityProfile(profile)
+            if (profile == ActivityProfile.CUSTOM) {
+                prefsStore.setCustomGpsParams(interval, minDist)
+            }
+            LocationRecordingService.updateProfile(app, profile, interval, minDist)
+        }
+    }
+
+    fun startRecording() {
+        val p = prefs.value
+        val interval = if (p.activityProfile == ActivityProfile.CUSTOM) p.customIntervalSec else p.activityProfile.defaultIntervalSec
+        val minDist = if (p.activityProfile == ActivityProfile.CUSTOM) p.customMinDistanceM else p.activityProfile.defaultMinDistanceM
+        LocationRecordingService.start(app, p.activityProfile, interval, minDist)
+    }
+
+    fun pauseRecording() = LocationRecordingService.pause(app)
+    fun resumeRecording() = LocationRecordingService.resume(app)
+    fun stopRecording() = LocationRecordingService.stop(app)
+
+    // --- Offline Area Download ---
+    fun startAreaDownload(bbox: BoundingBox, minZoom: Int, maxZoom: Int, source: MapSourceEntity) {
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            runCatching {
+                tileEngine.downloadAreaToManual(source, bbox, minZoom, maxZoom) { progress ->
+                    _downloadProgress.value = progress
+                }
+            }
+        }
+    }
+
+    fun cancelAreaDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+    }
+
+    fun dismissDownloadProgress() {
+        _downloadProgress.value = DownloadAreaProgress()
+    }
+
+    // --- Custom Map / WMS Sources ---
+    fun saveMapSource(source: MapSourceEntity) {
+        viewModelScope.launch {
+            db.mapSourceDao().upsert(source)
+            _toastMessage.value = "Sorgente «${source.name}» salvata in locale"
+        }
+    }
+
+    fun deleteCustomSource(id: String) {
+        viewModelScope.launch {
+            tileEngine.clearSourceCache(id, tier = null)
+            db.mapSourceDao().deleteCustom(id)
+            if (prefs.value.baseSourceId == id) prefsStore.setBaseSourceId("opentopomap")
+            if (prefs.value.overlaySourceId == id) prefsStore.setOverlaySourceId("esri_imagery")
+            _toastMessage.value = "Sorgente rimossa"
+        }
+    }
+
+    fun fetchWmsCapabilities(url: String, version: WmsVersion) {
+        viewModelScope.launch {
+            _wmsLoading.value = true
+            _wmsError.value = null
+            _wmsLayers.value = emptyList()
+            val result = tileEngine.fetchWmsCapabilities(url, version)
+            _wmsLoading.value = false
+            result.onSuccess { list ->
+                _wmsLayers.value = list
+                if (list.isEmpty()) _wmsError.value = "Nessuno strato WMS trovato nella risposta"
+            }.onFailure { err ->
+                _wmsError.value = "Errore GetCapabilities: ${err.localizedMessage ?: "connessione fallita"}"
+            }
+        }
+    }
+
+    fun clearWmsCapabilitiesState() {
+        _wmsLayers.value = emptyList()
+        _wmsError.value = null
+        _wmsLoading.value = false
+    }
+
+    fun clearCacheForSource(sourceId: String, tier: CacheTier?) {
+        viewModelScope.launch {
+            tileEngine.clearSourceCache(sourceId, tier)
+            _toastMessage.value = "Cache svuotata"
+        }
+    }
+
+    fun clearAllAutoCache() {
+        viewModelScope.launch {
+            tileEngine.clearAllAutoCache()
+            _toastMessage.value = "Cache automatica svuotata"
+        }
+    }
+
+    // --- Tracks & GPX ---
+    fun importGpxUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = app.contentResolver.openInputStream(uri) ?: error("Impossibile leggere il file")
+                    val (title, rawPts) = stream.use { GpxCodec.parseGpx(it, "Traccia importata") }
+                    if (rawPts.size < 2) error("Il file GPX non contiene abbastanza punti")
+                    val stats = GeoUtils.computeStats(rawPts)
+                    val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }
+                    val file = File(gpxDir, "imported_${System.currentTimeMillis()}.gpx")
+                    file.writeText(GpxCodec.buildGpxXml(title, "Importata GPX", rawPts), Charsets.UTF_8)
+
+                    val trackId = db.trackDao().insertTrack(
+                        TrackEntity(
+                            title = title,
+                            activityProfile = "Importata GPX",
+                            startedAtMs = rawPts.first().timeMs,
+                            endedAtMs = rawPts.last().timeMs,
+                            durationMs = stats.durationMs,
+                            distanceMeters = stats.distanceMeters,
+                            elevationGainM = stats.elevationGainM,
+                            elevationLossM = stats.elevationLossM,
+                            maxAltitudeM = stats.maxAltitudeM,
+                            maxSpeedKmh = stats.maxSpeedKmh,
+                            pointCount = rawPts.size,
+                            segmentCount = rawPts.map { it.segmentIndex }.distinct().size,
+                            gpxFilePath = file.absolutePath
+                        )
+                    )
+                    db.trackDao().insertPoints(rawPts.map { it.copy(trackId = trackId) })
+                    trackId
+                }
+            }
+            result.onSuccess { id ->
+                _toastMessage.value = "File GPX importato!"
+                openTrackInVideo(id)
+            }.onFailure { err ->
+                _toastMessage.value = "Errore GPX: ${err.localizedMessage}"
+            }
+        }
+    }
+
+    fun generateDemoTrack() {
+        viewModelScope.launch {
+            val id = withContext(Dispatchers.IO) {
+                val (title, rawPts) = DemoTrackGenerator.generateDolomitiLoop()
+                val stats = GeoUtils.computeStats(rawPts)
+                val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }
+                val file = File(gpxDir, "demo_tre_cime_${System.currentTimeMillis()}.gpx")
+                file.writeText(GpxCodec.buildGpxXml(title, ActivityProfile.HIKE.displayName, rawPts), Charsets.UTF_8)
+
+                val trackId = db.trackDao().insertTrack(
+                    TrackEntity(
+                        title = title,
+                        activityProfile = ActivityProfile.HIKE.displayName,
+                        startedAtMs = rawPts.first().timeMs,
+                        endedAtMs = rawPts.last().timeMs,
+                        durationMs = stats.durationMs,
+                        distanceMeters = stats.distanceMeters,
+                        elevationGainM = stats.elevationGainM,
+                        elevationLossM = stats.elevationLossM,
+                        maxAltitudeM = stats.maxAltitudeM,
+                        maxSpeedKmh = stats.maxSpeedKmh,
+                        pointCount = rawPts.size,
+                        segmentCount = rawPts.map { it.segmentIndex }.distinct().size,
+                        gpxFilePath = file.absolutePath,
+                        isDemo = true
+                    )
+                )
+                db.trackDao().insertPoints(rawPts.map { it.copy(trackId = trackId) })
+                trackId
+            }
+            _toastMessage.value = "Traccia demo Tre Cime pronta!"
+            openTrackInVideo(id)
+        }
+    }
+
+    fun deleteTrack(trackId: Long) {
+        viewModelScope.launch {
+            val tr = db.trackDao().getTrackById(trackId)
+            tr?.gpxFilePath?.takeIf { it.isNotBlank() }?.let { File(it).delete() }
+            db.trackDao().deleteTrack(trackId)
+            _trackPointsCache.value = _trackPointsCache.value - trackId
+            if (_selectedVideoTrack.value?.id == trackId) {
+                _selectedVideoTrack.value = null
+                _videoPoints.value = emptyList()
+                _photoPins.value = emptyList()
+            }
+            _toastMessage.value = "Traccia eliminata"
+        }
+    }
+
+    fun shareTrackGpx(track: TrackEntity) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                val existing = File(track.gpxFilePath)
+                if (existing.exists() && existing.length() > 0L) existing else {
+                    val pts = db.trackDao().getPointsForTrack(track.id)
+                    val dir = File(app.filesDir, "gpx").apply { mkdirs() }
+                    val f = File(dir, "cairn_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(track.startedAtMs))}.gpx")
+                    f.writeText(GpxCodec.buildGpxXml(track.title, track.activityProfile, pts), Charsets.UTF_8)
+                    f
+                }
+            }
+            runCatching {
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/gpx+xml"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, track.title)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val chooser = Intent.createChooser(intent, "Condividi GPX").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(chooser)
+            }.onFailure {
+                _toastMessage.value = "Impossibile aprire la condivisione GPX"
+            }
+        }
+    }
+
+    // --- Video Editor & Relive Exporter ---
+    fun openTrackInVideo(trackId: Long) {
+        viewModelScope.launch {
+            val track = db.trackDao().getTrackById(trackId) ?: return@launch
+            val pts = db.trackDao().getPointsForTrack(trackId)
+            val fieldNotes = db.trackNoteDao().getNotesForTrack(trackId)
+            _selectedVideoTrack.value = track
+            _videoPoints.value = pts
+            _exportProgress.value = ExportProgress()
+
+            if (_videoBaseSourceId.value == null) _videoBaseSourceId.value = prefs.value.baseSourceId
+            if (_videoOverlaySourceId.value == null) _videoOverlaySourceId.value = prefs.value.overlaySourceId
+            val p = prefs.value
+            _videoConfig.value = _videoConfig.value.copy(
+                staticOverlayOpacity = p.overlayOpacity,
+                blendMode = p.blendMode,
+                curtainPosition = p.curtainPosition,
+                routeColorMode = p.routeColorMode
+            )
+
+            // Convert quick field notes/photos recorded along this track into Video Editor pins
+            val notePins = fieldNotes.map { note ->
+                val progress = if (pts.size >= 2) {
+                    val bestIdx = pts.indices.minByOrNull { i ->
+                        GeoUtils.haversineMeters(pts[i].lat, pts[i].lon, note.lat, note.lon)
+                    } ?: 0
+                    (bestIdx.toFloat() / pts.lastIndex.toFloat()).coerceIn(0.03f, 0.96f)
+                } else 0.5f
+                val hasPhoto = !note.photoUriString.isNullOrBlank()
+                PhotoPinItem(
+                    id = "note_${note.id}",
+                    uriString = note.photoUriString.orEmpty(),
+                    fileName = note.noteText.ifBlank { if (hasPhoto) "Foto campo" else "Nota campo" },
+                    lat = note.lat,
+                    lon = note.lon,
+                    timestampMs = note.timeMs,
+                    matchSource = if (hasPhoto) "Foto campo" else "Nota campo",
+                    progress = progress,
+                    hasExifGps = false,
+                    hasExifTime = false,
+                    noteText = note.noteText.ifBlank { null }
+                )
+            }.sortedBy { it.progress }
+
+            _photoPins.value = notePins
+            val bmpMap = mutableMapOf<String, Bitmap>()
+            withContext(Dispatchers.IO) {
+                for (pin in notePins) {
+                    if (pin.uriString.isNotBlank()) {
+                        ReliveVideoExporter.decodeSampledBitmap(app, Uri.parse(pin.uriString), 520)?.let {
+                            bmpMap[pin.id] = it
+                        }
+                    }
+                }
+            }
+            _previewPhotoBitmaps.value = bmpMap
+
+            _activeTab.value = AppTab.VIDEO
+            if (pts.isNotEmpty()) {
+                _cameraLat.value = pts.first().lat
+                _cameraLon.value = pts.first().lon
+            }
+            preloadPreviewTiles()
+        }
+    }
+
+    fun selectVideoBaseSource(id: String) {
+        _videoBaseSourceId.value = id
+        preloadPreviewTiles()
+    }
+
+    fun selectVideoOverlaySource(id: String) {
+        _videoOverlaySourceId.value = id
+        preloadPreviewTiles()
+    }
+
+    fun updateVideoConfig(transform: (VideoExportConfig) -> VideoExportConfig) {
+        _videoConfig.value = transform(_videoConfig.value)
+    }
+
+    fun preloadPreviewTiles() {
+        val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
+        val bbox = GeoUtils.computeBoundingBox(pts) ?: return
+        val sources = mapSources.value
+        val base = sources.find { it.id == (_videoBaseSourceId.value ?: prefs.value.baseSourceId) } ?: sources.firstOrNull() ?: return
+        val overlay = sources.find { it.id == (_videoOverlaySourceId.value ?: prefs.value.overlaySourceId) }
+        val allowNet = prefs.value.tileMode == TileMode.AUTO
+        val z = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
+
+        viewModelScope.launch {
+            _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet) { _, _ -> }
+            if (overlay != null && overlay.id != base.id) {
+                _previewOverlayTiles.value = tileEngine.preloadTrackTiles(overlay, bbox, z, allowNet) { _, _ -> }
+            } else {
+                _previewOverlayTiles.value = emptyMap()
+            }
+        }
+    }
+
+    fun setPhotoFilter(filter: PhotoPlacementFilter) {
+        _photoFilter.value = filter
+    }
+
+    fun setPhotoAddMode(mode: PhotoAddMode) {
+        _photoAddMode.value = mode
+    }
+
+    fun addPhotosFromPicker(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
+            val preferManual = _photoAddMode.value == PhotoAddMode.MANUAL
+            val newPins = withContext(Dispatchers.IO) {
+                uris.mapIndexed { idx, uri ->
+                    ExifPhotoReader.readPhotoPin(app, uri, pts, idx, uris.size, preferManual = preferManual)
+                }
+            }
+            val merged = (_photoPins.value + newPins).sortedBy { it.progress }
+            _photoPins.value = merged
+
+            val bmpMap = _previewPhotoBitmaps.value.toMutableMap()
+            withContext(Dispatchers.IO) {
+                for (pin in newPins) {
+                    ReliveVideoExporter.decodeSampledBitmap(app, Uri.parse(pin.uriString), 520)?.let {
+                        bmpMap[pin.id] = it
+                    }
+                }
+            }
+            _previewPhotoBitmaps.value = bmpMap
+            val exifMatched = newPins.count { it.matchSource.startsWith("EXIF") }
+            val manualCount = newPins.size - exifMatched
+            _toastMessage.value = when {
+                preferManual -> "${newPins.size} foto aggiunte in modalità manuale"
+                manualCount > 0 && exifMatched > 0 -> "$exifMatched da EXIF, $manualCount posizionate manualmente"
+                manualCount > 0 -> "${newPins.size} foto senza GPS/data utile: regolale manualmente"
+                else -> "${newPins.size} foto posizionate automaticamente via EXIF"
+            }
+        }
+    }
+
+    fun updatePhotoPinProgress(id: String, progress: Float) {
+        _photoPins.value = _photoPins.value.map {
+            if (it.id == id) it.copy(progress = progress.coerceIn(0.03f, 0.96f), matchSource = "Manuale") else it
+        }
+    }
+
+    fun nudgePhotoPin(id: String, delta: Float) {
+        _photoPins.value = _photoPins.value.map {
+            if (it.id == id) it.copy(progress = (it.progress + delta).coerceIn(0.03f, 0.96f), matchSource = "Manuale") else it
+        }
+    }
+
+    fun pinPhotoToPeak(id: String) {
+        val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
+        if (pts.size < 2) return
+        val stats = GeoUtils.computeStats(pts)
+        val peakP = if (stats.peakIndex >= 0) {
+            (stats.peakIndex.toFloat() / pts.lastIndex.toFloat()).coerceIn(0.04f, 0.96f)
+        } else 0.5f
+        updatePhotoPinProgress(id, peakP)
+        _toastMessage.value = "Foto posizionata sulla vetta (${stats.maxAltitudeM.toInt()} m)"
+    }
+
+    fun reapplyExifToPhoto(id: String) {
+        val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
+        val pins = _photoPins.value
+        val idx = pins.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val updated = ExifPhotoReader.reapplyExif(pins[idx], pts, idx, pins.size)
+        _photoPins.value = pins.toMutableList().apply { set(idx, updated) }
+        _toastMessage.value = "Posizione aggiornata: ${updated.matchSource}"
+    }
+
+    fun removePhotoPin(id: String) {
+        _photoPins.value = _photoPins.value.filterNot { it.id == id }
+        _previewPhotoBitmaps.value = _previewPhotoBitmaps.value - id
+    }
+
+    fun movePhotoPin(index: Int, delta: Int) {
+        val list = _photoPins.value.toMutableList()
+        val target = index + delta
+        if (index !in list.indices || target !in list.indices) return
+        val a = list[index]
+        val b = list[target]
+        list[index] = b.copy(progress = a.progress)
+        list[target] = a.copy(progress = b.progress)
+        _photoPins.value = list
+    }
+
+    fun exportReliveVideo() {
+        val track = _selectedVideoTrack.value ?: return
+        val sources = mapSources.value
+        val base = sources.find { it.id == (_videoBaseSourceId.value ?: prefs.value.baseSourceId) } ?: sources.firstOrNull() ?: return
+        val overlay = sources.find { it.id == (_videoOverlaySourceId.value ?: prefs.value.overlaySourceId) }
+
+        exportJob?.cancel()
+        exportJob = viewModelScope.launch {
+            ReliveVideoExporter.exportMp4(
+                context = app,
+                tileEngine = tileEngine,
+                baseSource = base,
+                overlaySource = overlay,
+                tileMode = prefs.value.tileMode,
+                title = track.title,
+                activityProfile = track.activityProfile,
+                rawPoints = _videoPoints.value,
+                photoPins = _photoPins.value,
+                config = _videoConfig.value,
+                onProgress = { _exportProgress.value = it }
+            )
+        }
+    }
+
+    fun cancelVideoExport() {
+        exportJob?.cancel()
+        _exportProgress.value = ExportProgress()
+    }
+
+    fun shareExportedVideo(filePath: String) {
+        runCatching {
+            val file = File(filePath)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "video/mp4"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, "Condividi Video MP4").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(chooser)
+        }.onFailure {
+            _toastMessage.value = "Impossibile condividere il file video"
+        }
+    }
+}

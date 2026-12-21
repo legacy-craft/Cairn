@@ -1,0 +1,132 @@
+package com.example.data
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+object PresetMapSources {
+    val all = listOf(
+        MapSourceEntity(
+            id = "opentopomap",
+            name = "OpenTopoMap",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+            attribution = "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)",
+            subdomains = "a,b,c",
+            minZoom = 1,
+            maxZoom = 17,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "osm_standard",
+            name = "OpenStreetMap Standard",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            attribution = "© OpenStreetMap contributors",
+            subdomains = "",
+            minZoom = 1,
+            maxZoom = 19,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "cyclosm",
+            name = "CyclOSM",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://{s}.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png",
+            attribution = "© OpenStreetMap contributors | CyclOSM",
+            subdomains = "a,b,c",
+            minZoom = 1,
+            maxZoom = 18,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "esri_imagery",
+            name = "Esri World Imagery",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+            attribution = "Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics",
+            subdomains = "",
+            minZoom = 1,
+            maxZoom = 18,
+            isPreset = true
+        )
+    )
+}
+
+@Database(
+    entities = [
+        MapSourceEntity::class,
+        TrackEntity::class,
+        TrackPointEntity::class,
+        TileCacheEntryEntity::class,
+        TrackNoteEntity::class
+    ],
+    version = 2,
+    exportSchema = false
+)
+abstract class SentieroDatabase : RoomDatabase() {
+    abstract fun mapSourceDao(): MapSourceDao
+    abstract fun trackDao(): TrackDao
+    abstract fun tileCacheDao(): TileCacheDao
+    abstract fun trackNoteDao(): TrackNoteDao
+
+    companion object {
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_notes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `trackId` INTEGER NOT NULL,
+                        `lat` REAL NOT NULL,
+                        `lon` REAL NOT NULL,
+                        `ele` REAL NOT NULL,
+                        `timeMs` INTEGER NOT NULL,
+                        `noteText` TEXT NOT NULL,
+                        `photoUriString` TEXT,
+                        FOREIGN KEY(`trackId`) REFERENCES `tracks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_track_notes_trackId` ON `track_notes` (`trackId`)")
+            }
+        }
+
+        @Volatile
+        private var INSTANCE: SentieroDatabase? = null
+
+        fun getInstance(context: Context): SentieroDatabase {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    SentieroDatabase::class.java,
+                    "sentiero_local.db"
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .addCallback(object : Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            INSTANCE?.let { database ->
+                                CoroutineScope(Dispatchers.IO).launch {
+                                    database.mapSourceDao().insertAllIgnore(PresetMapSources.all)
+                                }
+                            }
+                        }
+                    })
+                    .build()
+                    .also { db ->
+                        INSTANCE = db
+                        // Guarantee presets exist even after edge-case migrations
+                        CoroutineScope(Dispatchers.IO).launch {
+                            db.mapSourceDao().insertAllIgnore(PresetMapSources.all)
+                        }
+                    }
+            }
+        }
+    }
+}

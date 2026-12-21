@@ -1,0 +1,1111 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Comment
+import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Landscape
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MovieCreation
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Terrain
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.CameraOrientationMode
+import com.example.data.GeoUtils
+import com.example.data.LayerBlendMode
+import com.example.data.PhotoAddMode
+import com.example.data.PhotoPlacementFilter
+import com.example.data.RouteColorMode
+import com.example.data.VideoAspectFormat
+import com.example.video.ReliveFrameRenderer
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+@Composable
+fun VideoEditorScreen(
+    viewModel: SentieroViewModel,
+    topPadding: PaddingValues
+) {
+    val track by viewModel.selectedVideoTrack.collectAsStateWithLifecycle()
+    val rawPoints by viewModel.videoPoints.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val sources by viewModel.mapSources.collectAsStateWithLifecycle()
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val config by viewModel.videoConfig.collectAsStateWithLifecycle()
+    val photoPins by viewModel.photoPins.collectAsStateWithLifecycle()
+    val photoFilter by viewModel.photoFilter.collectAsStateWithLifecycle()
+    val photoAddMode by viewModel.photoAddMode.collectAsStateWithLifecycle()
+    val previewPhotos by viewModel.previewPhotoBitmaps.collectAsStateWithLifecycle()
+    val baseTiles by viewModel.previewBaseTiles.collectAsStateWithLifecycle()
+    val overlayTiles by viewModel.previewOverlayTiles.collectAsStateWithLifecycle()
+    val videoBaseId by viewModel.videoBaseSourceId.collectAsStateWithLifecycle()
+    val videoOverlayId by viewModel.videoOverlaySourceId.collectAsStateWithLifecycle()
+    val exportProgress by viewModel.exportProgress.collectAsStateWithLifecycle()
+    val tileRevision by viewModel.tileEngine.tileRevision.collectAsStateWithLifecycle()
+
+    // Zero-permission Android Photo Picker (Play Policy compliant!)
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) viewModel.addPhotosFromPicker(uris)
+    }
+
+    var isPlaying by remember { mutableStateOf(true) }
+    var playheadT by remember { mutableFloatStateOf(0.28f) }
+
+    LaunchedEffect(isPlaying, track?.id) {
+        while (isPlaying && track != null) {
+            delay(33L)
+            playheadT += (0.033f / config.durationSeconds.coerceIn(10, 45).toFloat())
+            if (playheadT > 1f) playheadT = 0f
+        }
+    }
+
+    val trimmedPoints = remember(rawPoints, config.trimMeters) {
+        GeoUtils.slicePrivacyTrim(rawPoints, config.trimMeters)
+    }
+    val stats = remember(trimmedPoints) { GeoUtils.computeStats(trimmedPoints) }
+    val cumDist = remember(trimmedPoints) { GeoUtils.cumulativeDistances(trimmedPoints) }
+    val metricData = remember(trimmedPoints, config.routeColorMode) {
+        GeoUtils.computeRouteMetrics(trimmedPoints, config.routeColorMode)
+    }
+    val bbox = remember(trimmedPoints) { GeoUtils.computeBoundingBox(trimmedPoints) }
+    val tileZoom = remember(bbox, config.format) {
+        bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(
+            top = topPadding.calculateTopPadding() + 14.dp,
+            bottom = 28.dp,
+            start = 16.dp,
+            end = 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Column {
+                Text("Studio Video", style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    "Video social MP4 H.264 • Zero metadati GPS nel file esportato",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (track == null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(165.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_video_studio_banner),
+                                contentDescription = "Mappa topografica animata",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.Transparent, MaterialTheme.colorScheme.surfaceVariant)
+                                        )
+                                    )
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Seleziona una traccia GPX", style = MaterialTheme.typography.headlineMedium)
+                            Text(
+                                "Scegli una traccia registrata o importata per animare il percorso con foto EXIF, overlay WMS in dissolvenza e statistiche anti-picco.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (tracks.isEmpty()) {
+                                Button(
+                                    onClick = { viewModel.generateDemoTrack() },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = Color(0xFF190801)
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Carica traccia demo Tre Cime", fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                tracks.forEach { tr ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.openTrackInVideo(tr.id) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(tr.title, style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    "${GeoUtils.formatDistance(tr.distanceMeters)} • +${tr.elevationGainM.toInt()} m",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(Icons.Outlined.MovieCreation, contentDescription = "Apri", tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val activeTrack = track!!
+
+            // 1. Live Interactive Relive Preview Canvas
+            item {
+                val aspect = if (config.format == VideoAspectFormat.VERTICAL_9_16) 9f / 16f else 1f
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xFF0A0F0D),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 245.dp else 300.dp)
+                            .fillMaxWidth()
+                            .aspectRatio(aspect)
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val _rev = tileRevision
+                            if (bbox != null && trimmedPoints.size >= 2) {
+                                drawIntoCanvas { canvas ->
+                                    ReliveFrameRenderer.renderFrame(
+                                        canvas = canvas.nativeCanvas,
+                                        width = size.width.roundToInt().coerceAtLeast(100),
+                                        height = size.height.roundToInt().coerceAtLeast(100),
+                                        rawT = playheadT,
+                                        title = activeTrack.title,
+                                        activityProfile = activeTrack.activityProfile,
+                                        points = trimmedPoints,
+                                        stats = stats,
+                                        cumDistances = cumDist,
+                                        bbox = bbox,
+                                        tileZoom = tileZoom,
+                                        baseTiles = baseTiles,
+                                        overlayTiles = overlayTiles,
+                                        photoPins = photoPins,
+                                        photoBitmaps = previewPhotos,
+                                        config = config
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Interactive Elevation Profile Scrubber synced with video playhead
+                    val sample = remember(playheadT, photoPins, stats, trimmedPoints, config) {
+                        val peakP = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
+                            (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
+                        } else 0.5f
+                        ReliveFrameRenderer.sampleTimeline(playheadT, photoPins, peakP, config)
+                    }
+                    val scrubbedIdx = if (trimmedPoints.size > 1) {
+                        (sample.routeProgress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)
+                    } else 0
+                    val scrubbedPt = trimmedPoints.getOrNull(scrubbedIdx)
+                    val scrubbedDist = if (cumDist.isNotEmpty()) cumDist[scrubbedIdx] else 0.0
+                    val scrubbedSpeedKmh = scrubbedPt?.let { (it.speedMs * 3.6).coerceAtLeast(0.0) } ?: 0.0
+                    val peakP = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
+                        (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
+                    } else 0.5f
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { isPlaying = !isPlaying },
+                                    modifier = Modifier.testTag("preview_play_pause_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = if (isPlaying) "Metti in pausa" else "Riproduci anteprima",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    text = "${GeoUtils.formatDistance(scrubbedDist)} • ${scrubbedPt?.ele?.toInt() ?: 0} m • ${String.format(Locale.US, "%.1f km/h", scrubbedSpeedKmh)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${(playheadT * config.durationSeconds).roundToInt()}s",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (trimmedPoints.size >= 2) {
+                                val minEle = stats.minAltitudeM
+                                val eleSpan = (stats.maxAltitudeM - stats.minAltitudeM).coerceAtLeast(10.0)
+                                val bgFill = MaterialTheme.colorScheme.surfaceContainerHigh
+                                val goldColor = MaterialTheme.colorScheme.tertiary
+                                val tealColor = MaterialTheme.colorScheme.secondary
+                                val accentColor = MaterialTheme.colorScheme.primary
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(bgFill)
+                                        .pointerInput(Unit) {
+                                            detectTapGestures { offset ->
+                                                isPlaying = false
+                                                playheadT = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                        .pointerInput(Unit) {
+                                            detectHorizontalDragGestures { change, _ ->
+                                                change.consume()
+                                                isPlaying = false
+                                                playheadT = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                            }
+                                        }
+                                        .testTag("elevation_scrubber_canvas")
+                                ) {
+                                    val padY = 8f
+                                    val h = size.height - padY * 2f
+                                    val w = size.width
+                                    val step = (trimmedPoints.size / 140).coerceAtLeast(1)
+
+                                    val areaPath = Path().apply {
+                                        moveTo(0f, size.height)
+                                        var idx = 0
+                                        while (idx < trimmedPoints.size) {
+                                            val x = (idx.toFloat() / trimmedPoints.lastIndex.toFloat()) * w
+                                            val normY = ((trimmedPoints[idx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                            lineTo(x, size.height - padY - normY * h)
+                                            idx += step
+                                        }
+                                        val lastNorm = ((trimmedPoints.last().ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                        lineTo(w, size.height - padY - lastNorm * h)
+                                        lineTo(w, size.height)
+                                        close()
+                                    }
+                                    drawPath(
+                                        path = areaPath,
+                                        brush = Brush.verticalGradient(
+                                            listOf(accentColor.copy(alpha = 0.28f), Color.Transparent)
+                                        )
+                                    )
+
+                                    var prevX = 0f
+                                    var prevY = size.height - padY - (((trimmedPoints[0].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * h
+                                    var idx = step
+                                    while (idx < trimmedPoints.size) {
+                                        val x = (idx.toFloat() / trimmedPoints.lastIndex.toFloat()) * w
+                                        val normY = ((trimmedPoints[idx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                        val y = size.height - padY - normY * h
+                                        val segCol = Color(GeoUtils.metricColorArgb(metricData.values[idx], config.routeColorMode))
+                                        drawLine(segCol, Offset(prevX, prevY), Offset(x, y), strokeWidth = 4f, cap = StrokeCap.Round)
+                                        prevX = x
+                                        prevY = y
+                                        idx += step
+                                    }
+
+                                    // Peak dot
+                                    val peakX = peakP * w
+                                    val peakNorm = ((stats.maxAltitudeM - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                    drawCircle(goldColor, radius = 6f, center = Offset(peakX, size.height - padY - peakNorm * h))
+
+                                    // Photo & field note pins
+                                    photoPins.forEach { pin ->
+                                        val pIdx = (pin.progress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)
+                                        val pNorm = ((trimmedPoints[pIdx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                        val pCol = if (pin.matchSource.startsWith("EXIF")) tealColor else if (pin.noteText != null) goldColor else accentColor
+                                        drawCircle(pCol, radius = 5.5f, center = Offset(pin.progress * w, size.height - padY - pNorm * h))
+                                    }
+
+                                    // Active playhead vertical line + knob
+                                    val playX = sample.routeProgress * w
+                                    val curNorm = ((trimmedPoints[scrubbedIdx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                    drawLine(Color.White.copy(alpha = 0.85f), Offset(playX, 0f), Offset(playX, size.height), strokeWidth = 2.5f)
+                                    drawCircle(Color.White, radius = 7.5f, center = Offset(playX, size.height - padY - curNorm * h))
+                                    drawCircle(accentColor, radius = 4.5f, center = Offset(playX, size.height - padY - curNorm * h))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Camera Orientation Mode: Nord in alto vs POV Navigatore
+            item {
+                EditorSectionCard("Orientamento camera video") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CameraOrientationMode.entries.forEach { mode ->
+                            val selected = config.cameraMode == mode
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.updateVideoConfig { it.copy(cameraMode = mode) } },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (mode == CameraOrientationMode.POV) Icons.Outlined.Navigation else Icons.Outlined.Explore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("video_camera_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (config.cameraMode == CameraOrientationMode.POV) {
+                            "Visuale navigatore: la mappa ruota nella direzione di marcia mantenendo testo, HUD e foto sempre dritti."
+                        } else {
+                            "Mappa fissa orientata con il Nord in alto per una panoramica cartografica classica."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // 3. Route Color Mode + Legend
+            item {
+                EditorSectionCard("Colorazione traccia e legenda") {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(RouteColorMode.entries) { mode ->
+                            FilterChip(
+                                selected = config.routeColorMode == mode,
+                                onClick = { viewModel.updateVideoConfig { it.copy(routeColorMode = mode) } },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("video_color_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    if (config.routeColorMode != RouteColorMode.SOLID && trimmedPoints.size >= 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(metricData.minLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            if (config.routeColorMode == RouteColorMode.GRADE) {
+                                                listOf(Color(0xFF3B82F6), Color(0xFF2ED3B7), Color(0xFFF5C451), Color(0xFFFF6B2C), Color(0xFFFF3B5C))
+                                            } else {
+                                                listOf(Color(0xFF2ED3B7), Color(0xFF4ADE80), Color(0xFFF5C451), Color(0xFFFF6B2C), Color(0xFFFF3B5C))
+                                            }
+                                        )
+                                    )
+                            )
+                            Text(metricData.maxLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        StatBadge("Distanza", GeoUtils.formatDistance(stats.distanceMeters), MaterialTheme.colorScheme.onSurface)
+                        StatBadge("D+ / D-", "+${stats.elevationGainM.toInt()} / -${stats.elevationLossM.toInt()}", MaterialTheme.colorScheme.secondary)
+                        StatBadge("Vetta", "${stats.maxAltitudeM.toInt()} m", MaterialTheme.colorScheme.tertiary)
+                        StatBadge("Vel. max", String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+
+            // 3. Privacy Trim ("Taglia partenza e arrivo")
+            item {
+                EditorSectionCard("Privacy • Taglia partenza e arrivo", Icons.Outlined.Shield) {
+                    val presets = listOf(0f, 300f, 500f, 1000f)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(presets) { meters ->
+                            FilterChip(
+                                selected = kotlin.math.abs(config.trimMeters - meters) < 10f,
+                                onClick = {
+                                    viewModel.updateVideoConfig { it.copy(trimMeters = meters) }
+                                    viewModel.preloadPreviewTiles()
+                                },
+                                label = { Text(if (meters == 0f) "0 m" else "${meters.toInt()} m") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                )
+                            )
+                        }
+                    }
+                    Text(
+                        "Taglio attuale: ±${config.trimMeters.toInt()} m nascosti sia su mappa sia nel video",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = config.trimMeters,
+                        onValueChange = { m -> viewModel.updateVideoConfig { it.copy(trimMeters = m) } },
+                        valueRange = 0f..1500f
+                    )
+                }
+            }
+
+            // 4. Base & Overlay Layer + Cross-Fade Opacity Animation
+            item {
+                val activeBaseId = videoBaseId ?: prefs.baseSourceId
+                val activeOverlayId = videoOverlayId ?: prefs.overlaySourceId
+                EditorSectionCard("Mappe e dissolvenza WMS") {
+                    Text("Layer base", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(sources, key = { "vb_${it.id}" }) { s ->
+                            FilterChip(
+                                selected = s.id == activeBaseId,
+                                onClick = { viewModel.selectVideoBaseSource(s.id) },
+                                label = { Text(s.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Text("Layer sovrapposto", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(sources, key = { "vo_${it.id}" }) { s ->
+                            FilterChip(
+                                selected = s.id == activeOverlayId,
+                                onClick = { viewModel.selectVideoOverlaySource(s.id) },
+                                label = { Text(s.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Text("Modalità confronto layer", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LayerBlendMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = config.blendMode == mode,
+                                onClick = { viewModel.updateVideoConfig { it.copy(blendMode = mode) } },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (mode == LayerBlendMode.CURTAIN) Icons.Outlined.Compare else Icons.Outlined.Layers,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("video_blend_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    if (config.blendMode == LayerBlendMode.CURTAIN) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Anima tendina nel video", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = config.animateCurtain,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateVideoConfig { it.copy(animateCurtain = checked) }
+                                }
+                            )
+                        }
+                        if (config.animateCurtain) {
+                            Text("Partenza tendina: ${(config.curtainStart * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.curtainStart,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainStart = v) } },
+                                valueRange = 0.05f..0.95f
+                            )
+                            Text("Arrivo tendina: ${(config.curtainEnd * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.curtainEnd,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainEnd = v) } },
+                                valueRange = 0.05f..0.95f
+                            )
+                        } else {
+                            Text("Posizione fissa tendina: ${(config.curtainPosition * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.curtainPosition,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainPosition = v) } },
+                                valueRange = 0.05f..0.95f
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Anima dissolvenza nel tempo", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = config.animateOverlayOpacity,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateVideoConfig { it.copy(animateOverlayOpacity = checked) }
+                                }
+                            )
+                        }
+                        if (config.animateOverlayOpacity) {
+                            Text("Inizio: ${(config.overlayOpacityStart * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.overlayOpacityStart,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityStart = v) } }
+                            )
+                            Text("Fine: ${(config.overlayOpacityEnd * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.overlayOpacityEnd,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityEnd = v) } }
+                            )
+                        } else {
+                            Text("Opacità fissa: ${(config.staticOverlayOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Slider(
+                                value = config.staticOverlayOpacity,
+                                onValueChange = { v -> viewModel.updateVideoConfig { it.copy(staticOverlayOpacity = v) } }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. EXIF & Manual Photo Pinning Section with Filter Chips & Timeline Placement
+            item {
+                val filteredPins = remember(photoPins, photoFilter) {
+                    when (photoFilter) {
+                        PhotoPlacementFilter.ALL -> photoPins
+                        PhotoPlacementFilter.EXIF_GPS -> photoPins.filter { it.matchSource == "EXIF GPS" }
+                        PhotoPlacementFilter.EXIF_TIME -> photoPins.filter { it.matchSource == "EXIF Ora" }
+                        PhotoPlacementFilter.MANUAL -> photoPins.filter { it.matchSource == "Manuale" || it.matchSource == "Nota campo" || it.matchSource == "Foto campo" }
+                    }
+                }
+                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.ITALIAN) }
+                val peakProgress = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
+                    (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
+                } else 0.5f
+
+                EditorSectionCard("Foto lungo il percorso (EXIF e Manuale)") {
+                    // Placement mode when picking new photos (useful when photos have no GPS for privacy!)
+                    Text("Posizionamento all'importazione", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PhotoAddMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = photoAddMode == mode,
+                                onClick = { viewModel.setPhotoAddMode(mode) },
+                                label = { Text(mode.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("photo_add_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pick_photos_button")
+                    ) {
+                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (photoAddMode == PhotoAddMode.MANUAL) "Aggiungi foto (placement manuale)"
+                            else "Aggiungi foto (EXIF GPS / Ora)"
+                        )
+                    }
+
+                    if (photoPins.isEmpty()) {
+                        Text(
+                            "Se le foto non hanno geolocalizzazione per privacy, verranno comunque aggiunte e potrai collocarle con precisione sulla traccia usando slider, km, quota e tasti rapidi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        // Filter chips by EXIF source or Manual
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(PhotoPlacementFilter.entries) { filter ->
+                                val count = when (filter) {
+                                    PhotoPlacementFilter.ALL -> photoPins.size
+                                    PhotoPlacementFilter.EXIF_GPS -> photoPins.count { it.matchSource == "EXIF GPS" }
+                                    PhotoPlacementFilter.EXIF_TIME -> photoPins.count { it.matchSource == "EXIF Ora" }
+                                    PhotoPlacementFilter.MANUAL -> photoPins.count { it.matchSource == "Manuale" || it.matchSource == "Nota campo" || it.matchSource == "Foto campo" }
+                                }
+                                FilterChip(
+                                    selected = photoFilter == filter,
+                                    onClick = { viewModel.setPhotoFilter(filter) },
+                                    label = { Text("${filter.label} ($count)") },
+                                    modifier = Modifier.testTag("photo_filter_${filter.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // Visual route timeline overview showing where every photo & peak sit
+                        val accentColor = MaterialTheme.colorScheme.primary
+                        val tealColor = MaterialTheme.colorScheme.secondary
+                        val goldColor = MaterialTheme.colorScheme.tertiary
+                        val railColor = MaterialTheme.colorScheme.outline
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                                .padding(horizontal = 6.dp)
+                        ) {
+                            val cy = size.height / 2f
+                            drawLine(
+                                color = railColor,
+                                start = androidx.compose.ui.geometry.Offset(0f, cy),
+                                end = androidx.compose.ui.geometry.Offset(size.width, cy),
+                                strokeWidth = 5f,
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                            // Peak marker
+                            drawCircle(
+                                color = goldColor,
+                                radius = 7f,
+                                center = androidx.compose.ui.geometry.Offset(peakProgress * size.width, cy)
+                            )
+                            // Photo pin markers
+                            photoPins.forEach { pin ->
+                                val pinColor = if (pin.matchSource.startsWith("EXIF")) tealColor else accentColor
+                                drawCircle(
+                                    color = pinColor,
+                                    radius = 8f,
+                                    center = androidx.compose.ui.geometry.Offset(pin.progress.coerceIn(0f, 1f) * size.width, cy)
+                                )
+                            }
+                        }
+                        Text(
+                            "Legenda: ● EXIF  ● Manuale  ● Vetta",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (filteredPins.isEmpty()) {
+                            Text(
+                                "Nessuna foto corrisponde al filtro «${photoFilter.label}».",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            filteredPins.forEach { pin ->
+                                val realIdx = photoPins.indexOfFirst { it.id == pin.id }
+                                val approxIdx = if (trimmedPoints.size > 1) {
+                                    (pin.progress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)
+                                } else 0
+                                val approxDist = if (cumDist.isNotEmpty()) cumDist[approxIdx] else 0.0
+                                val approxPt = trimmedPoints.getOrNull(approxIdx)
+                                val approxTime = approxPt?.let { timeFmt.format(Date(it.timeMs)) } ?: "--:--"
+                                val approxEle = approxPt?.ele?.toInt() ?: 0
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (pin.uriString.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = Uri.parse(pin.uriString),
+                                                    contentDescription = pin.fileName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(54.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                )
+                                            } else {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                    modifier = Modifier.size(54.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Comment,
+                                                            contentDescription = "Nota sul campo",
+                                                            tint = MaterialTheme.colorScheme.tertiary,
+                                                            modifier = Modifier.size(24.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                Text(pin.noteText?.takeIf { it.isNotBlank() } ?: pin.fileName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "${pin.matchSource} • ${(pin.progress * 100).roundToInt()}%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (pin.matchSource.startsWith("EXIF")) MaterialTheme.colorScheme.secondary else if (pin.matchSource.endsWith("campo")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    "${GeoUtils.formatDistance(approxDist)} • ${approxEle} m • ~$approxTime",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = { viewModel.movePhotoPin(realIdx, -1) }) {
+                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = "Sposta prima", modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(onClick = { viewModel.movePhotoPin(realIdx, 1) }) {
+                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = "Sposta dopo", modifier = Modifier.size(18.dp))
+                                            }
+                                            IconButton(onClick = { viewModel.removePhotoPin(pin.id) }) {
+                                                Icon(Icons.Outlined.Close, contentDescription = "Rimuovi foto", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+
+                                        Slider(
+                                            value = pin.progress,
+                                            onValueChange = { viewModel.updatePhotoPinProgress(pin.id, it) },
+                                            valueRange = 0.03f..0.96f
+                                        )
+
+                                        // Quick precision controls ideal for photos without GPS EXIF
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            item {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = { viewModel.nudgePhotoPin(pin.id, -0.05f) },
+                                                    label = { Text("-5%") }
+                                                )
+                                            }
+                                            item {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = { viewModel.nudgePhotoPin(pin.id, 0.05f) },
+                                                    label = { Text("+5%") }
+                                                )
+                                            }
+                                            item {
+                                                FilterChip(
+                                                    selected = false,
+                                                    onClick = { viewModel.pinPhotoToPeak(pin.id) },
+                                                    leadingIcon = { Icon(Icons.Outlined.Landscape, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                    label = { Text("Vetta") }
+                                                )
+                                            }
+                                            if (pin.hasExifGps || pin.hasExifTime) {
+                                                item {
+                                                    FilterChip(
+                                                        selected = false,
+                                                        onClick = { viewModel.reapplyExifToPhoto(pin.id) },
+                                                        leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                                                        label = { Text("EXIF") }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Export Settings & Action
+            item {
+                EditorSectionCard("Esportazione social MP4 (30 fps)") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VideoAspectFormat.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = config.format == fmt,
+                                onClick = {
+                                    viewModel.updateVideoConfig { it.copy(format = fmt) }
+                                    viewModel.preloadPreviewTiles()
+                                },
+                                label = { Text(fmt.label) }
+                            )
+                        }
+                    }
+                    Text("Durata video: ${config.durationSeconds} s", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = config.durationSeconds.toFloat(),
+                        onValueChange = { v -> viewModel.updateVideoConfig { it.copy(durationSeconds = v.roundToInt()) } },
+                        valueRange = 20f..45f
+                    )
+                    Text("Bitrate target: ${config.bitrateMbps} Mbps (H.264)", style = MaterialTheme.typography.bodySmall)
+                    Slider(
+                        value = config.bitrateMbps.toFloat(),
+                        onValueChange = { v -> viewModel.updateVideoConfig { it.copy(bitrateMbps = v.roundToInt()) } },
+                        valueRange = 8f..10f,
+                        steps = 1
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Rallenta su foto e vetta", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = config.pauseAtPhotos && config.pauseAtPeak,
+                            onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(pauseAtPhotos = c, pauseAtPeak = c) } }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Scheda riepilogativa finale", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = config.showSummaryCard,
+                            onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(showSummaryCard = c) } }
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    if (exportProgress.isExporting) {
+                        LinearProgressIndicator(
+                            progress = { exportProgress.fraction },
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            "${exportProgress.phaseLabel} (${(exportProgress.fraction * 100).roundToInt()}%)",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        OutlinedButton(onClick = { viewModel.cancelVideoExport() }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Annulla esportazione")
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.exportReliveVideo() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = Color(0xFF190801)
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("export_mp4_button")
+                        ) {
+                            Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "ESPORTA MP4 ${config.format.width}×${config.format.height}",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        exportProgress.outputFilePath?.let { path ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Video MP4 salvato senza metadati GPS!",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Text(
+                                            if (exportProgress.outputGalleryUri != null) "Disponibile anche in Galleria (Movies/Cairn)" else "Pronto per la condivisione social",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { viewModel.shareExportedVideo(path) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.secondary,
+                                            contentColor = Color(0xFF021A15)
+                                        )
+                                    ) {
+                                        Icon(Icons.Outlined.Share, contentDescription = "Condividi", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Condividi")
+                                    }
+                                }
+                            }
+                        }
+
+                        exportProgress.errorMessage?.let { err ->
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorSectionCard(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatBadge(label: String, value: String, color: Color) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.labelLarge, color = color)
+    }
+}
