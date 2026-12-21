@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -92,10 +93,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.ActivityProfile
 import com.example.data.BoundingBox
 import com.example.data.CameraOrientationMode
 import com.example.data.GeoUtils
+import com.example.data.L10n
 import com.example.data.LayerBlendMode
 import com.example.data.RouteColorMode
 import com.example.data.TileMode
@@ -163,7 +166,7 @@ fun RecordMapScreen(
         if (hasFine) {
             viewModel.startRecording()
         } else {
-            viewModel.showMessage("Permesso posizione richiesto per registrare tracce GPS")
+            viewModel.showMessage(context.getString(R.string.msg_perm_location))
         }
     }
 
@@ -280,12 +283,12 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) Icons.Outlined.CloudOff else Icons.Outlined.Wifi,
-                        contentDescription = "Modalità mappe",
+                        contentDescription = stringResource(R.string.cd_map_mode),
                         tint = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else GlacierTeal,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = prefs.tileMode.label,
+                        text = stringResource(L10n.tileModeLabelRes(prefs.tileMode)),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else MaterialTheme.colorScheme.onSurface
                     )
@@ -309,12 +312,12 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         imageVector = if (isBatteryExempt) Icons.Outlined.BatterySaver else Icons.Outlined.BatteryAlert,
-                        contentDescription = "Risparmio energetico",
+                        contentDescription = stringResource(R.string.cd_battery),
                         tint = if (isBatteryExempt) GlacierTeal else AlpineOrange,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isBatteryExempt) "OK" else "Batteria",
+                        text = stringResource(if (isBatteryExempt) R.string.record_battery_ok else R.string.record_battery_warn),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isBatteryExempt) GlacierTeal else AlpineOrange
                     )
@@ -340,12 +343,12 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = "Scarica area offline",
+                        contentDescription = stringResource(R.string.cd_download_area),
                         tint = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Area",
+                        text = stringResource(R.string.record_area_btn),
                         style = MaterialTheme.typography.labelLarge,
                         color = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface
                     )
@@ -372,7 +375,7 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         imageVector = if (isPov) Icons.Outlined.Navigation else Icons.Outlined.Explore,
-                        contentDescription = if (isPov) "Vista POV attiva, passa a Nord in alto" else "Vista Nord attiva, passa a POV navigatore",
+                        contentDescription = stringResource(if (isPov) R.string.cd_pov_active else R.string.cd_north_active),
                         tint = if (isPov) Color(0xFF190801) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
@@ -387,7 +390,7 @@ fun RecordMapScreen(
                     onClick = { viewModel.updateCamera(lat, lon, zoom + 1f) },
                     modifier = Modifier.testTag("zoom_in_button")
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Ingrandisci mappa", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.cd_zoom_in), modifier = Modifier.size(20.dp))
                 }
             }
             Surface(
@@ -399,7 +402,7 @@ fun RecordMapScreen(
                     onClick = { viewModel.updateCamera(lat, lon, zoom - 1f) },
                     modifier = Modifier.testTag("zoom_out_button")
                 ) {
-                    Icon(Icons.Outlined.Remove, contentDescription = "Riduci mappa", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Remove, contentDescription = stringResource(R.string.cd_zoom_out), modifier = Modifier.size(20.dp))
                 }
             }
             Surface(
@@ -413,7 +416,7 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AltRoute,
-                        contentDescription = if (prefs.showGhostTracks) "Nascondi tracce fantasma" else "Mostra tracce fantasma",
+                        contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
                         tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
@@ -431,7 +434,7 @@ fun RecordMapScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.AddComment,
-                            contentDescription = "Salva nota o foto rapida",
+                            contentDescription = stringResource(R.string.cd_quick_note),
                             tint = Color(0xFF1A1302),
                             modifier = Modifier.size(20.dp)
                         )
@@ -449,7 +452,7 @@ fun RecordMapScreen(
                 ) {
                     Icon(
                         Icons.Outlined.MyLocation,
-                        contentDescription = "Centra su GPS",
+                        contentDescription = stringResource(R.string.cd_recenter_gps),
                         tint = if (rec.hasGpsLock) GlacierTeal else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
@@ -516,18 +519,18 @@ fun RecordMapScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Rientro alla partenza (${rec.distanceFromStartM.toInt()} m)",
+                                text = stringResource(R.string.record_return_title, rec.distanceFromStartM.toInt()),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = SummitGold
                             )
                             Text(
-                                text = "Fermo da circa 2 min: vuoi fermare e salvare?",
+                                text = stringResource(R.string.record_return_subtitle),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         TextButton(onClick = { viewModel.dismissReturnAlert() }) {
-                            Text("Ignora")
+                            Text(stringResource(R.string.action_ignore))
                         }
                         Button(
                             onClick = { showStopConfirm = true },
@@ -535,7 +538,7 @@ fun RecordMapScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.testTag("return_banner_stop_button")
                         ) {
-                            Text("Salva", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_save), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -555,7 +558,7 @@ fun RecordMapScreen(
                                 FilterChip(
                                     selected = prefs.routeColorMode == mode,
                                     onClick = { viewModel.setRouteColorMode(mode) },
-                                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                    label = { Text(stringResource(L10n.routeColorLabelRes(mode)), style = MaterialTheme.typography.labelSmall) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = GlacierTeal.copy(alpha = 0.22f),
                                         selectedLabelColor = GlacierTeal
@@ -593,7 +596,7 @@ fun RecordMapScreen(
                 }
             }
 
-            // Persistent real-time Overlay Compare Control (Dissolvenza vs Tendina verticale)
+            // Persistent real-time Overlay Compare Control (Fade vs Vertical Curtain)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = SlatePineCard.copy(alpha = 0.94f),
@@ -617,7 +620,7 @@ fun RecordMapScreen(
                                         modifier = Modifier.size(15.dp)
                                     )
                                 },
-                                label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                label = { Text(stringResource(L10n.blendModeLabelRes(mode)), style = MaterialTheme.typography.labelSmall) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = AlpineOrange.copy(alpha = 0.22f),
                                     selectedLabelColor = AlpineOrange,
@@ -628,7 +631,7 @@ fun RecordMapScreen(
                         }
                         Spacer(Modifier.weight(1f))
                         Text(
-                            text = overlaySource?.name ?: "Overlay",
+                            text = overlaySource?.name ?: stringResource(R.string.record_overlay_fallback),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -641,10 +644,14 @@ fun RecordMapScreen(
                     ) {
                         val isCurtain = prefs.blendMode == LayerBlendMode.CURTAIN
                         Text(
-                            text = if (isCurtain) "Tendina ${(prefs.curtainPosition * 100).roundToInt()}%" else "${(prefs.overlayOpacity * 100).roundToInt()}%",
+                            text = if (isCurtain) {
+                                stringResource(R.string.record_curtain_pct, (prefs.curtainPosition * 100).roundToInt())
+                            } else {
+                                "${(prefs.overlayOpacity * 100).roundToInt()}%"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = AlpineOrange,
-                            modifier = Modifier.width(74.dp)
+                            modifier = Modifier.width(82.dp)
                         )
                         if (isCurtain) {
                             Slider(
@@ -731,11 +738,9 @@ fun RecordMapScreen(
     if (showStopConfirm) {
         AlertDialog(
             onDismissRequest = { showStopConfirm = false },
-            title = { Text("Terminare e salvare la traccia?") },
+            title = { Text(stringResource(R.string.dialog_stop_title)) },
             text = {
-                Text(
-                    "Verrà salvato subito un file .gpx standard sul dispositivo con ${rec.points.size} punti e ${rec.segmentIndex + 1} segmenti (<trkseg>)."
-                )
+                Text(stringResource(R.string.dialog_stop_msg, rec.points.size, rec.segmentIndex + 1))
             },
             confirmButton = {
                 Button(
@@ -746,11 +751,11 @@ fun RecordMapScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange),
                     modifier = Modifier.testTag("confirm_stop_button")
                 ) {
-                    Text("Salva GPX")
+                    Text(stringResource(R.string.dialog_stop_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showStopConfirm = false }) { Text("Continua") }
+                TextButton(onClick = { showStopConfirm = false }) { Text(stringResource(R.string.action_continue)) }
             }
         )
     }
@@ -758,15 +763,11 @@ fun RecordMapScreen(
     if (showBatteryDialog) {
         AlertDialog(
             onDismissRequest = { showBatteryDialog = false },
-            title = { Text(if (isBatteryExempt) "Batteria senza restrizioni" else "Proteggi registrazione GPS") },
+            title = { Text(stringResource(if (isBatteryExempt) R.string.dialog_battery_title_ok else R.string.dialog_battery_title_warn)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        if (isBatteryExempt) {
-                            "Cairn è già escluso dall'ottimizzazione batteria Android. La registrazione a schermo spento è protetta."
-                        } else {
-                            "Per registrare senza interruzioni a schermo spento, escludi Cairn dal risparmio energetico Android."
-                        },
+                        stringResource(if (isBatteryExempt) R.string.dialog_battery_msg_ok else R.string.dialog_battery_msg_warn),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Surface(
@@ -791,11 +792,11 @@ fun RecordMapScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15))
                 ) {
-                    Text(if (isBatteryExempt) "Apri impostazioni" else "Disattiva restrizioni")
+                    Text(stringResource(if (isBatteryExempt) R.string.dialog_battery_btn_ok else R.string.dialog_battery_btn_warn))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showBatteryDialog = false }) { Text("Chiudi") }
+                TextButton(onClick = { showBatteryDialog = false }) { Text(stringResource(R.string.action_close)) }
             }
         )
     }
@@ -805,12 +806,12 @@ fun RecordMapScreen(
         var distVal by remember { mutableFloatStateOf(prefs.customMinDistanceM.toFloat()) }
         AlertDialog(
             onDismissRequest = { showCustomGpsDialog = false },
-            title = { Text("Profilo GPS personalizzato") },
+            title = { Text(stringResource(R.string.dialog_custom_gps_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Intervallo minimo: ${intervalVal.roundToInt()} s", style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.dialog_custom_gps_interval, intervalVal.roundToInt()), style = MaterialTheme.typography.titleSmall)
                     Slider(value = intervalVal, onValueChange = { intervalVal = it }, valueRange = 1f..30f)
-                    Text("Distanza minima: ${distVal.roundToInt()} m", style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.dialog_custom_gps_dist, distVal.roundToInt()), style = MaterialTheme.typography.titleSmall)
                     Slider(value = distVal, onValueChange = { distVal = it }, valueRange = 1f..50f)
                 }
             },
@@ -823,11 +824,11 @@ fun RecordMapScreen(
                     )
                     showCustomGpsDialog = false
                 }) {
-                    Text("Applica")
+                    Text(stringResource(R.string.action_apply))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCustomGpsDialog = false }) { Text("Annulla") }
+                TextButton(onClick = { showCustomGpsDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -841,18 +842,18 @@ fun RecordMapScreen(
 
         AlertDialog(
             onDismissRequest = { showFieldNoteDialog = false },
-            title = { Text("Nota o foto rapida sul campo") },
+            title = { Text(stringResource(R.string.dialog_note_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Salvata sulle coordinate GPS correnti (${rec.currentAltitudeM.toInt()} m) e riutilizzabile nel video anche senza EXIF.",
+                        text = stringResource(R.string.dialog_note_desc, rec.currentAltitudeM.toInt()),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = noteText,
                         onValueChange = { noteText = it },
-                        label = { Text("Nota breve (es. Bivio, Fontana, Panorama)") },
+                        label = { Text(stringResource(R.string.dialog_note_label)) },
                         maxLines = 3,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -868,7 +869,7 @@ fun RecordMapScreen(
                     ) {
                         Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (pickedPhotoUri != null) "Foto selezionata (cambia)" else "Allega foto (senza permessi)")
+                        Text(stringResource(if (pickedPhotoUri != null) R.string.dialog_note_change_photo else R.string.dialog_note_pick_photo))
                     }
                 }
             },
@@ -881,11 +882,11 @@ fun RecordMapScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SummitGold, contentColor = Color(0xFF1A1302)),
                     modifier = Modifier.testTag("save_field_note_button")
                 ) {
-                    Text("Salva sulla traccia", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.dialog_note_save), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showFieldNoteDialog = false }) { Text("Annulla") }
+                TextButton(onClick = { showFieldNoteDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -933,7 +934,7 @@ private fun RecordingControlDeck(
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectProfile(profile) },
-                        label = { Text(profile.shortName, style = MaterialTheme.typography.labelLarge) },
+                        label = { Text(stringResource(L10n.activityShortRes(profile)), style = MaterialTheme.typography.labelLarge) },
                         leadingIcon = if (profile == ActivityProfile.CUSTOM) {
                             { Icon(Icons.Outlined.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) }
                         } else null,
@@ -951,17 +952,17 @@ private fun RecordingControlDeck(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TelemetryCell("DISTANZA", GeoUtils.formatDistance(distanceMeters), MaterialTheme.colorScheme.onSurface, big = true)
-                    TelemetryCell("DURATA", GeoUtils.formatDuration(elapsedMs), MaterialTheme.colorScheme.onSurface, big = true)
-                    TelemetryCell("D+", "+${elevationGainM.toInt()} m", GlacierTeal, big = true)
+                    TelemetryCell(stringResource(R.string.hud_distance), GeoUtils.formatDistance(distanceMeters), MaterialTheme.colorScheme.onSurface, big = true)
+                    TelemetryCell(stringResource(R.string.hud_duration), GeoUtils.formatDuration(elapsedMs), MaterialTheme.colorScheme.onSurface, big = true)
+                    TelemetryCell(stringResource(R.string.hud_gain), "+${elevationGainM.toInt()} m", GlacierTeal, big = true)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TelemetryCell("QUOTA", "${altitudeM.toInt()} m", SummitGold, big = false)
-                    TelemetryCell("VEL. / MAX", String.format(Locale.US, "%.1f / %.1f", speedKmh, maxSpeedKmh), MaterialTheme.colorScheme.onSurface, big = false)
-                    TelemetryCell("FIX / SEG", "$pointCount / $segmentCount", MaterialTheme.colorScheme.onSurfaceVariant, big = false)
+                    TelemetryCell(stringResource(R.string.hud_elevation), "${altitudeM.toInt()} m", SummitGold, big = false)
+                    TelemetryCell(stringResource(R.string.hud_speed_max), String.format(Locale.US, "%.1f / %.1f", speedKmh, maxSpeedKmh), MaterialTheme.colorScheme.onSurface, big = false)
+                    TelemetryCell(stringResource(R.string.hud_fix_seg), "$pointCount / $segmentCount", MaterialTheme.colorScheme.onSurfaceVariant, big = false)
                 }
             }
 
@@ -983,7 +984,7 @@ private fun RecordingControlDeck(
                         Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "AVVIA REGISTRAZIONE GPS",
+                            text = stringResource(R.string.record_start_btn),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1013,7 +1014,7 @@ private fun RecordingControlDeck(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (recPhase == RecordingPhase.RECORDING) "PAUSA" else "RIPRENDI",
+                                text = stringResource(if (recPhase == RecordingPhase.RECORDING) R.string.record_pause_btn else R.string.record_resume_btn),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1031,7 +1032,7 @@ private fun RecordingControlDeck(
                         ) {
                             Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("STOP", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.record_stop_btn), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -1092,14 +1093,14 @@ private fun DownloadAreaCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Scarica area offline • $sourceName",
+                    text = stringResource(R.string.dl_title, sourceName),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Chiudi pannello")
+                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close))
                 }
             }
 
@@ -1128,27 +1129,27 @@ private fun DownloadAreaCard(
                     onClick = onCancelDownload,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Annulla download")
+                    Text(stringResource(R.string.dl_cancel))
                 }
             } else {
                 Text(
-                    text = "Livelli zoom: z${minZoom.roundToInt()} – z${maxZoom.roundToInt()}  •  ~$estimatedTiles tile (~${String.format(Locale.US, "%.1f", estimatedMb)} MB)",
+                    text = stringResource(R.string.dl_summary, minZoom.roundToInt(), maxZoom.roundToInt(), estimatedTiles, estimatedMb),
                     style = MaterialTheme.typography.labelMedium,
                     color = GlacierTeal
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Zoom min: ${minZoom.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.dl_min_zoom, minZoom.roundToInt()), style = MaterialTheme.typography.bodySmall)
                         Slider(value = minZoom, onValueChange = onMinZoomChange, valueRange = 8f..15f, steps = 6)
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Zoom max: ${maxZoom.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.dl_max_zoom, maxZoom.roundToInt()), style = MaterialTheme.typography.bodySmall)
                         Slider(value = maxZoom, onValueChange = onMaxZoomChange, valueRange = 11f..17f, steps = 5)
                     }
                 }
                 if (progress.completed) {
                     Text(
-                        "Area salvata in storage manuale (${progress.doneTiles} tile, ${GeoUtils.formatBytes(progress.downloadedBytes)})",
+                        stringResource(R.string.dl_completed, progress.doneTiles, GeoUtils.formatBytes(progress.downloadedBytes)),
                         style = MaterialTheme.typography.bodySmall,
                         color = GlacierTeal
                     )
@@ -1165,7 +1166,7 @@ private fun DownloadAreaCard(
                     Icon(Icons.Outlined.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (estimatedTiles > 4000) "Riduci lo zoom (max 4000 tile)" else "Avvia download manuale",
+                        stringResource(if (estimatedTiles > 4000) R.string.dl_too_many else R.string.dl_start),
                         fontWeight = FontWeight.Bold
                     )
                 }

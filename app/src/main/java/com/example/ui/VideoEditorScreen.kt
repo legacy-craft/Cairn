@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Landscape
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MovieCreation
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -47,6 +48,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Terrain
+import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -62,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -81,21 +84,26 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.audio.LiveSoundtrackPlayer
 import com.example.data.CameraOrientationMode
 import com.example.data.GeoUtils
+import com.example.data.L10n
 import com.example.data.LayerBlendMode
 import com.example.data.PhotoAddMode
 import com.example.data.PhotoPlacementFilter
 import com.example.data.RouteColorMode
 import com.example.data.VideoAspectFormat
+import com.example.data.VideoSoundtrack
 import com.example.video.ReliveFrameRenderer
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -125,6 +133,9 @@ fun VideoEditorScreen(
     val exportProgress by viewModel.exportProgress.collectAsStateWithLifecycle()
     val tileRevision by viewModel.tileEngine.tileRevision.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
+    val videoLabels = remember(context) { L10n.videoLabels(context) }
+
     // Zero-permission Android Photo Picker (Play Policy compliant!)
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 12)
@@ -134,11 +145,28 @@ fun VideoEditorScreen(
 
     var isPlaying by remember { mutableStateOf(true) }
     var playheadT by remember { mutableFloatStateOf(0.28f) }
+    val soundtrackPlayer = remember { LiveSoundtrackPlayer() }
 
-    LaunchedEffect(isPlaying, track?.id) {
+    DisposableEffect(Unit) {
+        onDispose { soundtrackPlayer.stop() }
+    }
+
+    LaunchedEffect(config.soundtrackVolume) {
+        soundtrackPlayer.updateVolume(config.soundtrackVolume)
+    }
+
+    LaunchedEffect(isPlaying, config.soundtrack, track?.id, exportProgress.isExporting) {
+        if (isPlaying && track != null && !exportProgress.isExporting && config.soundtrack != VideoSoundtrack.NONE) {
+            soundtrackPlayer.start(this, config.soundtrack, config.soundtrackVolume)
+        } else {
+            soundtrackPlayer.stop()
+        }
+    }
+
+    LaunchedEffect(isPlaying, track?.id, config.durationSeconds) {
         while (isPlaying && track != null) {
             delay(33L)
-            playheadT += (0.033f / config.durationSeconds.coerceIn(10, 45).toFloat())
+            playheadT += (0.033f / config.durationSeconds.coerceIn(10, 120).toFloat())
             if (playheadT > 1f) playheadT = 0f
         }
     }
@@ -170,9 +198,9 @@ fun VideoEditorScreen(
     ) {
         item {
             Column {
-                Text("Studio Video", style = MaterialTheme.typography.headlineLarge)
+                Text(stringResource(R.string.video_title), style = MaterialTheme.typography.headlineLarge)
                 Text(
-                    "Video social MP4 H.264 • Zero metadati GPS nel file esportato",
+                    stringResource(R.string.video_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -213,9 +241,9 @@ fun VideoEditorScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Seleziona una traccia GPX", style = MaterialTheme.typography.headlineMedium)
+                            Text(stringResource(R.string.video_empty_title), style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                "Scegli una traccia registrata o importata per animare il percorso con foto EXIF, overlay WMS in dissolvenza e statistiche anti-picco.",
+                                stringResource(R.string.video_empty_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -231,7 +259,7 @@ fun VideoEditorScreen(
                                 ) {
                                     Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Carica traccia demo Tre Cime", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 tracks.forEach { tr ->
@@ -254,7 +282,7 @@ fun VideoEditorScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            Icon(Icons.Outlined.MovieCreation, contentDescription = "Apri", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(Icons.Outlined.MovieCreation, contentDescription = stringResource(R.string.action_open), tint = MaterialTheme.colorScheme.primary)
                                         }
                                     }
                                 }
@@ -303,7 +331,8 @@ fun VideoEditorScreen(
                                         overlayTiles = overlayTiles,
                                         photoPins = photoPins,
                                         photoBitmaps = previewPhotos,
-                                        config = config
+                                        config = config,
+                                        labels = videoLabels
                                     )
                                 }
                             }
@@ -348,7 +377,7 @@ fun VideoEditorScreen(
                                 ) {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                        contentDescription = if (isPlaying) "Metti in pausa" else "Riproduci anteprima",
+                                        contentDescription = stringResource(if (isPlaying) R.string.record_pause_btn else R.string.record_resume_btn),
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
@@ -459,9 +488,9 @@ fun VideoEditorScreen(
                 }
             }
 
-            // 2. Camera Orientation Mode: Nord in alto vs POV Navigatore
+            // 2. Camera Orientation Mode: North up vs 3D POV Navigator
             item {
-                EditorSectionCard("Orientamento camera video") {
+                EditorSectionCard(stringResource(R.string.video_camera_section)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CameraOrientationMode.entries.forEach { mode ->
                             val selected = config.cameraMode == mode
@@ -475,7 +504,7 @@ fun VideoEditorScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text(mode.label) },
+                                label = { Text(stringResource(L10n.cameraModeLabelRes(mode))) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -486,11 +515,10 @@ fun VideoEditorScreen(
                         }
                     }
                     Text(
-                        text = if (config.cameraMode == CameraOrientationMode.POV) {
-                            "Visuale navigatore: la mappa ruota nella direzione di marcia mantenendo testo, HUD e foto sempre dritti."
-                        } else {
-                            "Mappa fissa orientata con il Nord in alto per una panoramica cartografica classica."
-                        },
+                        text = stringResource(
+                            if (config.cameraMode == CameraOrientationMode.POV) R.string.video_camera_desc_pov
+                            else R.string.video_camera_desc_north
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -499,13 +527,13 @@ fun VideoEditorScreen(
 
             // 3. Route Color Mode + Legend
             item {
-                EditorSectionCard("Colorazione traccia e legenda") {
+                EditorSectionCard(stringResource(R.string.video_color_section)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(RouteColorMode.entries) { mode ->
                             FilterChip(
                                 selected = config.routeColorMode == mode,
                                 onClick = { viewModel.updateVideoConfig { it.copy(routeColorMode = mode) } },
-                                label = { Text(mode.label) },
+                                label = { Text(stringResource(L10n.routeColorLabelRes(mode))) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.secondary
@@ -540,17 +568,17 @@ fun VideoEditorScreen(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        StatBadge("Distanza", GeoUtils.formatDistance(stats.distanceMeters), MaterialTheme.colorScheme.onSurface)
-                        StatBadge("D+ / D-", "+${stats.elevationGainM.toInt()} / -${stats.elevationLossM.toInt()}", MaterialTheme.colorScheme.secondary)
-                        StatBadge("Vetta", "${stats.maxAltitudeM.toInt()} m", MaterialTheme.colorScheme.tertiary)
-                        StatBadge("Vel. max", String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), MaterialTheme.colorScheme.primary)
+                        StatBadge(stringResource(R.string.video_stat_dist), GeoUtils.formatDistance(stats.distanceMeters), MaterialTheme.colorScheme.onSurface)
+                        StatBadge(stringResource(R.string.video_stat_gain_loss), "+${stats.elevationGainM.toInt()} / -${stats.elevationLossM.toInt()}", MaterialTheme.colorScheme.secondary)
+                        StatBadge(stringResource(R.string.video_stat_peak), "${stats.maxAltitudeM.toInt()} m", MaterialTheme.colorScheme.tertiary)
+                        StatBadge(stringResource(R.string.video_stat_max_spd), String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), MaterialTheme.colorScheme.primary)
                     }
                 }
             }
 
-            // 3. Privacy Trim ("Taglia partenza e arrivo")
+            // 3. Privacy Trim
             item {
-                EditorSectionCard("Privacy • Taglia partenza e arrivo", Icons.Outlined.Shield) {
+                EditorSectionCard(stringResource(R.string.video_privacy_section), Icons.Outlined.Shield) {
                     val presets = listOf(0f, 300f, 500f, 1000f)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(presets) { meters ->
@@ -569,7 +597,7 @@ fun VideoEditorScreen(
                         }
                     }
                     Text(
-                        "Taglio attuale: ±${config.trimMeters.toInt()} m nascosti sia su mappa sia nel video",
+                        stringResource(R.string.video_privacy_current, config.trimMeters.toInt()),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -581,12 +609,12 @@ fun VideoEditorScreen(
                 }
             }
 
-            // 4. Base & Overlay Layer + Cross-Fade Opacity Animation
+            // 4. Base & Overlay Layer + Cross-Fade / Curtain Animation
             item {
                 val activeBaseId = videoBaseId ?: prefs.baseSourceId
                 val activeOverlayId = videoOverlayId ?: prefs.overlaySourceId
-                EditorSectionCard("Mappe e dissolvenza WMS") {
-                    Text("Layer base", style = MaterialTheme.typography.labelLarge)
+                EditorSectionCard(stringResource(R.string.video_layers_section)) {
+                    Text(stringResource(R.string.video_base_layer), style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(sources, key = { "vb_${it.id}" }) { s ->
                             FilterChip(
@@ -596,7 +624,7 @@ fun VideoEditorScreen(
                             )
                         }
                     }
-                    Text("Layer sovrapposto", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.video_overlay_layer), style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(sources, key = { "vo_${it.id}" }) { s ->
                             FilterChip(
@@ -606,7 +634,7 @@ fun VideoEditorScreen(
                             )
                         }
                     }
-                    Text("Modalità confronto layer", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.video_blend_mode_label), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LayerBlendMode.entries.forEach { mode ->
                             FilterChip(
@@ -619,7 +647,7 @@ fun VideoEditorScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text(mode.label) },
+                                label = { Text(stringResource(L10n.blendModeLabelRes(mode))) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -636,7 +664,7 @@ fun VideoEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Anima tendina nel video", style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.video_curtain_animate), style = MaterialTheme.typography.bodyMedium)
                             Switch(
                                 checked = config.animateCurtain,
                                 onCheckedChange = { checked ->
@@ -645,20 +673,20 @@ fun VideoEditorScreen(
                             )
                         }
                         if (config.animateCurtain) {
-                            Text("Partenza tendina: ${(config.curtainStart * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_curtain_start, (config.curtainStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.curtainStart,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainStart = v) } },
                                 valueRange = 0.05f..0.95f
                             )
-                            Text("Arrivo tendina: ${(config.curtainEnd * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_curtain_end, (config.curtainEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.curtainEnd,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainEnd = v) } },
                                 valueRange = 0.05f..0.95f
                             )
                         } else {
-                            Text("Posizione fissa tendina: ${(config.curtainPosition * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_curtain_static, (config.curtainPosition * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.curtainPosition,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(curtainPosition = v) } },
@@ -671,7 +699,7 @@ fun VideoEditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Anima dissolvenza nel tempo", style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.video_fade_animate), style = MaterialTheme.typography.bodyMedium)
                             Switch(
                                 checked = config.animateOverlayOpacity,
                                 onCheckedChange = { checked ->
@@ -680,18 +708,18 @@ fun VideoEditorScreen(
                             )
                         }
                         if (config.animateOverlayOpacity) {
-                            Text("Inizio: ${(config.overlayOpacityStart * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_fade_start, (config.overlayOpacityStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.overlayOpacityStart,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityStart = v) } }
                             )
-                            Text("Fine: ${(config.overlayOpacityEnd * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_fade_end, (config.overlayOpacityEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.overlayOpacityEnd,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityEnd = v) } }
                             )
                         } else {
-                            Text("Opacità fissa: ${(config.staticOverlayOpacity * 100).roundToInt()}%", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.video_fade_static, (config.staticOverlayOpacity * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
                             Slider(
                                 value = config.staticOverlayOpacity,
                                 onValueChange = { v -> viewModel.updateVideoConfig { it.copy(staticOverlayOpacity = v) } }
@@ -711,20 +739,19 @@ fun VideoEditorScreen(
                         PhotoPlacementFilter.MANUAL -> photoPins.filter { it.matchSource == "Manuale" || it.matchSource == "Nota campo" || it.matchSource == "Foto campo" }
                     }
                 }
-                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.ITALIAN) }
+                val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                 val peakProgress = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
                     (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
                 } else 0.5f
 
-                EditorSectionCard("Foto lungo il percorso (EXIF e Manuale)") {
-                    // Placement mode when picking new photos (useful when photos have no GPS for privacy!)
-                    Text("Posizionamento all'importazione", style = MaterialTheme.typography.labelLarge)
+                EditorSectionCard(stringResource(R.string.video_photos_section)) {
+                    Text(stringResource(R.string.video_photo_import_mode), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PhotoAddMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = photoAddMode == mode,
                                 onClick = { viewModel.setPhotoAddMode(mode) },
-                                label = { Text(mode.label) },
+                                label = { Text(stringResource(L10n.photoAddModeLabelRes(mode))) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.secondary
@@ -746,19 +773,20 @@ fun VideoEditorScreen(
                         Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (photoAddMode == PhotoAddMode.MANUAL) "Aggiungi foto (placement manuale)"
-                            else "Aggiungi foto (EXIF GPS / Ora)"
+                            stringResource(
+                                if (photoAddMode == PhotoAddMode.MANUAL) R.string.video_pick_photos_manual
+                                else R.string.video_pick_photos_auto
+                            )
                         )
                     }
 
                     if (photoPins.isEmpty()) {
                         Text(
-                            "Se le foto non hanno geolocalizzazione per privacy, verranno comunque aggiunte e potrai collocarle con precisione sulla traccia usando slider, km, quota e tasti rapidi.",
+                            stringResource(R.string.video_photos_empty),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        // Filter chips by EXIF source or Manual
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(PhotoPlacementFilter.entries) { filter ->
                                 val count = when (filter) {
@@ -770,7 +798,7 @@ fun VideoEditorScreen(
                                 FilterChip(
                                     selected = photoFilter == filter,
                                     onClick = { viewModel.setPhotoFilter(filter) },
-                                    label = { Text("${filter.label} ($count)") },
+                                    label = { Text("${stringResource(L10n.photoFilterLabelRes(filter))} ($count)") },
                                     modifier = Modifier.testTag("photo_filter_${filter.name.lowercase()}")
                                 )
                             }
@@ -812,14 +840,14 @@ fun VideoEditorScreen(
                             }
                         }
                         Text(
-                            "Legenda: ● EXIF  ● Manuale  ● Vetta",
+                            stringResource(R.string.video_photos_legend),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         if (filteredPins.isEmpty()) {
                             Text(
-                                "Nessuna foto corrisponde al filtro «${photoFilter.label}».",
+                                stringResource(R.string.video_photos_no_match, stringResource(L10n.photoFilterLabelRes(photoFilter))),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -859,7 +887,7 @@ fun VideoEditorScreen(
                                                     Box(contentAlignment = Alignment.Center) {
                                                         Icon(
                                                             imageVector = Icons.Outlined.Comment,
-                                                            contentDescription = "Nota sul campo",
+                                                            contentDescription = stringResource(R.string.source_match_field_note),
                                                             tint = MaterialTheme.colorScheme.tertiary,
                                                             modifier = Modifier.size(24.dp)
                                                         )
@@ -869,7 +897,7 @@ fun VideoEditorScreen(
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(pin.noteText?.takeIf { it.isNotBlank() } ?: pin.fileName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                 Text(
-                                                    "${pin.matchSource} • ${(pin.progress * 100).roundToInt()}%",
+                                                    "${L10n.matchSourceLabel(context, pin.matchSource)} • ${(pin.progress * 100).roundToInt()}%",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (pin.matchSource.startsWith("EXIF")) MaterialTheme.colorScheme.secondary else if (pin.matchSource.endsWith("campo")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
                                                 )
@@ -880,13 +908,13 @@ fun VideoEditorScreen(
                                                 )
                                             }
                                             IconButton(onClick = { viewModel.movePhotoPin(realIdx, -1) }) {
-                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = "Sposta prima", modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Outlined.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { viewModel.movePhotoPin(realIdx, 1) }) {
-                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = "Sposta dopo", modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Outlined.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(onClick = { viewModel.removePhotoPin(pin.id) }) {
-                                                Icon(Icons.Outlined.Close, contentDescription = "Rimuovi foto", modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(18.dp))
                                             }
                                         }
 
@@ -896,7 +924,6 @@ fun VideoEditorScreen(
                                             valueRange = 0.03f..0.96f
                                         )
 
-                                        // Quick precision controls ideal for photos without GPS EXIF
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             item {
                                                 FilterChip(
@@ -917,7 +944,7 @@ fun VideoEditorScreen(
                                                     selected = false,
                                                     onClick = { viewModel.pinPhotoToPeak(pin.id) },
                                                     leadingIcon = { Icon(Icons.Outlined.Landscape, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                                                    label = { Text("Vetta") }
+                                                    label = { Text(stringResource(R.string.video_photo_peak_btn)) }
                                                 )
                                             }
                                             if (pin.hasExifGps || pin.hasExifTime) {
@@ -939,9 +966,60 @@ fun VideoEditorScreen(
                 }
             }
 
-            // 6. Export Settings & Action
+            // 5.5. Background Soundtrack Selector (0 KB procedural synth)
             item {
-                EditorSectionCard("Esportazione social MP4 (30 fps)") {
+                EditorSectionCard(stringResource(R.string.video_soundtrack_section), Icons.Outlined.MusicNote) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(VideoSoundtrack.entries) { st ->
+                            val selected = config.soundtrack == st
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.updateVideoConfig { it.copy(soundtrack = st) } },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (st == VideoSoundtrack.NONE) Icons.Outlined.VolumeOff else Icons.Outlined.MusicNote,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = { Text(stringResource(L10n.soundtrackLabelRes(st))) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("video_sound_${st.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(L10n.soundtrackDescRes(config.soundtrack)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (config.soundtrack != VideoSoundtrack.NONE) {
+                        Text(
+                            text = stringResource(R.string.video_soundtrack_volume, (config.soundtrackVolume * 100).roundToInt()),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Slider(
+                            value = config.soundtrackVolume,
+                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(soundtrackVolume = v) } },
+                            valueRange = 0.1f..1.0f,
+                            modifier = Modifier.testTag("video_sound_volume_slider")
+                        )
+                        Text(
+                            text = stringResource(R.string.video_soundtrack_mute_preview),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+
+            // 6. Export Settings, Playback Speed, Duration & Action
+            item {
+                EditorSectionCard(stringResource(R.string.video_export_section)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         VideoAspectFormat.entries.forEach { fmt ->
                             FilterChip(
@@ -950,17 +1028,57 @@ fun VideoEditorScreen(
                                     viewModel.updateVideoConfig { it.copy(format = fmt) }
                                     viewModel.preloadPreviewTiles()
                                 },
-                                label = { Text(fmt.label) }
+                                label = { Text(stringResource(L10n.videoFormatLabelRes(fmt))) }
                             )
                         }
                     }
-                    Text("Durata video: ${config.durationSeconds} s", style = MaterialTheme.typography.bodySmall)
+
+                    Text(
+                        stringResource(R.string.video_speed_label, config.playbackSpeed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    val speedPresets = listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(speedPresets) { sp ->
+                            val selected = kotlin.math.abs(config.playbackSpeed - sp) < 0.08f
+                            FilterChip(
+                                selected = selected,
+                                onClick = { viewModel.setVideoPlaybackSpeed(sp) },
+                                label = {
+                                    Text(
+                                        if (sp % 1f == 0f) "${sp.toInt()}×" else "${sp}×",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("video_speed_${(sp * 10).toInt()}")
+                            )
+                        }
+                    }
+                    Slider(
+                        value = config.playbackSpeed,
+                        onValueChange = { v -> viewModel.setVideoPlaybackSpeed(v) },
+                        valueRange = 0.25f..4.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MaterialTheme.colorScheme.primary,
+                            activeTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("video_speed_slider")
+                    )
+
+                    Text(stringResource(R.string.video_duration_label, config.durationSeconds), style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = config.durationSeconds.toFloat(),
-                        onValueChange = { v -> viewModel.updateVideoConfig { it.copy(durationSeconds = v.roundToInt()) } },
-                        valueRange = 20f..45f
+                        onValueChange = { v -> viewModel.setVideoDurationSeconds(v.roundToInt()) },
+                        valueRange = 10f..120f,
+                        modifier = Modifier.testTag("video_duration_slider")
                     )
-                    Text("Bitrate target: ${config.bitrateMbps} Mbps (H.264)", style = MaterialTheme.typography.bodySmall)
+
+                    Text(stringResource(R.string.video_bitrate_label, config.bitrateMbps), style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = config.bitrateMbps.toFloat(),
                         onValueChange = { v -> viewModel.updateVideoConfig { it.copy(bitrateMbps = v.roundToInt()) } },
@@ -972,7 +1090,7 @@ fun VideoEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Rallenta su foto e vetta", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.video_slowmo_switch), style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = config.pauseAtPhotos && config.pauseAtPeak,
                             onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(pauseAtPhotos = c, pauseAtPeak = c) } }
@@ -983,7 +1101,7 @@ fun VideoEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Scheda riepilogativa finale", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.video_summary_switch), style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = config.showSummaryCard,
                             onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(showSummaryCard = c) } }
@@ -1006,7 +1124,7 @@ fun VideoEditorScreen(
                             style = MaterialTheme.typography.labelMedium
                         )
                         OutlinedButton(onClick = { viewModel.cancelVideoExport() }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Annulla esportazione")
+                            Text(stringResource(R.string.video_cancel_export))
                         }
                     } else {
                         Button(
@@ -1024,7 +1142,7 @@ fun VideoEditorScreen(
                             Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                "ESPORTA MP4 ${config.format.width}×${config.format.height}",
+                                stringResource(R.string.video_export_btn, config.format.width, config.format.height),
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -1041,12 +1159,15 @@ fun VideoEditorScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "Video MP4 salvato senza metadati GPS!",
+                                            stringResource(R.string.video_export_done_title),
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
                                         Text(
-                                            if (exportProgress.outputGalleryUri != null) "Disponibile anche in Galleria (Movies/Cairn)" else "Pronto per la condivisione social",
+                                            stringResource(
+                                                if (exportProgress.outputGalleryUri != null) R.string.video_export_done_gallery
+                                                else R.string.video_export_done_private
+                                            ),
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }
@@ -1057,9 +1178,9 @@ fun VideoEditorScreen(
                                             contentColor = Color(0xFF021A15)
                                         )
                                     ) {
-                                        Icon(Icons.Outlined.Share, contentDescription = "Condividi", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share), modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Condividi")
+                                        Text(stringResource(R.string.action_share))
                                     }
                                 }
                             }

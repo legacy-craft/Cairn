@@ -1,0 +1,278 @@
+<resources>
+    <string name="app_name">Cairn</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_recording_name">Registrazione GPS</string>
+    <string name="notif_channel_recording_desc">Notifica persistente durante la registrazione di una traccia GPS in background</string>
+    <string name="notif_recording_title">Registrazione traccia attiva</string>
+    <string name="notif_recording_paused">Registrazione in pausa</string>
+    <string name="notif_searching_gps">Ricerca segnale GPS…</string>
+    <string name="notif_new_segment">Nuovo segmento</string>
+
+    <!-- Navigation Tabs -->
+    <string name="tab_record">Registra</string>
+    <string name="tab_tracks">Tracce</string>
+    <string name="tab_video">Video</string>
+    <string name="tab_maps">Mappe</string>
+
+    <!-- Common -->
+    <string name="action_cancel">Annulla</string>
+    <string name="action_save">Salva</string>
+    <string name="action_delete">Elimina</string>
+    <string name="action_close">Chiudi</string>
+    <string name="action_apply">Applica</string>
+    <string name="action_share">Condividi</string>
+    <string name="action_continue">Continua</string>
+    <string name="action_ignore">Ignora</string>
+    <string name="action_clear">Svuota</string>
+    <string name="action_add">Aggiungi</string>
+    <string name="action_open">Apri</string>
+
+    <!-- Enum labels -->
+    <string name="tile_mode_auto">Auto</string>
+    <string name="tile_mode_offline">Solo offline</string>
+    <string name="cam_mode_north">Nord in alto</string>
+    <string name="cam_mode_north_short">Nord</string>
+    <string name="cam_mode_pov">POV 3D</string>
+    <string name="cam_mode_pov_short">3D</string>
+    <string name="blend_fade">Dissolvenza</string>
+    <string name="blend_curtain">Tendina</string>
+    <string name="color_solid">Tinta unita</string>
+    <string name="color_elevation">Quota</string>
+    <string name="color_speed">Velocità</string>
+    <string name="color_grade">Pendenza</string>
+    <string name="photo_filter_all">Tutte</string>
+    <string name="photo_filter_exif_gps">EXIF GPS</string>
+    <string name="photo_filter_exif_time">EXIF Ora</string>
+    <string name="photo_filter_manual">Manuali</string>
+    <string name="photo_add_auto">Auto (EXIF)</string>
+    <string name="photo_add_manual">Manuale</string>
+    <string name="activity_hike">Cammino / Trekking</string>
+    <string name="activity_hike_short">Trekking</string>
+    <string name="activity_run">Corsa / Trail</string>
+    <string name="activity_run_short">Trail</string>
+    <string name="activity_bike">Bici / MTB</string>
+    <string name="activity_bike_short">MTB</string>
+    <string name="activity_drive">Auto / Moto</string>
+    <string name="activity_drive_short">Moto</string>
+    <string name="activity_custom">Personalizzato</string>
+    <string name="activity_custom_short">Custom</string>
+    <string name="video_fmt_vertical">9:16 Reels / TikTok</string>
+    <string name="video_fmt_square">1:1 Quadrato</string>
+    <string name="source_match_manual">Manuale</string>
+    <string name="source_match_field_note">Nota campo</string>
+    <string name="source_match_field_photo">Foto campo</string>
+
+    <!-- Record Map Screen -->
+    <string name="record_battery_ok">OK</string>
+    <string name="record_battery_warn">Batteria</string>
+    <string name="record_area_btn">Area</string>
+    <string name="record_overlay_fallback">Overlay</string>
+    <string name="record_curtain_pct">Tendina %1$d%%</string>
+    <string name="record_return_title">Rientro alla partenza (%1$d m)</string>
+    <string name="record_return_subtitle">Fermo da circa 2 min: vuoi fermare e salvare?</string>
+    <string name="record_start_btn">AVVIA REGISTRAZIONE GPS</string>
+    <string name="record_pause_btn">PAUSA</string>
+    <string name="record_resume_btn">RIPRENDI</string>
+    <string name="record_stop_btn">STOP</string>
+    <string name="hud_distance">DISTANZA</string>
+    <string name="hud_duration">DURATA</string>
+    <string name="hud_gain">D+</string>
+    <string name="hud_elevation">QUOTA</string>
+    <string name="hud_speed_max">VEL. / MAX</string>
+    <string name="hud_fix_seg">FIX / SEG</string>
+    <string name="cd_map_mode">Modalità mappe</string>
+    <string name="cd_battery">Risparmio energetico</string>
+    <string name="cd_download_area">Scarica area offline</string>
+    <string name="cd_zoom_in">Ingrandisci mappa</string>
+    <string name="cd_zoom_out">Riduci mappa</string>
+    <string name="cd_recenter_gps">Centra su GPS</string>
+    <string name="cd_pov_active">Vista POV 3D attiva, passa a Nord in alto</string>
+    <string name="cd_north_active">Vista Nord attiva, passa a POV 3D</string>
+    <string name="cd_ghost_hide">Nascondi tracce fantasma</string>
+    <string name="cd_ghost_show">Mostra tracce fantasma</string>
+    <string name="cd_quick_note">Salva nota o foto rapida</string>
+
+    <!-- Record Dialogs -->
+    <string name="dialog_stop_title">Terminare e salvare la traccia?</string>
+    <string name="dialog_stop_msg">Verrà salvato subito un file .gpx standard sul dispositivo con %1$d punti e %2$d segmenti (&lt;trkseg&gt;).</string>
+    <string name="dialog_stop_confirm">Salva GPX</string>
+    <string name="dialog_battery_title_ok">Batteria senza restrizioni</string>
+    <string name="dialog_battery_title_warn">Proteggi registrazione GPS</string>
+    <string name="dialog_battery_msg_ok">Cairn è già escluso dall’ottimizzazione batteria Android. La registrazione a schermo spento è protetta.</string>
+    <string name="dialog_battery_msg_warn">Per registrare senza interruzioni a schermo spento, escludi Cairn dal risparmio energetico Android.</string>
+    <string name="dialog_battery_btn_ok">Apri impostazioni</string>
+    <string name="dialog_battery_btn_warn">Disattiva restrizioni</string>
+    <string name="dialog_custom_gps_title">Profilo GPS personalizzato</string>
+    <string name="dialog_custom_gps_interval">Intervallo minimo: %1$d s</string>
+    <string name="dialog_custom_gps_dist">Distanza minima: %1$d m</string>
+    <string name="dialog_note_title">Nota o foto rapida sul campo</string>
+    <string name="dialog_note_desc">Salvata sulle coordinate GPS correnti (%1$d m) e riutilizzabile nel video anche senza EXIF.</string>
+    <string name="dialog_note_label">Nota breve (es. Bivio, Fontana, Panorama)</string>
+    <string name="dialog_note_pick_photo">Allega foto (senza permessi)</string>
+    <string name="dialog_note_change_photo">Foto selezionata (cambia)</string>
+    <string name="dialog_note_save">Salva sulla traccia</string>
+
+    <!-- Download Area -->
+    <string name="dl_title">Scarica area offline • %1$s</string>
+    <string name="dl_summary">Livelli zoom: z%1$d – z%2$d  •  ~%3$d tile (~%4$.1f MB)</string>
+    <string name="dl_min_zoom">Zoom min: %1$d</string>
+    <string name="dl_max_zoom">Zoom max: %1$d</string>
+    <string name="dl_cancel">Annulla download</string>
+    <string name="dl_completed">Area salvata in storage manuale (%1$d tile, %2$s)</string>
+    <string name="dl_start">Avvia download manuale</string>
+    <string name="dl_too_many">Riduci lo zoom (max 4000 tile)</string>
+
+    <!-- Tracks Screen -->
+    <string name="tracks_title">Le tue tracce</string>
+    <string name="tracks_subtitle">100% locali • Nessun account o cloud</string>
+    <string name="tracks_import_gpx">Importa GPX</string>
+    <string name="tracks_empty_title">Pronto per la prima uscita?</string>
+    <string name="tracks_empty_body">Registra una traccia GPS a schermo spento, importa un file .gpx esistente oppure carica l’anello demo delle Tre Cime per provare subito l’editor video.</string>
+    <string name="tracks_demo_btn">Traccia demo</string>
+    <string name="tracks_open_gpx_btn">Apri .GPX</string>
+    <string name="tracks_delete_title">Eliminare «%1$s»?</string>
+    <string name="tracks_delete_body">Il file .gpx locale e tutti i punti registrati verranno rimossi dal dispositivo.</string>
+    <string name="tracks_stat_distance">Distanza</string>
+    <string name="tracks_stat_gain">D+</string>
+    <string name="tracks_stat_max_alt">Quota max</string>
+    <string name="tracks_stat_duration">Durata</string>
+    <string name="tracks_create_video">Crea Video</string>
+
+    <!-- Video Editor Screen -->
+    <string name="video_title">Studio Video</string>
+    <string name="video_subtitle">Video social MP4 H.264 • Zero metadati GPS nel file esportato</string>
+    <string name="video_empty_title">Seleziona una traccia GPX</string>
+    <string name="video_empty_body">Scegli una traccia registrata o importata per animare il percorso con foto EXIF, vista POV 3D, overlay WMS e statistiche filtrate.</string>
+    <string name="video_camera_section">Orientamento camera video</string>
+    <string name="video_camera_desc_pov">Visuale navigatore 3D: prospettiva inclinata con orizzonte che segue la direzione di marcia mantenendo testo, HUD e foto sempre dritti.</string>
+    <string name="video_camera_desc_north">Mappa fissa orientata con il Nord in alto per una panoramica cartografica classica.</string>
+    <string name="video_color_section">Colorazione traccia e legenda</string>
+    <string name="video_stat_dist">Distanza</string>
+    <string name="video_stat_gain_loss">D+ / D-</string>
+    <string name="video_stat_peak">Vetta</string>
+    <string name="video_stat_max_spd">Vel. max</string>
+    <string name="video_privacy_section">Privacy • Taglia partenza e arrivo</string>
+    <string name="video_privacy_current">Taglio attuale: ±%1$d m nascosti sia su mappa sia nel video</string>
+    <string name="video_layers_section">Mappe e confronto WMS</string>
+    <string name="video_base_layer">Layer base</string>
+    <string name="video_overlay_layer">Layer sovrapposto</string>
+    <string name="video_blend_mode_label">Modalità confronto layer</string>
+    <string name="video_curtain_animate">Anima tendina nel video</string>
+    <string name="video_curtain_start">Partenza tendina: %1$d%%</string>
+    <string name="video_curtain_end">Arrivo tendina: %1$d%%</string>
+    <string name="video_curtain_static">Posizione fissa tendina: %1$d%%</string>
+    <string name="video_fade_animate">Anima dissolvenza nel tempo</string>
+    <string name="video_fade_start">Inizio: %1$d%%</string>
+    <string name="video_fade_end">Fine: %1$d%%</string>
+    <string name="video_fade_static">Opacità fissa: %1$d%%</string>
+    <string name="video_photos_section">Foto e note sul percorso (EXIF e Manuale)</string>
+    <string name="video_photo_import_mode">Posizionamento all’importazione</string>
+    <string name="video_pick_photos_auto">Aggiungi foto (EXIF GPS / Ora)</string>
+    <string name="video_pick_photos_manual">Aggiungi foto (placement manuale)</string>
+    <string name="video_photos_empty">Se le foto non hanno geolocalizzazione per privacy, verranno comunque aggiunte e potrai collocarle sulla traccia con slider, km, quota e tasti rapidi.</string>
+    <string name="video_photos_legend">Legenda: ● EXIF  ● Manuale  ● Nota / Vetta</string>
+    <string name="video_photos_no_match">Nessuna foto corrisponde al filtro «%1$s».</string>
+    <string name="video_photo_peak_btn">Vetta</string>
+    <string name="video_export_section">Esportazione social MP4 (30 fps)</string>
+    <string name="video_speed_label">Velocità riproduzione: %1$.2fx</string>
+    <string name="video_duration_label">Durata video: %1$d s</string>
+    <string name="video_bitrate_label">Bitrate target: %1$d Mbps (H.264)</string>
+    <string name="video_slowmo_switch">Rallenta su foto e vetta</string>
+    <string name="video_summary_switch">Scheda riepilogativa finale</string>
+    <string name="video_soundtrack_section">Sottofondo musicale (0 KB)</string>
+    <string name="video_soundtrack_volume">Volume musica: %1$d%%</string>
+    <string name="video_soundtrack_mute_preview">Audio riprodotto in anteprima live ed esportato nell’MP4.</string>
+    <string name="sound_none">Senza audio</string>
+    <string name="sound_cairn_drums">Tamburi Cairn</string>
+    <string name="sound_cairn_drums_desc">Ritmo caratteristico taiko e percussioni da sentiero (108 BPM)</string>
+    <string name="sound_alpine_pulse">Impulso Alpino</string>
+    <string name="sound_alpine_pulse_desc">Beat energico da cresta con arpeggio pentatonico (116 BPM)</string>
+    <string name="sound_ridge_horizon">Orizzonte</string>
+    <string name="sound_ridge_horizon_desc">Marimba calda in legno e tamburo leggero per panorami (88 BPM)</string>
+    <string name="sound_none_desc">Video MP4 silenzioso senza traccia audio</string>
+    <string name="video_cancel_export">Annulla esportazione</string>
+    <string name="video_export_btn">ESPORTA MP4 %1$d×%2$d</string>
+    <string name="video_export_done_title">Video MP4 salvato senza metadati GPS!</string>
+    <string name="video_export_done_gallery">Disponibile anche in Galleria (Movies/Cairn)</string>
+    <string name="video_export_done_private">Pronto per la condivisione social</string>
+
+    <!-- Export Progress -->
+    <string name="export_preload_base">Pre-caricamento mappe base (%1$d/%2$d)…</string>
+    <string name="export_preload_overlay">Pre-caricamento livello sovrapposto…</string>
+    <string name="export_preload_overlay_prog">Pre-caricamento overlay (%1$d/%2$d)…</string>
+    <string name="export_audio_synth">Creazione sottofondo audio…</string>
+    <string name="export_encoding">Codifica fotogramma %1$d/%2$d…</string>
+    <string name="export_saving_gallery">Salvataggio in Galleria…</string>
+
+    <!-- Rendered Video Canvas Labels -->
+    <string name="render_peak">VETTA %1$d m</string>
+    <string name="render_field_note">NOTA SUL CAMPO</string>
+    <string name="render_distance">DISTANZA</string>
+    <string name="render_gain">DISLIVELLO +</string>
+    <string name="render_elevation">QUOTA</string>
+    <string name="render_max_alt">QUOTA MAX</string>
+    <string name="render_max_speed">VELOCITÀ MAX</string>
+    <string name="render_duration">DURATA %1$s</string>
+    <string name="render_privacy">PRIVACY ±%1$dm</string>
+
+    <!-- Map Sources Screen -->
+    <string name="maps_title">Mappe e WMS</string>
+    <string name="maps_subtitle">Preset mondiali, sorgenti custom e cache offline</string>
+    <string name="maps_use_base">Usa come Base</string>
+    <string name="maps_use_overlay">Usa come Overlay</string>
+    <string name="maps_cache_line">Manuale: %1$s (%2$d) • Auto: %3$s (%4$d)</string>
+    <string name="maps_storage_title">Storage mattonelle offline</string>
+    <string name="maps_manual_areas">Aree manuali</string>
+    <string name="maps_auto_lru">Cache auto (LRU)</string>
+    <string name="maps_auto_limit">Limite cache automatica: %1$d MB</string>
+    <string name="maps_clear_all_auto">Svuota tutta la cache automatica</string>
+    <string name="maps_dialog_new">Nuova sorgente mappa</string>
+    <string name="maps_dialog_edit">Modifica sorgente</string>
+    <string name="maps_name_label">Nome sorgente</string>
+    <string name="maps_url_xyz">URL ({s}, {z}, {x}, {y})</string>
+    <string name="maps_url_wms">Endpoint WMS base</string>
+    <string name="maps_subdomains">Sottodomini opzionali (es. a,b,c)</string>
+    <string name="maps_wms_version">Versione WMS</string>
+    <string name="maps_crs_130">CRS (ordine assi automatico: lat,lon per WMS 1.3.0)</string>
+    <string name="maps_crs_default">CRS (ordine assi automatico: lon/x, lat/y)</string>
+    <string name="maps_get_capabilities">GetCapabilities (leggi strati)</string>
+    <string name="maps_pick_layer">Seleziona uno strato:</string>
+    <string name="maps_layers_param">Parametro LAYERS</string>
+    <string name="maps_transparent">Trasparenza overlay (PNG)</string>
+    <string name="maps_attribution">Attribuzione mappa</string>
+    <string name="maps_custom_attr_default">Sorgente personalizzata locale</string>
+
+    <!-- ViewModel Feedback / Toasts -->
+    <string name="msg_track_saved">Traccia salvata in GPX locale!</string>
+    <string name="msg_no_gps">Nessun fix GPS attivo al momento</string>
+    <string name="msg_offline_on">Modalità Solo offline attiva</string>
+    <string name="msg_auto_on">Modalità Auto (ibrida online/offline) attiva</string>
+    <string name="msg_cam_pov">Vista mappa: POV 3D Navigatore</string>
+    <string name="msg_cam_north">Vista mappa: Nord in alto</string>
+    <string name="msg_ghost_on">Tracce fantasma visibili</string>
+    <string name="msg_ghost_off">Tracce fantasma nascoste</string>
+    <string name="msg_note_empty">Scrivi una nota o scegli una foto</string>
+    <string name="msg_note_need_rec">Avvia prima una registrazione per salvare una nota sulla traccia</string>
+    <string name="msg_note_photo_saved">Foto rapida salvata sulla traccia!</string>
+    <string name="msg_note_saved">Nota rapida salvata sulla traccia!</string>
+    <string name="msg_source_saved">Sorgente «%1$s» salvata in locale</string>
+    <string name="msg_source_removed">Sorgente rimossa</string>
+    <string name="msg_wms_empty">Nessuno strato WMS trovato nella risposta</string>
+    <string name="msg_wms_error">Errore GetCapabilities: %1$s</string>
+    <string name="msg_cache_cleared">Cache svuotata</string>
+    <string name="msg_auto_cache_cleared">Cache automatica svuotata</string>
+    <string name="msg_gpx_imported">File GPX importato!</string>
+    <string name="msg_gpx_error">Errore GPX: %1$s</string>
+    <string name="msg_demo_ready">Traccia demo Tre Cime pronta!</string>
+    <string name="msg_track_deleted">Traccia eliminata</string>
+    <string name="msg_share_gpx_err">Impossibile aprire la condivisione GPX</string>
+    <string name="msg_share_video_err">Impossibile condividere il file video</string>
+    <string name="msg_photos_manual">%1$d foto aggiunte in modalità manuale</string>
+    <string name="msg_photos_mixed">%1$d da EXIF, %2$d posizionate manualmente</string>
+    <string name="msg_photos_no_exif">%1$d foto senza GPS/data utile: regolale manualmente</string>
+    <string name="msg_photos_exif">%1$d foto posizionate automaticamente via EXIF</string>
+    <string name="msg_photo_peak">Foto posizionata sulla vetta (%1$d m)</string>
+    <string name="msg_photo_reapplied">Posizione aggiornata: %1$s</string>
+    <string name="msg_perm_location">Permesso posizione richiesto per registrare tracce GPS</string>
+</resources>

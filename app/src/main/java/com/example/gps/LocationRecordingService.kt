@@ -156,7 +156,7 @@ class LocationRecordingService : Service(), LocationListener {
         returnAlertDismissed = false
 
         acquireWakeLock()
-        startForegroundSafe(buildNotification("Ricerca segnale GPS…"))
+        startForegroundSafe(buildNotification(getString(R.string.notif_searching_gps)))
 
         serviceScope.launch {
             val title = "Uscita ${SimpleDateFormat("dd MMM HH:mm", Locale.ITALIAN).format(Date(now))}"
@@ -216,7 +216,7 @@ class LocationRecordingService : Service(), LocationListener {
             segmentIndex = currentSegmentIndex
         )
         registerLocationUpdates()
-        updateNotification("${GeoUtils.formatDistance(_state.value.distanceMeters)} • Nuovo segmento")
+        updateNotification("${GeoUtils.formatDistance(_state.value.distanceMeters)} • ${getString(R.string.notif_new_segment)}")
     }
 
     private fun stopAndSaveRecording() {

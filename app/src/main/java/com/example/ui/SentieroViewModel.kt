@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.SentieroApp
 import com.example.data.ActivityProfile
 import com.example.data.BoundingBox
@@ -17,6 +18,7 @@ import com.example.data.DownloadAreaProgress
 import com.example.data.ExifPhotoReader
 import com.example.data.GeoUtils
 import com.example.data.GpxCodec
+import com.example.data.L10n
 import com.example.data.LayerBlendMode
 import com.example.data.MapSourceEntity
 import com.example.data.PhotoAddMode
@@ -212,7 +214,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 val savedId = snap.savedTrackIdEvent
                 if (savedId != null) {
                     LocationRecordingService.clearSavedEvent()
-                    _toastMessage.value = "Traccia salvata in GPX locale!"
+                    _toastMessage.value = app.getString(R.string.msg_track_saved)
                     openTrackInVideo(savedId)
                 }
             }
@@ -244,7 +246,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             _cameraLon.value = snap.lastLon
             if (_cameraZoom.value < 14f) _cameraZoom.value = 15f
         } else {
-            _toastMessage.value = "Nessun fix GPS attivo al momento"
+            _toastMessage.value = app.getString(R.string.msg_no_gps)
         }
     }
 
@@ -265,9 +267,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsStore.setTileMode(next)
             _toastMessage.value = if (next == TileMode.OFFLINE_ONLY) {
-                "Modalità Solo offline attiva"
+                app.getString(R.string.msg_offline_on)
             } else {
-                "Modalità Auto (ibrida online/offline) attiva"
+                app.getString(R.string.msg_auto_on)
             }
         }
     }
@@ -281,9 +283,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsStore.setRecordCameraMode(next)
             _toastMessage.value = if (next == CameraOrientationMode.POV) {
-                "Vista mappa: POV Navigatore"
+                app.getString(R.string.msg_cam_pov)
             } else {
-                "Vista mappa: Nord in alto"
+                app.getString(R.string.msg_cam_north)
             }
         }
     }
@@ -300,7 +302,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val next = !prefs.value.showGhostTracks
         viewModelScope.launch {
             prefsStore.setShowGhostTracks(next)
-            _toastMessage.value = if (next) "Tracce fantasma visibili" else "Tracce fantasma nascoste"
+            _toastMessage.value = if (next) app.getString(R.string.msg_ghost_on) else app.getString(R.string.msg_ghost_off)
         }
     }
 
@@ -315,12 +317,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun saveFieldNote(noteText: String, photoUri: Uri?) {
         val cleanText = noteText.trim()
         if (cleanText.isEmpty() && photoUri == null) {
-            _toastMessage.value = "Scrivi una nota o scegli una foto"
+            _toastMessage.value = app.getString(R.string.msg_note_empty)
             return
         }
         val activeTrackId = recordingState.value.activeTrackId
         if (activeTrackId == null) {
-            _toastMessage.value = "Avvia prima una registrazione per salvare una nota sulla traccia"
+            _toastMessage.value = app.getString(R.string.msg_note_need_rec)
             return
         }
         val snap = recordingState.value
@@ -359,7 +361,11 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     photoUriString = savedPath
                 )
             )
-            _toastMessage.value = if (savedPath != null) "Foto rapida salvata sulla traccia!" else "Nota rapida salvata sulla traccia!"
+            _toastMessage.value = if (savedPath != null) {
+                app.getString(R.string.msg_note_photo_saved)
+            } else {
+                app.getString(R.string.msg_note_saved)
+            }
         }
     }
 
@@ -416,7 +422,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun saveMapSource(source: MapSourceEntity) {
         viewModelScope.launch {
             db.mapSourceDao().upsert(source)
-            _toastMessage.value = "Sorgente «${source.name}» salvata in locale"
+            _toastMessage.value = app.getString(R.string.msg_source_saved, source.name)
         }
     }
 
@@ -426,7 +432,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             db.mapSourceDao().deleteCustom(id)
             if (prefs.value.baseSourceId == id) prefsStore.setBaseSourceId("opentopomap")
             if (prefs.value.overlaySourceId == id) prefsStore.setOverlaySourceId("esri_imagery")
-            _toastMessage.value = "Sorgente rimossa"
+            _toastMessage.value = app.getString(R.string.msg_source_removed)
         }
     }
 
@@ -439,9 +445,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             _wmsLoading.value = false
             result.onSuccess { list ->
                 _wmsLayers.value = list
-                if (list.isEmpty()) _wmsError.value = "Nessuno strato WMS trovato nella risposta"
+                if (list.isEmpty()) _wmsError.value = app.getString(R.string.msg_wms_empty)
             }.onFailure { err ->
-                _wmsError.value = "Errore GetCapabilities: ${err.localizedMessage ?: "connessione fallita"}"
+                _wmsError.value = app.getString(R.string.msg_wms_error, err.localizedMessage ?: "")
             }
         }
     }
@@ -455,14 +461,14 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun clearCacheForSource(sourceId: String, tier: CacheTier?) {
         viewModelScope.launch {
             tileEngine.clearSourceCache(sourceId, tier)
-            _toastMessage.value = "Cache svuotata"
+            _toastMessage.value = app.getString(R.string.msg_cache_cleared)
         }
     }
 
     fun clearAllAutoCache() {
         viewModelScope.launch {
             tileEngine.clearAllAutoCache()
-            _toastMessage.value = "Cache automatica svuotata"
+            _toastMessage.value = app.getString(R.string.msg_auto_cache_cleared)
         }
     }
 
@@ -501,10 +507,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             result.onSuccess { id ->
-                _toastMessage.value = "File GPX importato!"
+                _toastMessage.value = app.getString(R.string.msg_gpx_imported)
                 openTrackInVideo(id)
             }.onFailure { err ->
-                _toastMessage.value = "Errore GPX: ${err.localizedMessage}"
+                _toastMessage.value = app.getString(R.string.msg_gpx_error, err.localizedMessage ?: "")
             }
         }
     }
@@ -539,7 +545,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 db.trackDao().insertPoints(rawPts.map { it.copy(trackId = trackId) })
                 trackId
             }
-            _toastMessage.value = "Traccia demo Tre Cime pronta!"
+            _toastMessage.value = app.getString(R.string.msg_demo_ready)
             openTrackInVideo(id)
         }
     }
@@ -555,7 +561,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 _videoPoints.value = emptyList()
                 _photoPins.value = emptyList()
             }
-            _toastMessage.value = "Traccia eliminata"
+            _toastMessage.value = app.getString(R.string.msg_track_deleted)
         }
     }
 
@@ -579,12 +585,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     putExtra(Intent.EXTRA_SUBJECT, track.title)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                val chooser = Intent.createChooser(intent, "Condividi GPX").apply {
+                val chooser = Intent.createChooser(intent, app.getString(R.string.action_share)).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 app.startActivity(chooser)
             }.onFailure {
-                _toastMessage.value = "Impossibile aprire la condivisione GPX"
+                _toastMessage.value = app.getString(R.string.msg_share_gpx_err)
             }
         }
     }
@@ -602,11 +608,17 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             if (_videoBaseSourceId.value == null) _videoBaseSourceId.value = prefs.value.baseSourceId
             if (_videoOverlaySourceId.value == null) _videoOverlaySourceId.value = prefs.value.overlaySourceId
             val p = prefs.value
+            val recommendedBase = (18 + (track.distanceMeters / 1000.0 * 1.4).toInt()).coerceIn(20, 60)
+            val initSpeed = _videoConfig.value.playbackSpeed.coerceIn(0.25f, 4.0f)
+            val initDur = (recommendedBase / initSpeed).toInt().coerceIn(10, 120)
             _videoConfig.value = _videoConfig.value.copy(
                 staticOverlayOpacity = p.overlayOpacity,
                 blendMode = p.blendMode,
                 curtainPosition = p.curtainPosition,
-                routeColorMode = p.routeColorMode
+                routeColorMode = p.routeColorMode,
+                baseDurationSeconds = recommendedBase,
+                playbackSpeed = initSpeed,
+                durationSeconds = initDur
             )
 
             // Convert quick field notes/photos recorded along this track into Video Editor pins
@@ -669,6 +681,20 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         _videoConfig.value = transform(_videoConfig.value)
     }
 
+    fun setVideoPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 4.0f)
+        val cfg = _videoConfig.value
+        val newDuration = (cfg.baseDurationSeconds / clamped).toInt().coerceIn(10, 120)
+        _videoConfig.value = cfg.copy(playbackSpeed = clamped, durationSeconds = newDuration)
+    }
+
+    fun setVideoDurationSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(10, 120)
+        val cfg = _videoConfig.value
+        val newSpeed = (cfg.baseDurationSeconds.toFloat() / clamped.toFloat()).coerceIn(0.25f, 4.0f)
+        _videoConfig.value = cfg.copy(durationSeconds = clamped, playbackSpeed = newSpeed)
+    }
+
     fun preloadPreviewTiles() {
         val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
         val bbox = GeoUtils.computeBoundingBox(pts) ?: return
@@ -721,10 +747,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             val exifMatched = newPins.count { it.matchSource.startsWith("EXIF") }
             val manualCount = newPins.size - exifMatched
             _toastMessage.value = when {
-                preferManual -> "${newPins.size} foto aggiunte in modalità manuale"
-                manualCount > 0 && exifMatched > 0 -> "$exifMatched da EXIF, $manualCount posizionate manualmente"
-                manualCount > 0 -> "${newPins.size} foto senza GPS/data utile: regolale manualmente"
-                else -> "${newPins.size} foto posizionate automaticamente via EXIF"
+                preferManual -> app.getString(R.string.msg_photos_manual, newPins.size)
+                manualCount > 0 && exifMatched > 0 -> app.getString(R.string.msg_photos_mixed, exifMatched, manualCount)
+                manualCount > 0 -> app.getString(R.string.msg_photos_no_exif, newPins.size)
+                else -> app.getString(R.string.msg_photos_exif, newPins.size)
             }
         }
     }
@@ -749,7 +775,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             (stats.peakIndex.toFloat() / pts.lastIndex.toFloat()).coerceIn(0.04f, 0.96f)
         } else 0.5f
         updatePhotoPinProgress(id, peakP)
-        _toastMessage.value = "Foto posizionata sulla vetta (${stats.maxAltitudeM.toInt()} m)"
+        _toastMessage.value = app.getString(R.string.msg_photo_peak, stats.maxAltitudeM.toInt())
     }
 
     fun reapplyExifToPhoto(id: String) {
@@ -759,7 +785,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         if (idx < 0) return
         val updated = ExifPhotoReader.reapplyExif(pins[idx], pts, idx, pins.size)
         _photoPins.value = pins.toMutableList().apply { set(idx, updated) }
-        _toastMessage.value = "Posizione aggiornata: ${updated.matchSource}"
+        _toastMessage.value = app.getString(R.string.msg_photo_reapplied, updated.matchSource)
     }
 
     fun removePhotoPin(id: String) {
@@ -816,12 +842,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = Intent.createChooser(intent, "Condividi Video MP4").apply {
+            val chooser = Intent.createChooser(intent, app.getString(R.string.action_share)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             app.startActivity(chooser)
         }.onFailure {
-            _toastMessage.value = "Impossibile condividere il file video"
+            _toastMessage.value = app.getString(R.string.msg_share_video_err)
         }
     }
 }

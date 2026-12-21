@@ -76,6 +76,13 @@ enum class VideoAspectFormat(
     SQUARE_1_1("1:1 Quadrato", 1080, 1080)
 }
 
+enum class VideoSoundtrack {
+    NONE,
+    CAIRN_DRUMS,
+    ALPINE_PULSE,
+    RIDGE_HORIZON
+}
+
 data class BoundingBox(
     val minLat: Double,
     val minLon: Double,
@@ -116,7 +123,9 @@ data class PhotoPinItem(
 
 data class VideoExportConfig(
     val format: VideoAspectFormat = VideoAspectFormat.VERTICAL_9_16,
-    val durationSeconds: Int = 25,
+    val baseDurationSeconds: Int = 28,
+    val playbackSpeed: Float = 1.0f,
+    val durationSeconds: Int = 28,
     val bitrateMbps: Int = 9,
     val fps: Int = 30,
     val trimMeters: Float = 0f,
@@ -133,7 +142,21 @@ data class VideoExportConfig(
     val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION,
     val pauseAtPhotos: Boolean = true,
     val pauseAtPeak: Boolean = true,
-    val showSummaryCard: Boolean = true
+    val showSummaryCard: Boolean = true,
+    val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
+    val soundtrackVolume: Float = 0.65f
+)
+
+data class VideoLabels(
+    val peakFmt: String = "PEAK %d m",
+    val fieldNote: String = "FIELD NOTE",
+    val distance: String = "DISTANCE",
+    val gain: String = "ELEV. GAIN",
+    val elevation: String = "ELEVATION",
+    val maxAlt: String = "MAX ELEV.",
+    val maxSpeed: String = "MAX SPEED",
+    val durationFmt: String = "DURATION %s",
+    val privacyFmt: String = "PRIVACY ±%dm"
 )
 
 data class SourceCacheUsage(

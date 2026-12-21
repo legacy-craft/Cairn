@@ -53,11 +53,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.CacheTier
 import com.example.data.GeoUtils
 import com.example.data.MapSourceEntity
@@ -98,9 +101,9 @@ fun MapSourcesScreen(
         item {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Mappe e WMS", style = MaterialTheme.typography.headlineLarge)
+                    Text(stringResource(R.string.maps_title), style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        "Preset mondiali, sorgenti custom e cache offline",
+                        stringResource(R.string.maps_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -120,7 +123,7 @@ fun MapSourcesScreen(
                 ) {
                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Aggiungi", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_add), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -173,10 +176,10 @@ fun MapSourcesScreen(
                                 editingSource = source
                                 showAddDialog = true
                             }) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Modifica sorgente", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.maps_dialog_edit), modifier = Modifier.size(18.dp))
                             }
                             IconButton(onClick = { viewModel.deleteCustomSource(source.id) }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Elimina sorgente", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -193,12 +196,12 @@ fun MapSourcesScreen(
                         FilterChip(
                             selected = isBase,
                             onClick = { viewModel.setBaseSource(source.id) },
-                            label = { Text("Usa come Base") }
+                            label = { Text(stringResource(R.string.maps_use_base)) }
                         )
                         FilterChip(
                             selected = isOverlay,
                             onClick = { viewModel.setOverlaySource(source.id) },
-                            label = { Text("Usa come Overlay") }
+                            label = { Text(stringResource(R.string.maps_use_overlay)) }
                         )
                     }
 
@@ -210,12 +213,18 @@ fun MapSourcesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                "Manuale: ${GeoUtils.formatBytes(stats.manualBytes)} (${stats.manualCount}) • Auto: ${GeoUtils.formatBytes(stats.autoBytes)} (${stats.autoCount})",
+                                stringResource(
+                                    R.string.maps_cache_line,
+                                    GeoUtils.formatBytes(stats.manualBytes),
+                                    stats.manualCount,
+                                    GeoUtils.formatBytes(stats.autoBytes),
+                                    stats.autoCount
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             TextButton(onClick = { viewModel.clearCacheForSource(source.id, null) }) {
-                                Text("Svuota")
+                                Text(stringResource(R.string.action_clear))
                             }
                         }
                     }
@@ -233,14 +242,14 @@ fun MapSourcesScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Storage mattonelle offline", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.maps_storage_title), style = MaterialTheme.typography.titleMedium)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("Aree manuali", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.maps_manual_areas), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(GeoUtils.formatBytes(totalManualBytes), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Cache auto (LRU)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.maps_auto_lru), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 "${GeoUtils.formatBytes(totalAutoBytes)} / ${prefs.autoCacheLimitMb} MB",
                                 style = MaterialTheme.typography.titleMedium,
@@ -256,7 +265,7 @@ fun MapSourcesScreen(
                             .height(8.dp)
                             .clip(RoundedCornerShape(4.dp))
                     )
-                    Text("Limite cache automatica: ${prefs.autoCacheLimitMb} MB", style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.maps_auto_limit, prefs.autoCacheLimitMb), style = MaterialTheme.typography.bodySmall)
                     Slider(
                         value = prefs.autoCacheLimitMb.toFloat(),
                         onValueChange = { viewModel.setAutoCacheLimitMb(it.roundToInt()) },
@@ -270,7 +279,7 @@ fun MapSourcesScreen(
                     ) {
                         Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Svuota tutta la cache automatica")
+                        Text(stringResource(R.string.maps_clear_all_auto))
                     }
                 }
             }
@@ -297,6 +306,7 @@ private fun AddEditMapSourceDialog(
     onDismiss: () -> Unit,
     onSave: (MapSourceEntity) -> Unit
 ) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var sourceType by remember { mutableStateOf(initial?.sourceType ?: SourceType.WMS) }
     var urlTemplate by remember { mutableStateOf(initial?.urlTemplate ?: "") }
@@ -314,7 +324,7 @@ private fun AddEditMapSourceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "Nuova sorgente mappa" else "Modifica sorgente") },
+        title = { Text(stringResource(if (initial == null) R.string.maps_dialog_new else R.string.maps_dialog_edit)) },
         text = {
             Column(
                 modifier = Modifier
@@ -339,7 +349,7 @@ private fun AddEditMapSourceDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nome sorgente") },
+                    label = { Text(stringResource(R.string.maps_name_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -347,7 +357,7 @@ private fun AddEditMapSourceDialog(
                     value = urlTemplate,
                     onValueChange = { urlTemplate = it },
                     label = {
-                        Text(if (sourceType == SourceType.XYZ) "URL ({s}, {z}, {x}, {y})" else "Endpoint WMS base")
+                        Text(stringResource(if (sourceType == SourceType.XYZ) R.string.maps_url_xyz else R.string.maps_url_wms))
                     },
                     placeholder = {
                         Text(
@@ -362,12 +372,12 @@ private fun AddEditMapSourceDialog(
                     OutlinedTextField(
                         value = subdomains,
                         onValueChange = { subdomains = it },
-                        label = { Text("Sottodomini opzionali (es. a,b,c)") },
+                        label = { Text(stringResource(R.string.maps_subdomains)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    Text("Versione WMS", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.maps_wms_version), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = wmsVersion == WmsVersion.V1_1_1,
@@ -382,11 +392,10 @@ private fun AddEditMapSourceDialog(
                     }
 
                     Text(
-                        if (wmsVersion == WmsVersion.V1_3_0 && wmsCrs == WmsCrs.EPSG_4326) {
-                            "CRS (ordine assi automatico: lat,lon per WMS 1.3.0)"
-                        } else {
-                            "CRS (ordine assi automatico: lon/x, lat/y)"
-                        },
+                        stringResource(
+                            if (wmsVersion == WmsVersion.V1_3_0 && wmsCrs == WmsCrs.EPSG_4326) R.string.maps_crs_130
+                            else R.string.maps_crs_default
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -414,7 +423,7 @@ private fun AddEditMapSourceDialog(
                             Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        Text("GetCapabilities (leggi strati)")
+                        Text(stringResource(R.string.maps_get_capabilities))
                     }
 
                     wmsError?.let {
@@ -422,7 +431,7 @@ private fun AddEditMapSourceDialog(
                     }
 
                     if (wmsLayerList.isNotEmpty()) {
-                        Text("Seleziona uno strato:", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.maps_pick_layer), style = MaterialTheme.typography.labelLarge)
                         wmsLayerList.take(15).forEach { layer ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -442,7 +451,7 @@ private fun AddEditMapSourceDialog(
                     OutlinedTextField(
                         value = wmsLayers,
                         onValueChange = { wmsLayers = it },
-                        label = { Text("Parametro LAYERS") },
+                        label = { Text(stringResource(R.string.maps_layers_param)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -465,7 +474,7 @@ private fun AddEditMapSourceDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Trasparenza overlay (PNG)", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.maps_transparent), style = MaterialTheme.typography.bodySmall)
                         Switch(checked = wmsTransparent, onCheckedChange = { wmsTransparent = it })
                     }
                 }
@@ -473,7 +482,7 @@ private fun AddEditMapSourceDialog(
                 OutlinedTextField(
                     value = attribution,
                     onValueChange = { attribution = it },
-                    label = { Text("Attribuzione mappa") },
+                    label = { Text(stringResource(R.string.maps_attribution)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -487,7 +496,7 @@ private fun AddEditMapSourceDialog(
                         name = name.trim(),
                         type = sourceType.name,
                         urlTemplate = urlTemplate.trim(),
-                        attribution = attribution.trim().ifBlank { "Sorgente personalizzata locale" },
+                        attribution = attribution.trim().ifBlank { context.getString(R.string.maps_custom_attr_default) },
                         subdomains = subdomains.trim(),
                         minZoom = initial?.minZoom ?: 1,
                         maxZoom = initial?.maxZoom ?: 18,
@@ -503,11 +512,11 @@ private fun AddEditMapSourceDialog(
                 enabled = name.isNotBlank() && urlTemplate.isNotBlank() &&
                     (sourceType == SourceType.XYZ || wmsLayers.isNotBlank())
             ) {
-                Text("Salva")
+                Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Annulla") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }

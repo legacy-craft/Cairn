@@ -40,9 +40,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.L10n
 import com.example.ui.AppTab
 import com.example.ui.MapSourcesScreen
 import com.example.ui.RecordMapScreen
@@ -99,10 +101,10 @@ private fun SentieroRoot(viewModel: SentieroViewModel = viewModel()) {
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label
+                                        contentDescription = stringResource(L10n.tabLabelRes(tab))
                                     )
                                 },
-                                label = { Text(tab.label, style = MaterialTheme.typography.labelSmall) },
+                                label = { Text(stringResource(L10n.tabLabelRes(tab)), style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = AlpineOrange,
                                     selectedTextColor = AlpineOrange,
@@ -129,10 +131,10 @@ private fun SentieroRoot(viewModel: SentieroViewModel = viewModel()) {
                                 icon = {
                                     Icon(
                                         imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label
+                                        contentDescription = stringResource(L10n.tabLabelRes(tab))
                                     )
                                 },
-                                label = { Text(tab.label) }
+                                label = { Text(stringResource(L10n.tabLabelRes(tab))) }
                             )
                         }
                     }

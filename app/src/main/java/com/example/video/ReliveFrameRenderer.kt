@@ -19,6 +19,8 @@ import com.example.data.RouteColorMode
 import com.example.data.TrackStats
 import com.example.data.TrackPointEntity
 import com.example.data.VideoExportConfig
+import com.example.data.VideoLabels
+import com.example.maps.Map3DCamera
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -177,7 +179,8 @@ object ReliveFrameRenderer {
         overlayTiles: Map<String, Bitmap>,
         photoPins: List<PhotoPinItem>,
         photoBitmaps: Map<String, Bitmap>,
-        config: VideoExportConfig
+        config: VideoExportConfig,
+        labels: VideoLabels = VideoLabels()
     ) {
         val scale = width / 1080f
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
@@ -233,9 +236,11 @@ object ReliveFrameRenderer {
         val numTiles = 1 shl tileZoom
         val worldPx = numTiles * tileSizePx
 
-        // In POV mode anchor the camera pivot in the lower third like a car/hiking GPS navigator
+        // In 3D POV mode anchor camera pivot in lower third & tilt perspective toward a horizon
+        val tiltDeg = if (isPov) Map3DCamera.MAX_POV_TILT_DEG * (1f - overviewWeight) else 0f
+        val tiltFrac = (tiltDeg / Map3DCamera.MAX_POV_TILT_DEG).coerceIn(0f, 1f)
         val pivotX = width / 2f
-        val pivotY = if (isPov) height * (0.60f - 0.14f * overviewWeight) else height * 0.46f
+        val pivotY = if (isPov) height * (0.64f - 0.18f * overviewWeight) else height * 0.46f
 
         val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(camLat, camLon)
         val leftWorldPx = (cWx * worldPx).toFloat() - pivotX
@@ -251,44 +256,61 @@ object ReliveFrameRenderer {
             return (wy * worldPx).toFloat() - topWorldPx
         }
 
-        // Transform world point to upright screen coordinates (for peak label pill in POV mode)
-        fun toUprightScreen(lat: Double, lon: Double): Pair<Float, Float> {
-            val sx = toScreenX(lat, lon) - pivotX
-            val sy = toScreenY(lat, lon) - pivotY
-            val rad = Math.toRadians((-smoothBearing).toDouble())
-            val rx = sx * cos(rad) - sy * sin(rad)
-            val ry = sx * sin(rad) + sy * cos(rad)
-            return (pivotX + rx.toFloat()) to (pivotY + ry.toFloat())
+        val rotDeg = -smoothBearing
+        val perspMatrix = Map3DCamera.buildPerspectiveMatrix(
+            pivotX = pivotX,
+            pivotY = pivotY,
+            rotationDeg = rotDeg,
+            tiltDeg = tiltDeg,
+            viewW = width.toFloat(),
+            viewH = height.toFloat(),
+            zoomBoost = 1f + 0.16f * tiltFrac
+        )
+        val isTransformed = abs(rotDeg) > 0.2f || abs(tiltDeg) > 0.2f
+        val ptBuf = FloatArray(2)
+
+        val eleSpan = max(stats.maxAltitudeM - stats.minAltitudeM, 15.0)
+        val maxLiftPx = 110f * scale * tiltFrac
+
+        fun projectGround(lat: Double, lon: Double): Pair<Float, Float> {
+            ptBuf[0] = toScreenX(lat, lon)
+            ptBuf[1] = toScreenY(lat, lon)
+            if (isTransformed) perspMatrix.mapPoints(ptBuf)
+            return ptBuf[0] to ptBuf[1]
         }
 
-        val rotDeg = -smoothBearing
-        val drawRadius = if (abs(rotDeg) > 0.5f) hypot(width.toDouble(), height.toDouble()).toFloat() * 0.72f else 0f
+        fun projectElevated(lat: Double, lon: Double, ele: Double): Pair<Float, Float> {
+            val (gx, gy) = projectGround(lat, lon)
+            val lift = (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
+            return gx to (gy - lift)
+        }
+
+        val drawRadius = when {
+            tiltFrac > 0.15f -> hypot(width.toDouble(), height.toDouble()).toFloat() * 1.18f
+            abs(rotDeg) > 0.5f -> hypot(width.toDouble(), height.toDouble()).toFloat() * 0.72f
+            else -> 0f
+        }
         val metricData = GeoUtils.computeRouteMetrics(points, config.routeColorMode)
 
-        // 1. BASE raster layer (rotated in POV mode)
+        // 1. BASE raster layer (2D or 3D tilted perspective in POV mode)
         canvas.save()
-        if (abs(rotDeg) > 0.2f) {
-            canvas.rotate(rotDeg, pivotX, pivotY)
-        }
+        if (isTransformed) canvas.concat(perspMatrix)
         drawGrid(canvas, width, height, leftWorldPx, topWorldPx, tileSizePx, drawRadius)
         val baseTilePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 255 }
         drawTilesWithFallback(canvas, width, height, tileZoom, leftWorldPx, topWorldPx, tileSizePx, baseTiles, drawRadius, pivotX, pivotY, baseTilePaint)
         canvas.restore()
 
-        // 2. OVERLAY raster layer: either FADE (cross-fade) OR CURTAIN (vertical split Prima/Dopo!)
+        // 2. OVERLAY raster layer: either FADE (cross-fade) OR CURTAIN (vertical split Before/After!)
         if (overlayTiles.isNotEmpty()) {
             if (config.blendMode == LayerBlendMode.CURTAIN) {
                 val splitX = width * sample.curtainPosition
                 canvas.save()
                 canvas.clipRect(splitX, 0f, width.toFloat(), height.toFloat())
-                if (abs(rotDeg) > 0.2f) {
-                    canvas.rotate(rotDeg, pivotX, pivotY)
-                }
+                if (isTransformed) canvas.concat(perspMatrix)
                 val ovCurtainPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 255 }
                 drawTilesWithFallback(canvas, width, height, tileZoom, leftWorldPx, topWorldPx, tileSizePx, overlayTiles, drawRadius, pivotX, pivotY, ovCurtainPaint)
                 canvas.restore()
 
-                // Crisp upright vertical split divider
                 val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.argb(235, 255, 255, 255)
                     strokeWidth = 4f * scale
@@ -299,9 +321,7 @@ object ReliveFrameRenderer {
                 canvas.drawCircle(splitX, height * 0.44f, 8f * scale, cardBgPaint)
             } else if (sample.overlayOpacity > 0.01f) {
                 canvas.save()
-                if (abs(rotDeg) > 0.2f) {
-                    canvas.rotate(rotDeg, pivotX, pivotY)
-                }
+                if (isTransformed) canvas.concat(perspMatrix)
                 val ovTilePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
                     alpha = (sample.overlayOpacity * 255f).roundToInt().coerceIn(0, 255)
                 }
@@ -310,13 +330,24 @@ object ReliveFrameRenderer {
             }
         }
 
-        // Rotate route & marker overlays around the pivot in POV mode
-        canvas.save()
-        if (abs(rotDeg) > 0.2f) {
-            canvas.rotate(rotDeg, pivotX, pivotY)
+        // Alpine atmospheric sky & horizon haze band when in 3D POV mode
+        if (tiltFrac > 0.05f) {
+            val skyGrad = LinearGradient(
+                0f, 0f, 0f, height * 0.36f,
+                intArrayOf(
+                    Color.argb((225 * tiltFrac).roundToInt(), 24, 39, 49),
+                    Color.argb((125 * tiltFrac).roundToInt(), 36, 56, 62),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            cardBgPaint.shader = skyGrad
+            canvas.drawRect(0f, 0f, width.toFloat(), height * 0.36f, cardBgPaint)
+            cardBgPaint.shader = null
         }
 
-        // 3. Draw faint full ghost route so viewer feels the full adventure ahead
+        // 3. Draw faint full ghost route & 3D ground shadow curtain
         val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 5f * scale
@@ -324,16 +355,46 @@ object ReliveFrameRenderer {
             strokeJoin = Paint.Join.ROUND
             color = Color.argb(95, 241, 245, 242)
         }
-        drawSegmentPath(canvas, points, points.lastIndex, ::toScreenX, ::toScreenY, ghostPaint)
+        drawProjectedPath(canvas, points, points.lastIndex, { p -> projectElevated(p.lat, p.lon, p.ele) }, ghostPaint)
 
-        // 4. Draw glowing animated route up to curIdx (Solid OR Elevation/Speed/Grade colors!)
+        if (tiltFrac > 0.08f) {
+            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 11f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = Color.argb((115 * tiltFrac).roundToInt(), 6, 11, 9)
+            }
+            val curtainLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3f * scale
+                color = Color.argb((68 * tiltFrac).roundToInt(), 255, 107, 44)
+            }
+            drawProjectedPath(canvas, points, curIdx, { p -> projectGround(p.lat, p.lon) }, shadowPaint, projectGround(tipLat, tipLon))
+            val stride = (points.size / 90).coerceAtLeast(1)
+            var i = 0
+            while (i <= curIdx) {
+                val p = points[i]
+                val (gx, gy) = projectGround(p.lat, p.lon)
+                val (ex, ey) = projectElevated(p.lat, p.lon, p.ele)
+                if (config.routeColorMode != RouteColorMode.SOLID) {
+                    val col = GeoUtils.metricColorArgb(metricData.values[i], config.routeColorMode)
+                    curtainLinePaint.color = Color.argb((72 * tiltFrac).roundToInt(), Color.red(col), Color.green(col), Color.blue(col))
+                }
+                canvas.drawLine(gx, gy, ex, ey, curtainLinePaint)
+                i += stride
+            }
+        }
+
+        // 4. Draw glowing 3D-elevated animated route up to curIdx (Solid OR Elevation/Speed/Grade!)
+        val tipElev = projectElevated(tipLat, tipLon, curEle)
         lineDarkCasing.strokeWidth = 17f * scale
-        drawSegmentPath(canvas, points, curIdx, ::toScreenX, ::toScreenY, lineDarkCasing, tipLat, tipLon)
+        drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineDarkCasing, tipElev)
         if (config.routeColorMode == RouteColorMode.SOLID) {
             lineHaloPaint.strokeWidth = 24f * scale
             lineMainPaint.strokeWidth = 10f * scale
-            drawSegmentPath(canvas, points, curIdx, ::toScreenX, ::toScreenY, lineHaloPaint, tipLat, tipLon)
-            drawSegmentPath(canvas, points, curIdx, ::toScreenX, ::toScreenY, lineMainPaint, tipLat, tipLon)
+            drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineHaloPaint, tipElev)
+            drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineMainPaint, tipElev)
         } else {
             val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -344,23 +405,23 @@ object ReliveFrameRenderer {
                 val p0 = points[i - 1]
                 val p1 = points[i]
                 if (p0.segmentIndex != p1.segmentIndex) continue
+                val (x0, y0) = projectElevated(p0.lat, p0.lon, p0.ele)
+                val (x1, y1) = projectElevated(p1.lat, p1.lon, p1.ele)
                 segPaint.color = GeoUtils.metricColorArgb(metricData.values[i], config.routeColorMode)
-                canvas.drawLine(toScreenX(p0.lat, p0.lon), toScreenY(p0.lat, p0.lon), toScreenX(p1.lat, p1.lon), toScreenY(p1.lat, p1.lon), segPaint)
+                canvas.drawLine(x0, y0, x1, y1, segPaint)
             }
             if (curIdx < points.size) {
                 val pLast = points[curIdx]
+                val (xl, yl) = projectElevated(pLast.lat, pLast.lon, pLast.ele)
                 segPaint.color = GeoUtils.metricColorArgb(metricData.values[curIdx], config.routeColorMode)
-                canvas.drawLine(toScreenX(pLast.lat, pLast.lon), toScreenY(pLast.lat, pLast.lon), toScreenX(tipLat, tipLon), toScreenY(tipLat, tipLon), segPaint)
+                canvas.drawLine(xl, yl, tipElev.first, tipElev.second, segPaint)
             }
         }
 
-        // Leading comet marker (or navigator chevron in POV mode!)
-        val tipX = toScreenX(tipLat, tipLon)
-        val tipY = toScreenY(tipLat, tipLon)
+        // Leading comet marker (or upright 3D navigator chevron in POV mode!)
+        val tipX = tipElev.first
+        val tipY = tipElev.second
         if (isPov && overviewWeight < 0.7f) {
-            val headDeg = GeoUtils.trackHeadingAt(points, curIdxF, windowPts = 4)
-            canvas.save()
-            canvas.rotate(headDeg, tipX, tipY)
             cardBgPaint.color = Color.argb(85, 255, 107, 44)
             canvas.drawCircle(tipX, tipY, 32f * scale, cardBgPaint)
             val chev = Path().apply {
@@ -379,7 +440,6 @@ object ReliveFrameRenderer {
             cardBgPaint.color = Color.parseColor("#FF6B2C")
             canvas.drawPath(chev, chevStroke)
             canvas.drawPath(chev, cardBgPaint)
-            canvas.restore()
         } else {
             cardBgPaint.color = Color.argb(90, 255, 107, 44)
             canvas.drawCircle(tipX, tipY, 24f * scale, cardBgPaint)
@@ -388,11 +448,11 @@ object ReliveFrameRenderer {
             canvas.drawCircle(tipX, tipY, 8.5f * scale, cardBgPaint)
         }
 
-        // Peak marker circle on map
+        // Peak marker circle on 3D elevated route
         val showPeak = stats.peakIndex >= 0 && (sample.routeProgress >= peakProgress - 0.04f || sample.summaryAlpha > 0f)
-        if (showPeak) {
-            val px = toScreenX(stats.peakLat, stats.peakLon)
-            val py = toScreenY(stats.peakLat, stats.peakLon)
+        val peakProjected = if (showPeak) projectElevated(stats.peakLat, stats.peakLon, stats.maxAltitudeM) else null
+        if (showPeak && peakProjected != null) {
+            val (px, py) = peakProjected
             cardBgPaint.color = Color.argb(110, 245, 196, 81)
             canvas.drawCircle(px, py, (if (sample.isAtPeak) 28f else 18f) * scale, cardBgPaint)
             cardBgPaint.color = Color.parseColor("#F5C451")
@@ -401,16 +461,14 @@ object ReliveFrameRenderer {
             canvas.drawCircle(px, py, 4f * scale, cardBgPaint)
         }
 
-        canvas.restore()
-
         // Subtle dark atmospheric vignette (upright!) so HUD & glowing trail pop crisply
         val topVignette = LinearGradient(
-            0f, 0f, 0f, height * 0.26f,
-            Color.argb(215, 10, 16, 14), Color.TRANSPARENT,
+            0f, 0f, 0f, height * 0.24f,
+            Color.argb(200, 10, 16, 14), Color.TRANSPARENT,
             Shader.TileMode.CLAMP
         )
         cardBgPaint.shader = topVignette
-        canvas.drawRect(0f, 0f, width.toFloat(), height * 0.26f, cardBgPaint)
+        canvas.drawRect(0f, 0f, width.toFloat(), height * 0.24f, cardBgPaint)
 
         val bottomVignette = LinearGradient(
             0f, height * 0.62f, 0f, height.toFloat(),
@@ -422,9 +480,9 @@ object ReliveFrameRenderer {
         cardBgPaint.shader = null
 
         // Upright Peak Label Pill
-        if (showPeak) {
-            val (upx, upy) = toUprightScreen(stats.peakLat, stats.peakLon)
-            val peakLabel = "VETTA ${stats.maxAltitudeM.toInt()} m"
+        if (showPeak && peakProjected != null) {
+            val (upx, upy) = peakProjected
+            val peakLabel = String.format(Locale.getDefault(), labels.peakFmt, stats.maxAltitudeM.toInt())
             monoPaint.textSize = 23f * scale
             val tw = monoPaint.measureText(peakLabel)
             val pr = RectF(upx - tw / 2f - 16f * scale, upy - 58f * scale, upx + tw / 2f + 16f * scale, upy - 18f * scale)
@@ -459,6 +517,7 @@ object ReliveFrameRenderer {
                     width = width,
                     height = height,
                     scale = scale,
+                    header = labels.fieldNote,
                     text = sample.activePhoto.noteText,
                     alpha = sample.activePhotoAlpha
                 )
@@ -466,7 +525,7 @@ object ReliveFrameRenderer {
         }
 
         // 7. Top Branding & Title Header
-        drawTopHeader(canvas, width, scale, title, activityProfile, config.trimMeters)
+        drawTopHeader(canvas, width, scale, title, activityProfile, config.trimMeters, labels)
 
         // Compact color legend pill when using Elevation / Speed / Grade route coloring
         if (config.routeColorMode != RouteColorMode.SOLID && sample.summaryAlpha < 0.7f) {
@@ -485,7 +544,8 @@ object ReliveFrameRenderer {
                 curDistM = curDist,
                 curEleM = curEle,
                 progress = sample.routeProgress,
-                alpha = (1f - sample.summaryAlpha).coerceIn(0f, 1f)
+                alpha = (1f - sample.summaryAlpha).coerceIn(0f, 1f),
+                labels = labels
             )
         }
 
@@ -499,7 +559,8 @@ object ReliveFrameRenderer {
                 title = title,
                 activityProfile = activityProfile,
                 stats = stats,
-                alpha = sample.summaryAlpha
+                alpha = sample.summaryAlpha,
+                labels = labels
             )
         }
     }
@@ -632,23 +693,20 @@ object ReliveFrameRenderer {
         }
     }
 
-    private fun drawSegmentPath(
+    private fun drawProjectedPath(
         canvas: Canvas,
         points: List<TrackPointEntity>,
         endIdx: Int,
-        toX: (Double, Double) -> Float,
-        toY: (Double, Double) -> Float,
+        project: (TrackPointEntity) -> Pair<Float, Float>,
         paint: Paint,
-        tipLat: Double? = null,
-        tipLon: Double? = null
+        tipOverride: Pair<Float, Float>? = null
     ) {
         if (endIdx <= 0) return
         val path = Path()
         var lastSeg = -1
         for (i in 0..endIdx) {
             val pt = points[i]
-            val sx = toX(pt.lat, pt.lon)
-            val sy = toY(pt.lat, pt.lon)
+            val (sx, sy) = project(pt)
             if (pt.segmentIndex != lastSeg) {
                 if (lastSeg != -1) {
                     canvas.drawPath(path, paint)
@@ -660,8 +718,8 @@ object ReliveFrameRenderer {
                 path.lineTo(sx, sy)
             }
         }
-        if (tipLat != null && tipLon != null) {
-            path.lineTo(toX(tipLat, tipLon), toY(tipLat, tipLon))
+        if (tipOverride != null) {
+            path.lineTo(tipOverride.first, tipOverride.second)
         }
         canvas.drawPath(path, paint)
     }
@@ -717,7 +775,8 @@ object ReliveFrameRenderer {
         scale: Float,
         title: String,
         activityProfile: String,
-        trimMeters: Float
+        trimMeters: Float,
+        labels: VideoLabels
     ) {
         val padX = 56f * scale
         val topY = 92f * scale
@@ -726,9 +785,9 @@ object ReliveFrameRenderer {
         monoPaint.textSize = 22f * scale
         monoPaint.textAlign = Paint.Align.LEFT
         val badgeText = if (trimMeters >= 50f) {
-            "$activityProfile • PRIVACY ±${trimMeters.toInt()}m".uppercase(Locale.ITALIAN)
+            "$activityProfile • ${String.format(Locale.getDefault(), labels.privacyFmt, trimMeters.toInt())}".uppercase(Locale.getDefault())
         } else {
-            activityProfile.uppercase(Locale.ITALIAN)
+            activityProfile.uppercase(Locale.getDefault())
         }
         val bw = monoPaint.measureText(badgeText)
         val br = RectF(padX, topY - 34f * scale, padX + bw + 34f * scale, topY + 12f * scale)
@@ -757,6 +816,7 @@ object ReliveFrameRenderer {
         width: Int,
         height: Int,
         scale: Float,
+        header: String,
         text: String,
         alpha: Float
     ) {
@@ -776,7 +836,7 @@ object ReliveFrameRenderer {
         monoPaint.textAlign = Paint.Align.CENTER
         monoPaint.textSize = 20f * scale
         monoPaint.color = Color.argb(aInt, 245, 196, 81)
-        canvas.drawText("NOTA SUL CAMPO", rect.centerX(), top + 44f * scale, monoPaint)
+        canvas.drawText(header, rect.centerX(), top + 44f * scale, monoPaint)
         textPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.textSize = 29f * scale
@@ -825,7 +885,8 @@ object ReliveFrameRenderer {
         curDistM: Double,
         curEleM: Double,
         progress: Float,
-        alpha: Float
+        alpha: Float,
+        labels: VideoLabels
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
         val padX = 48f * scale
@@ -844,9 +905,9 @@ object ReliveFrameRenderer {
         canvas.drawRoundRect(rect, 32f * scale, 32f * scale, border)
 
         val colW = rect.width() / 3f
-        drawStatColumn(canvas, rect.left + colW * 0.5f, top + 72f * scale, scale, "DISTANZA", GeoUtils.formatDistance(curDistM), Color.parseColor("#F1F5F2"), aInt)
-        drawStatColumn(canvas, rect.left + colW * 1.5f, top + 72f * scale, scale, "DISLIVELLO +", "+${stats.elevationGainM.toInt()} m", Color.parseColor("#2ED3B7"), aInt)
-        drawStatColumn(canvas, rect.left + colW * 2.5f, top + 72f * scale, scale, "QUOTA", "${curEleM.toInt()} m", Color.parseColor("#F5C451"), aInt)
+        drawStatColumn(canvas, rect.left + colW * 0.5f, top + 72f * scale, scale, labels.distance, GeoUtils.formatDistance(curDistM), Color.parseColor("#F1F5F2"), aInt)
+        drawStatColumn(canvas, rect.left + colW * 1.5f, top + 72f * scale, scale, labels.gain, "+${stats.elevationGainM.toInt()} m", Color.parseColor("#2ED3B7"), aInt)
+        drawStatColumn(canvas, rect.left + colW * 2.5f, top + 72f * scale, scale, labels.elevation, "${curEleM.toInt()} m", Color.parseColor("#F5C451"), aInt)
 
         // Elevation Sparkline
         val chartLeft = rect.left + 38f * scale
@@ -905,7 +966,8 @@ object ReliveFrameRenderer {
         title: String,
         activityProfile: String,
         stats: TrackStats,
-        alpha: Float
+        alpha: Float,
+        labels: VideoLabels
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
         cardBgPaint.color = Color.argb((alpha * 195).roundToInt(), 10, 16, 14)
@@ -930,7 +992,7 @@ object ReliveFrameRenderer {
         monoPaint.textAlign = Paint.Align.CENTER
         monoPaint.textSize = 24f * scale
         monoPaint.color = Color.argb(aInt, 255, 107, 44)
-        canvas.drawText(activityProfile.uppercase(Locale.ITALIAN), rect.centerX(), top + 82f * scale, monoPaint)
+        canvas.drawText(activityProfile.uppercase(Locale.getDefault()), rect.centerX(), top + 82f * scale, monoPaint)
 
         textPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         textPaint.textAlign = Paint.Align.CENTER
@@ -942,14 +1004,14 @@ object ReliveFrameRenderer {
         // Hero stats grid
         val cx1 = left + cardW * 0.27f
         val cx2 = left + cardW * 0.73f
-        drawStatColumn(canvas, cx1, top + 275f * scale, scale * 1.15f, "DISTANZA", GeoUtils.formatDistance(stats.distanceMeters), Color.parseColor("#F1F5F2"), aInt)
-        drawStatColumn(canvas, cx2, top + 275f * scale, scale * 1.15f, "DISLIVELLO +", "+${stats.elevationGainM.toInt()} m", Color.parseColor("#2ED3B7"), aInt)
-        drawStatColumn(canvas, cx1, top + 415f * scale, scale * 1.1f, "QUOTA MAX", "${stats.maxAltitudeM.toInt()} m", Color.parseColor("#F5C451"), aInt)
-        drawStatColumn(canvas, cx2, top + 415f * scale, scale * 1.1f, "VELOCITÀ MAX", String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), Color.parseColor("#FF6B2C"), aInt)
+        drawStatColumn(canvas, cx1, top + 275f * scale, scale * 1.15f, labels.distance, GeoUtils.formatDistance(stats.distanceMeters), Color.parseColor("#F1F5F2"), aInt)
+        drawStatColumn(canvas, cx2, top + 275f * scale, scale * 1.15f, labels.gain, "+${stats.elevationGainM.toInt()} m", Color.parseColor("#2ED3B7"), aInt)
+        drawStatColumn(canvas, cx1, top + 415f * scale, scale * 1.1f, labels.maxAlt, "${stats.maxAltitudeM.toInt()} m", Color.parseColor("#F5C451"), aInt)
+        drawStatColumn(canvas, cx2, top + 415f * scale, scale * 1.1f, labels.maxSpeed, String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), Color.parseColor("#FF6B2C"), aInt)
 
         monoPaint.textSize = 28f * scale
         monoPaint.color = Color.argb(aInt, 159, 176, 168)
-        canvas.drawText("DURATA ${GeoUtils.formatDuration(stats.durationMs)}", rect.centerX(), top + 540f * scale, monoPaint)
+        canvas.drawText(String.format(Locale.getDefault(), labels.durationFmt, GeoUtils.formatDuration(stats.durationMs)), rect.centerX(), top + 540f * scale, monoPaint)
     }
 
     private fun drawStatColumn(

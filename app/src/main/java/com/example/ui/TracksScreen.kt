@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,11 +110,11 @@ fun TracksScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Le tue tracce",
+                        text = stringResource(R.string.tracks_title),
                         style = MaterialTheme.typography.headlineLarge
                     )
                     Text(
-                        text = "100% locali • Nessun account o cloud",
+                        text = stringResource(R.string.tracks_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -129,7 +130,7 @@ fun TracksScreen(
                 ) {
                     Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Importa GPX", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.tracks_import_gpx), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -169,11 +170,11 @@ fun TracksScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "Pronto per la prima uscita?",
+                                text = stringResource(R.string.tracks_empty_title),
                                 style = MaterialTheme.typography.headlineMedium
                             )
                             Text(
-                                text = "Registra una traccia GPS a schermo spento, importa un file .gpx esistente oppure carica l'anello demo delle Tre Cime per provare subito l'editor video.",
+                                text = stringResource(R.string.tracks_empty_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -189,14 +190,14 @@ fun TracksScreen(
                                 ) {
                                     Icon(Icons.Outlined.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Traccia demo", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
                                 }
                                 OutlinedButton(
                                     onClick = { gpxPicker.launch(arrayOf("*/*")) },
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Apri .GPX")
+                                    Text(stringResource(R.string.tracks_open_gpx_btn))
                                 }
                             }
                         }
@@ -219,8 +220,8 @@ fun TracksScreen(
     pendingDelete?.let { tr ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Eliminare «${tr.title}»?") },
-            text = { Text("Il file .gpx locale e tutti i punti registrati verranno rimossi dal dispositivo.") },
+            title = { Text(stringResource(R.string.tracks_delete_title, tr.title)) },
+            text = { Text(stringResource(R.string.tracks_delete_body)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -228,10 +229,10 @@ fun TracksScreen(
                         pendingDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) { Text("Elimina") }
+                ) { Text(stringResource(R.string.action_delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("Annulla") }
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -246,7 +247,7 @@ private fun TrackCard(
     onDelete: () -> Unit
 ) {
     val dateStr = remember(track.startedAtMs) {
-        SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.ITALIAN).format(Date(track.startedAtMs))
+        SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.getDefault()).format(Date(track.startedAtMs))
     }
 
     Surface(
@@ -300,10 +301,10 @@ private fun TrackCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MiniStat("Distanza", GeoUtils.formatDistance(track.distanceMeters), MaterialTheme.colorScheme.onSurface)
-                MiniStat("D+", "+${track.elevationGainM.toInt()} m", GlacierTeal)
-                MiniStat("Quota max", "${track.maxAltitudeM.toInt()} m", SummitGold)
-                MiniStat("Durata", GeoUtils.formatDuration(track.durationMs), MaterialTheme.colorScheme.onSurface)
+                MiniStat(stringResource(R.string.tracks_stat_distance), GeoUtils.formatDistance(track.distanceMeters), MaterialTheme.colorScheme.onSurface)
+                MiniStat(stringResource(R.string.tracks_stat_gain), "+${track.elevationGainM.toInt()} m", GlacierTeal)
+                MiniStat(stringResource(R.string.tracks_stat_max_alt), "${track.maxAltitudeM.toInt()} m", SummitGold)
+                MiniStat(stringResource(R.string.tracks_stat_duration), GeoUtils.formatDuration(track.durationMs), MaterialTheme.colorScheme.onSurface)
             }
 
             // Action row
@@ -323,13 +324,13 @@ private fun TrackCard(
                 ) {
                     Icon(Icons.Outlined.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Crea Video", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold)
                 }
                 IconButton(onClick = onShareGpx) {
-                    Icon(Icons.Outlined.Share, contentDescription = "Condividi GPX", tint = GlacierTeal)
+                    Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share), tint = GlacierTeal)
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Outlined.Delete, contentDescription = "Elimina traccia", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.action_delete), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

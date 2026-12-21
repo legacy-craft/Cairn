@@ -12,17 +12,23 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.example.R
+import com.example.audio.SoundtrackSynthesizer
 import com.example.data.GeoUtils
+import com.example.data.L10n
+import com.example.data.LayerBlendMode
 import com.example.data.MapSourceEntity
 import com.example.data.PhotoPinItem
 import com.example.data.TileMode
 import com.example.data.TrackPointEntity
 import com.example.data.VideoExportConfig
+import com.example.data.VideoSoundtrack
 import com.example.maps.LocalTileEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,30 +80,35 @@ object ReliveVideoExporter {
             val allowNet = tileMode == TileMode.AUTO
 
             // Step 1: Pre-load bounding box tiles before encoding starts
-            onProgress(ExportProgress(true, "Pre-caricamento mappe base…", 0.05f))
+            onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, 0, 0), 0.05f))
             val baseTiles = tileEngine.preloadTrackTiles(baseSource, bbox, tileZoom, allowNet) { d, t ->
                 val f = if (t > 0) d.toFloat() / t else 1f
-                onProgress(ExportProgress(true, "Pre-caricamento mappe base ($d/$t)…", 0.05f + f * 0.14f))
+                onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, d, t), 0.05f + f * 0.14f))
             }
 
             val needOverlay = overlaySource != null && overlaySource.id != baseSource.id &&
-                (if (config.animateOverlayOpacity) maxOf(config.overlayOpacityStart, config.overlayOpacityEnd) > 0.02f else config.staticOverlayOpacity > 0.02f)
+                (config.blendMode == LayerBlendMode.CURTAIN ||
+                    if (config.animateOverlayOpacity) maxOf(config.overlayOpacityStart, config.overlayOpacityEnd) > 0.02f else config.staticOverlayOpacity > 0.02f)
 
             val overlayTiles = if (needOverlay && overlaySource != null) {
-                onProgress(ExportProgress(true, "Pre-caricamento livello sovrapposto…", 0.20f))
+                onProgress(ExportProgress(true, context.getString(R.string.export_preload_overlay), 0.20f))
                 tileEngine.preloadTrackTiles(overlaySource, bbox, tileZoom, allowNet) { d, t ->
                     val f = if (t > 0) d.toFloat() / t else 1f
-                    onProgress(ExportProgress(true, "Pre-caricamento overlay ($d/$t)…", 0.20f + f * 0.12f))
+                    onProgress(ExportProgress(true, context.getString(R.string.export_preload_overlay_prog, d, t), 0.20f + f * 0.12f))
                 }
             } else emptyMap()
 
-            // Step 2: Decode picked photos safely downscaled
+            // Step 2: Decode picked photos safely downscaled (skip text-only field notes)
             val photoBitmaps = mutableMapOf<String, Bitmap>()
             for (pin in photoPins) {
-                decodeSampledBitmap(context, Uri.parse(pin.uriString), 760)?.let {
-                    photoBitmaps[pin.id] = it
+                if (pin.uriString.isNotBlank()) {
+                    decodeSampledBitmap(context, Uri.parse(pin.uriString), 760)?.let {
+                        photoBitmaps[pin.id] = it
+                    }
                 }
             }
+
+            val labels = L10n.videoLabels(context)
 
             // Step 3: Prepare output file (private app videos dir first)
             val videoDir = File(context.filesDir, "videos").apply { mkdirs() }
@@ -105,8 +116,18 @@ object ReliveVideoExporter {
             val outFile = File(videoDir, "cairn_$stamp.mp4")
 
             val fps = config.fps.coerceIn(24, 30)
-            val totalFrames = (config.durationSeconds.coerceIn(20, 45) * fps)
+            val durationSec = config.durationSeconds.coerceIn(10, 120)
+            val totalFrames = durationSec * fps
             val bitrateBps = config.bitrateMbps.coerceIn(6, 12) * 1_000_000
+
+            val encodedAudio = if (config.soundtrack != VideoSoundtrack.NONE) {
+                onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))
+                SoundtrackSynthesizer.encodeToAac(
+                    track = config.soundtrack,
+                    durationSeconds = durationSec,
+                    volume = config.soundtrackVolume
+                )
+            } else null
 
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -124,8 +145,25 @@ object ReliveVideoExporter {
             // NOTE: Strictly no setLocation() call on MediaMuxer -> zero GPS metadata in exported MP4
             val activeMuxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             muxer = activeMuxer
-            var trackIndex = -1
+            var videoTrackIndex = -1
+            var audioTrackIndex = -1
+            var emittedVideoFrames = 0L
+            var audioChunkCursor = 0
             val bufferInfo = MediaCodec.BufferInfo()
+            val audioBufInfo = MediaCodec.BufferInfo()
+            val frameStepUs = 1_000_000L / fps.toLong()
+
+            fun flushAudioUpTo(targetPtsUs: Long) {
+                val audio = encodedAudio ?: return
+                if (!muxerStarted || audioTrackIndex < 0) return
+                while (audioChunkCursor < audio.chunks.size) {
+                    val chunk = audio.chunks[audioChunkCursor]
+                    if (chunk.presentationTimeUs > targetPtsUs) break
+                    audioBufInfo.set(0, chunk.data.size, chunk.presentationTimeUs, chunk.flags)
+                    activeMuxer.writeSampleData(audioTrackIndex, ByteBuffer.wrap(chunk.data), audioBufInfo)
+                    audioChunkCursor++
+                }
+            }
 
             fun drainEncoder(endOfStream: Boolean) {
                 if (endOfStream) activeCodec.signalEndOfInputStream()
@@ -134,7 +172,10 @@ object ReliveVideoExporter {
                     when {
                         outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) break
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                            trackIndex = activeMuxer.addTrack(activeCodec.outputFormat)
+                            videoTrackIndex = activeMuxer.addTrack(activeCodec.outputFormat)
+                            if (encodedAudio != null) {
+                                audioTrackIndex = activeMuxer.addTrack(encodedAudio.format)
+                            }
                             activeMuxer.start()
                             muxerStarted = true
                         }
@@ -142,9 +183,13 @@ object ReliveVideoExporter {
                             val data = activeCodec.getOutputBuffer(outIdx)
                             if (data != null && bufferInfo.size > 0 && muxerStarted) {
                                 if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                    val deterministicPtsUs = emittedVideoFrames * frameStepUs
+                                    emittedVideoFrames++
+                                    bufferInfo.presentationTimeUs = deterministicPtsUs
                                     data.position(bufferInfo.offset)
                                     data.limit(bufferInfo.offset + bufferInfo.size)
-                                    activeMuxer.writeSampleData(trackIndex, data, bufferInfo)
+                                    activeMuxer.writeSampleData(videoTrackIndex, data, bufferInfo)
+                                    flushAudioUpTo(deterministicPtsUs)
                                 }
                             }
                             activeCodec.releaseOutputBuffer(outIdx, false)
@@ -181,7 +226,8 @@ object ReliveVideoExporter {
                         overlayTiles = overlayTiles,
                         photoPins = photoPins,
                         photoBitmaps = photoBitmaps,
-                        config = config
+                        config = config,
+                        labels = labels
                     )
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
@@ -195,15 +241,16 @@ object ReliveVideoExporter {
                     onProgress(
                         ExportProgress(
                             isExporting = true,
-                            phaseLabel = "Codifica frame ${frameIdx + 1} / $totalFrames…",
+                            phaseLabel = context.getString(R.string.export_encoding, frameIdx + 1, totalFrames),
                             fraction = 0.32f + encFrac * 0.62f
                         )
                     )
                 }
             }
 
-            onProgress(ExportProgress(true, "Finalizzazione MP4…", 0.96f))
+            onProgress(ExportProgress(true, context.getString(R.string.export_saving_gallery), 0.96f))
             drainEncoder(endOfStream = true)
+            flushAudioUpTo(Long.MAX_VALUE)
 
             activeCodec.stop()
             activeCodec.release()
