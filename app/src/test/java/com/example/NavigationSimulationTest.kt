@@ -4,13 +4,18 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ActivityProfile
 import com.example.data.GeoUtils
+import com.example.data.GpxCodec
 import com.example.data.TrackPointEntity
+import com.example.maps.Map3DCamera
 import com.example.nav.GpxTurnExtractor
 import com.example.nav.NavManeuverType
 import com.example.nav.NavRoute
 import com.example.nav.NavRoutePoint
 import com.example.nav.NavStep
 import com.example.nav.NavigationController
+import com.example.nav.OsmRoutingClient
+import com.example.nav.PlannerWaypoint
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -239,6 +244,244 @@ class NavigationSimulationTest {
         assertTrue(NavigationController.state.value.plannerWaypoints.isEmpty())
         NavigationController.stopPlanner()
         assertFalse(NavigationController.state.value.isPlanning)
+    }
+
+    @Test
+    fun `closed loop nearest-point near end rotates full loop and approach transitions cleanly`() {
+        val loop = buildSegment(43.9300, 10.9100, 43.9327, 10.9100, 20) +
+            buildSegment(43.9327, 10.9100, 43.9327, 10.9138, 20).drop(1) +
+            buildSegment(43.9327, 10.9138, 43.9300, 10.9138, 20).drop(1) +
+            buildSegment(43.9300, 10.9138, 43.9300, 10.9100, 20).drop(1)
+
+        // User is closest to index 70 (near end of loop!) — must rotate full loop, not truncate to ~80 m
+        val nearEnd = loop[loop.lastIndex - 6]
+        val started = NavigationController.startFollowTrack(
+            context = context,
+            title = "Loop Rotate",
+            profile = ActivityProfile.BIKE,
+            points = loop,
+            voiceEnabled = false,
+            reverse = false,
+            startFromNearest = true,
+            navigateToStart = false,
+            currentGpsLat = nearEnd.lat + 0.0001,
+            currentGpsLon = nearEnd.lon
+        )
+        assertTrue(started)
+        val rotatedRoute = NavigationController.state.value.route!!
+        assertTrue(
+            "Rotated closed loop should keep full distance (>1000m), was ${rotatedRoute.totalDistanceM}",
+            rotatedRoute.totalDistanceM > 1000.0
+        )
+
+        // Now attach an approach leg leading to the rotated join point and simulate riding it
+        val approachPts = listOf(
+            NavRoutePoint(rotatedRoute.points.first().lat, rotatedRoute.points.first().lon - 0.0040),
+            NavRoutePoint(rotatedRoute.points.first().lat, rotatedRoute.points.first().lon - 0.0020),
+            rotatedRoute.points.first()
+        )
+        val approach = NavRoute(
+            destLat = rotatedRoute.points.first().lat,
+            destLon = rotatedRoute.points.first().lon,
+            destLabel = "Join",
+            profile = ActivityProfile.BIKE,
+            avoidRoads = true,
+            points = approachPts,
+            steps = listOf(
+                NavStep(NavManeuverType.START, 300.0, 0, 2),
+                NavStep(NavManeuverType.ARRIVE, 0.0, 2, 2)
+            ),
+            totalDistanceM = 300.0,
+            totalDurationSec = 75.0,
+            provider = "Valhalla",
+            isFollowTrack = false
+        )
+        val merged = NavigationController.mergeApproachWithFollowTrack(approach, rotatedRoute)
+        NavigationController.activateFollowRoute(context, merged, voiceEnabled = false, isApproach = true)
+
+        assertTrue("Should start in approach mode", NavigationController.state.value.isOnApproach)
+        assertFalse(NavigationController.state.value.hasArrived)
+
+        // Walk along the approach leg -> must NOT trigger arrival
+        NavigationController.onLocationUpdate(approachPts[0].lat, approachPts[0].lon)
+        assertTrue(NavigationController.state.value.isOnApproach)
+        assertFalse(NavigationController.state.value.hasArrived)
+
+        NavigationController.onLocationUpdate(approachPts[1].lat, approachPts[1].lon)
+        assertTrue(NavigationController.state.value.isOnApproach)
+        assertFalse(NavigationController.state.value.hasArrived)
+
+        // Reach exact join point (which is also the loop finish coordinate!) -> must transition to track, NOT arrive
+        NavigationController.onLocationUpdate(approachPts[2].lat, approachPts[2].lon)
+        assertFalse("Should exit approach state upon joining track", NavigationController.state.value.isOnApproach)
+        assertFalse("Must NOT say arrived right when joining the loop!", NavigationController.state.value.hasArrived)
+
+        // Ride the full rotated GPX loop to the end
+        for (i in (merged.followTrackStartIndex + 2) until (merged.points.lastIndex - 3) step 3) {
+            NavigationController.onLocationUpdate(merged.points[i].lat, merged.points[i].lon)
+            assertFalse("Should not arrive early at merged idx=$i", NavigationController.state.value.hasArrived)
+        }
+        NavigationController.onLocationUpdate(merged.points.last().lat, merged.points.last().lon)
+        assertTrue("Should arrive after completing the rotated loop", NavigationController.state.value.hasArrived)
+    }
+
+    @Test
+    fun `homogeneous near-plane clipping eliminates behind-camera inversions`() {
+        val behindA = Map3DCamera.HomogeneousPoint(-20f, -50f, -0.5f)
+        val behindB = Map3DCamera.HomogeneousPoint(30f, -80f, -0.1f)
+        assertEquals(null, Map3DCamera.clipSegmentByW(behindA, behindB))
+
+        val front = Map3DCamera.HomogeneousPoint(100f, 200f, 1.0f)
+        val behind = Map3DCamera.HomogeneousPoint(-100f, -400f, -0.5f)
+        val clipped = Map3DCamera.clipSegmentByW(front, behind)
+        assertNotNull(clipped)
+        assertEquals(100f, clipped!!.first.first, 0.01f)
+        assertEquals(200f, clipped.first.second, 0.01f)
+        assertTrue("Clipped endpoint must be finite", clipped.second.first.isFinite() && clipped.second.second.isFinite())
+        assertTrue("Clipped Y should stay above/near horizon without sign-flip spike", clipped.second.second < 200f)
+    }
+
+    @Test
+    fun `gpx parser skips missing out-of-range and null-island trackpoints`() {
+        val gpx = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gpx version="1.1">
+              <trk><name>Clean Test</name><trkseg>
+                <trkpt lat="43.9300" lon="10.9100"><ele>100</ele></trkpt>
+                <trkpt lat="0.0" lon="0.0"><ele>0</ele></trkpt>
+                <trkpt><ele>50</ele></trkpt>
+                <trkpt lat="99.0" lon="10.9110"><ele>110</ele></trkpt>
+                <trkpt lat="43.9310" lon="10.9110"><ele>120</ele></trkpt>
+              </trkseg></trk>
+            </gpx>
+        """.trimIndent()
+        val (name, pts) = GpxCodec.parseGpx(gpx.byteInputStream(), "Fallback")
+        assertEquals("Clean Test", name)
+        assertEquals(2, pts.size)
+        assertEquals(43.9300, pts[0].lat, 1e-6)
+        assertEquals(43.9310, pts[1].lat, 1e-6)
+    }
+
+    @Test
+    fun `sparse closed loop with 6 points does not arrive prematurely at approach join`() {
+        // Minimal 6-point closed square (~1.2 km) where start and finish are the same point
+        val sparseLoop = listOf(
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9300, lon = 10.9100, ele = 100.0, timeMs = 1_700_000_000_000L, speedMs = 4.5f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9327, lon = 10.9100, ele = 100.0, timeMs = 1_700_000_060_000L, speedMs = 4.5f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9327, lon = 10.9138, ele = 100.0, timeMs = 1_700_000_120_000L, speedMs = 4.5f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9300, lon = 10.9138, ele = 100.0, timeMs = 1_700_000_180_000L, speedMs = 4.5f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9300, lon = 10.9119, ele = 100.0, timeMs = 1_700_000_210_000L, speedMs = 4.5f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 43.9300, lon = 10.9100, ele = 100.0, timeMs = 1_700_000_240_000L, speedMs = 4.5f, accuracyM = 4f)
+        )
+        val trackRoute = GpxTurnExtractor.buildFollowRoute("Sparse Loop", ActivityProfile.BIKE, sparseLoop)!!
+        val approachPts = listOf(
+            NavRoutePoint(43.9300, 10.9060),
+            NavRoutePoint(43.9300, 10.9080),
+            trackRoute.points.first()
+        )
+        val approach = NavRoute(
+            destLat = trackRoute.points.first().lat,
+            destLon = trackRoute.points.first().lon,
+            destLabel = "Sparse Loop",
+            profile = ActivityProfile.BIKE,
+            avoidRoads = true,
+            points = approachPts,
+            steps = listOf(
+                NavStep(NavManeuverType.START, 320.0, 0, 2),
+                NavStep(NavManeuverType.ARRIVE, 0.0, 2, 2)
+            ),
+            totalDistanceM = 320.0,
+            totalDurationSec = 80.0,
+            provider = "Valhalla",
+            isFollowTrack = false
+        )
+        val merged = NavigationController.mergeApproachWithFollowTrack(approach, trackRoute)
+        NavigationController.activateFollowRoute(context, merged, voiceEnabled = false, isApproach = true)
+
+        NavigationController.onLocationUpdate(approachPts[1].lat, approachPts[1].lon)
+        assertTrue(NavigationController.state.value.isOnApproach)
+        assertFalse(NavigationController.state.value.hasArrived)
+
+        // Reaching exact join coordinate (identical to loop finish) must transition to track, NOT trigger arrival
+        NavigationController.onLocationUpdate(approachPts[2].lat, approachPts[2].lon)
+        assertFalse(NavigationController.state.value.isOnApproach)
+        assertFalse("Sparse 6-point loop must NOT trigger arrival on join!", NavigationController.state.value.hasArrived)
+
+        // Walk the remaining 5 GPX vertices and finish
+        for (i in (merged.followTrackStartIndex + 1) until merged.points.lastIndex) {
+            NavigationController.onLocationUpdate(merged.points[i].lat, merged.points[i].lon)
+            assertFalse("Should not arrive early at merged idx=$i", NavigationController.state.value.hasArrived)
+        }
+        NavigationController.onLocationUpdate(merged.points.last().lat, merged.points.last().lon)
+        assertTrue("Should arrive at end of sparse loop", NavigationController.state.value.hasArrived)
+    }
+
+    @Test
+    fun `planner waypoint reorder remove and direct-leg toggles preserve invariants`() {
+        NavigationController.init(context, avoidRoads = true, voiceEnabled = false)
+        NavigationController.startPlanner()
+        assertFalse(NavigationController.state.value.plannerDirectMode)
+
+        NavigationController.addPlannerWaypoint(43.9300, 10.9100, "S", ActivityProfile.HIKE)
+        NavigationController.addPlannerWaypoint(43.9315, 10.9110, "M", ActivityProfile.HIKE)
+        NavigationController.togglePlannerDirectMode()
+        assertTrue(NavigationController.state.value.plannerDirectMode)
+        NavigationController.addPlannerWaypoint(43.9330, 10.9125, "F", ActivityProfile.HIKE)
+
+        var wps = NavigationController.state.value.plannerWaypoints
+        assertEquals(3, wps.size)
+        assertFalse(wps[0].directToNext)
+        assertTrue("New leg added under direct mode should mark previous waypoint directToNext", wps[1].directToNext)
+        assertFalse("Final waypoint should never have outgoing directToNext", wps[2].directToNext)
+
+        // Select middle waypoint and move it earlier (becomes index 0)
+        NavigationController.selectPlannerWaypoint(1)
+        assertEquals(1, NavigationController.state.value.selectedPlannerIndex)
+        NavigationController.movePlannerWaypoint(1, -1, ActivityProfile.HIKE)
+        wps = NavigationController.state.value.plannerWaypoints
+        assertEquals("M", wps[0].label)
+        assertEquals("S", wps[1].label)
+        assertEquals("F", wps[2].label)
+        assertEquals(0, NavigationController.state.value.selectedPlannerIndex)
+        assertFalse("Last waypoint remains non-direct after reorder", wps.last().directToNext)
+
+        // Toggle leg 0 direct flag
+        val beforeLeg0 = wps[0].directToNext
+        NavigationController.togglePlannerLegDirect(0, ActivityProfile.HIKE)
+        assertEquals(!beforeLeg0, NavigationController.state.value.plannerWaypoints[0].directToNext)
+
+        // Remove middle waypoint ("S")
+        NavigationController.removePlannerWaypoint(1, ActivityProfile.HIKE)
+        wps = NavigationController.state.value.plannerWaypoints
+        assertEquals(2, wps.size)
+        assertEquals("M", wps[0].label)
+        assertEquals("F", wps[1].label)
+        assertFalse(wps.last().directToNext)
+    }
+
+    @Test
+    fun `offline straight-line planner builds interpolated route and direct point ranges`() = runBlocking {
+        val waypoints = listOf(
+            PlannerWaypoint(43.9300, 10.9100, "S", directToNext = true),
+            PlannerWaypoint(43.9327, 10.9100, "P1", directToNext = true),
+            PlannerWaypoint(43.9327, 10.9138, "F", directToNext = false)
+        )
+        val res = OsmRoutingClient().fetchMixedPlannerRoute(
+            waypoints = waypoints,
+            destLabel = "Cresta Offline",
+            profile = ActivityProfile.HIKE,
+            avoidRoads = true
+        )
+        assertTrue("Offline straight-line planning must succeed without network", res.isSuccess)
+        val route = res.getOrThrow()
+        assertEquals("Linea d'aria", route.provider)
+        assertTrue("Straight segments should interpolate ~35m points, got ${route.points.size}", route.points.size > 12)
+        assertEquals(listOf(0..route.points.lastIndex), route.directPointRanges)
+        val expectedDist = GeoUtils.haversineMeters(43.9300, 10.9100, 43.9327, 10.9100) +
+            GeoUtils.haversineMeters(43.9327, 10.9100, 43.9327, 10.9138)
+        assertEquals(expectedDist, route.totalDistanceM, 5.0)
+        assertEquals(NavManeuverType.START, route.steps.first().type)
+        assertEquals(NavManeuverType.ARRIVE, route.steps.last().type)
     }
 
     private fun buildSegment(

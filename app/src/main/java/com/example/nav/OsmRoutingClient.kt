@@ -1,6 +1,7 @@
 package com.example.nav
 
 import com.example.data.ActivityProfile
+import com.example.data.GeoUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -12,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 /**
  * Lightweight zero-API-key OSM routing & place search client.
@@ -77,6 +79,175 @@ class OsmRoutingClient {
             val vErr = valhallaResult.exceptionOrNull()?.message
             throw IllegalStateException(vErr ?: osrmErr.message ?: "Routing error")
         }
+    }
+
+    /**
+     * Hybrid planner router: batches contiguous OSM trail legs via Valhalla/OSRM and bridges
+     * legs marked [PlannerWaypoint.directToNext] with interpolated straight-line ("linea d'aria")
+     * segments that work 100% offline to bypass missing OSM paths.
+     */
+    suspend fun fetchMixedPlannerRoute(
+        waypoints: List<PlannerWaypoint>,
+        destLabel: String,
+        profile: ActivityProfile,
+        avoidRoads: Boolean,
+        avoidPoints: List<NavRoutePoint> = emptyList()
+    ): Result<NavRoute> = withContext(Dispatchers.IO) {
+        if (waypoints.size < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Need at least 2 points"))
+        }
+        val hasDirect = (0 until waypoints.lastIndex).any { waypoints[it].directToNext }
+        if (!hasDirect) {
+            return@withContext fetchMultiWaypointRoute(
+                waypoints = waypoints.map { NavRoutePoint(it.lat, it.lon) },
+                destLabel = destLabel,
+                profile = profile,
+                avoidRoads = avoidRoads,
+                avoidPoints = avoidPoints
+            )
+        }
+
+        val runs = ArrayList<Pair<Boolean, List<NavRoutePoint>>>()
+        var legIdx = 0
+        while (legIdx < waypoints.lastIndex) {
+            val isDirect = waypoints[legIdx].directToNext
+            val runPts = ArrayList<NavRoutePoint>()
+            runPts.add(NavRoutePoint(waypoints[legIdx].lat, waypoints[legIdx].lon))
+            while (legIdx < waypoints.lastIndex && waypoints[legIdx].directToNext == isDirect) {
+                legIdx++
+                runPts.add(NavRoutePoint(waypoints[legIdx].lat, waypoints[legIdx].lon))
+            }
+            runs.add(isDirect to runPts)
+        }
+
+        val stitchedPoints = ArrayList<NavRoutePoint>()
+        val stitchedSteps = ArrayList<NavStep>()
+        val directRanges = ArrayList<IntRange>()
+        val providers = LinkedHashSet<String>()
+        var totalDistM = 0.0
+        var totalDurSec = 0.0
+
+        for (rIdx in runs.indices) {
+            val (isDirect, runPts) = runs[rIdx]
+            val legRoute = if (isDirect) {
+                buildStraightMultiLeg(runPts, destLabel, profile, avoidRoads)
+            } else {
+                val res = fetchMultiWaypointRoute(runPts, destLabel, profile, avoidRoads, avoidPoints)
+                if (res.isFailure) {
+                    return@withContext Result.failure(res.exceptionOrNull() ?: IllegalStateException("Routing error"))
+                }
+                res.getOrThrow()
+            }
+
+            providers.add(legRoute.provider)
+            totalDistM += legRoute.totalDistanceM
+            totalDurSec += legRoute.totalDurationSec
+
+            val baseOffset = if (stitchedPoints.isEmpty()) {
+                stitchedPoints.addAll(legRoute.points)
+                0
+            } else {
+                val prevLast = stitchedPoints.lastIndex
+                stitchedPoints.addAll(legRoute.points.drop(1))
+                prevLast
+            }
+            if (isDirect && baseOffset < stitchedPoints.lastIndex) {
+                directRanges.add(baseOffset..stitchedPoints.lastIndex)
+            }
+
+            for (s in legRoute.steps) {
+                if (rIdx > 0 && s.type == NavManeuverType.START) continue
+                if (rIdx < runs.lastIndex && s.type == NavManeuverType.ARRIVE) continue
+                stitchedSteps.add(
+                    s.copy(
+                        startIndex = (baseOffset + s.startIndex).coerceIn(0, stitchedPoints.lastIndex),
+                        endIndex = (baseOffset + s.endIndex).coerceIn(0, stitchedPoints.lastIndex)
+                    )
+                )
+            }
+        }
+
+        if (stitchedPoints.size < 2) {
+            return@withContext Result.failure(IllegalStateException("Empty route geometry"))
+        }
+        if (stitchedSteps.none { it.type == NavManeuverType.START }) {
+            stitchedSteps.add(0, NavStep(NavManeuverType.START, totalDistM, 0, stitchedPoints.lastIndex))
+        }
+        if (stitchedSteps.none { it.type == NavManeuverType.ARRIVE }) {
+            stitchedSteps.add(NavStep(NavManeuverType.ARRIVE, 0.0, stitchedPoints.lastIndex, stitchedPoints.lastIndex))
+        }
+
+        val dest = waypoints.last()
+        Result.success(
+            NavRoute(
+                destLat = dest.lat,
+                destLon = dest.lon,
+                destLabel = destLabel,
+                profile = profile,
+                avoidRoads = avoidRoads,
+                points = stitchedPoints,
+                steps = stitchedSteps,
+                totalDistanceM = totalDistM,
+                totalDurationSec = totalDurSec,
+                provider = providers.joinToString("+"),
+                directPointRanges = directRanges
+            )
+        )
+    }
+
+    internal fun buildStraightMultiLeg(
+        waypoints: List<NavRoutePoint>,
+        destLabel: String,
+        profile: ActivityProfile,
+        avoidRoads: Boolean
+    ): NavRoute {
+        val pts = ArrayList<NavRoutePoint>()
+        val steps = ArrayList<NavStep>()
+        var totalDist = 0.0
+        val speedMs = when (profile) {
+            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 1.05
+            ActivityProfile.BIKE -> 3.05
+            ActivityProfile.MOTO -> 6.94
+            ActivityProfile.DRIVE -> 8.33
+        }
+
+        pts.add(waypoints.first())
+        steps.add(NavStep(NavManeuverType.START, 0.0, 0, 0))
+        for (i in 0 until waypoints.lastIndex) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            val segStartIdx = pts.lastIndex
+            val segDist = GeoUtils.haversineMeters(a.lat, a.lon, b.lat, b.lon)
+            totalDist += segDist
+            val subSteps = (segDist / 35.0).roundToInt().coerceIn(1, 120)
+            for (s in 1..subSteps) {
+                val f = s.toDouble() / subSteps.toDouble()
+                pts.add(
+                    NavRoutePoint(
+                        lat = a.lat + (b.lat - a.lat) * f,
+                        lon = a.lon + (b.lon - a.lon) * f
+                    )
+                )
+            }
+            steps.add(NavStep(NavManeuverType.CONTINUE, segDist, segStartIdx, pts.lastIndex))
+        }
+        steps[0] = steps[0].copy(endIndex = pts.lastIndex)
+        steps.add(NavStep(NavManeuverType.ARRIVE, 0.0, pts.lastIndex, pts.lastIndex))
+
+        val dest = waypoints.last()
+        return NavRoute(
+            destLat = dest.lat,
+            destLon = dest.lon,
+            destLabel = destLabel,
+            profile = profile,
+            avoidRoads = avoidRoads,
+            points = pts,
+            steps = steps,
+            totalDistanceM = totalDist,
+            totalDurationSec = (totalDist / speedMs).coerceAtLeast(1.0),
+            provider = "Linea d'aria",
+            directPointRanges = if (pts.size >= 2) listOf(0..pts.lastIndex) else emptyList()
+        )
     }
 
     private fun fetchValhalla(

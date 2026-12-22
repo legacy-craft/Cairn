@@ -140,6 +140,10 @@ fun VideoEditorScreen(
         soundtrackPlayer.updateVolume(config.soundtrackVolume)
     }
 
+    LaunchedEffect(track?.id) {
+        if (track != null) viewModel.preloadPreviewTiles()
+    }
+
     LaunchedEffect(isPlaying, config.soundtrack, track?.id, exportProgress.isExporting) {
         if (isPlaying && track != null && !exportProgress.isExporting && config.soundtrack != VideoSoundtrack.NONE) {
             soundtrackPlayer.start(this, config.soundtrack, config.soundtrackVolume)
@@ -314,7 +318,7 @@ fun VideoEditorScreen(
                         color = Color(0xFF0A0F0D),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
-                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 220.dp else 268.dp)
+                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 250.dp else 284.dp)
                             .fillMaxWidth()
                             .aspectRatio(aspect)
                     ) {
@@ -347,11 +351,14 @@ fun VideoEditorScreen(
                     }
 
                     // Interactive Elevation Profile Scrubber synced with video playhead
-                    val sample = remember(playheadT, photoPins, stats, trimmedPoints, config) {
+                    val maxSpeedProgress = remember(trimmedPoints) {
+                        ReliveFrameRenderer.findMaxSpeedProgress(trimmedPoints)
+                    }
+                    val sample = remember(playheadT, photoPins, stats, trimmedPoints, maxSpeedProgress, config) {
                         val peakP = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
                             (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
                         } else 0.5f
-                        ReliveFrameRenderer.sampleTimeline(playheadT, photoPins, peakP, config)
+                        ReliveFrameRenderer.sampleTimeline(playheadT, photoPins, peakP, maxSpeedProgress, config)
                     }
                     val scrubbedIdx = if (trimmedPoints.size > 1) {
                         (sample.routeProgress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)

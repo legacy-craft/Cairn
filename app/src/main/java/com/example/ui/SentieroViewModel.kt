@@ -564,6 +564,26 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         com.example.nav.NavigationController.undoPlannerWaypoint(prefs.value.activityProfile)
     }
 
+    fun selectPlannerWaypoint(index: Int?) {
+        com.example.nav.NavigationController.selectPlannerWaypoint(index)
+    }
+
+    fun movePlannerWaypoint(index: Int, delta: Int) {
+        com.example.nav.NavigationController.movePlannerWaypoint(index, delta, prefs.value.activityProfile)
+    }
+
+    fun removePlannerWaypoint(index: Int) {
+        com.example.nav.NavigationController.removePlannerWaypoint(index, prefs.value.activityProfile)
+    }
+
+    fun togglePlannerLegDirect(legIndex: Int) {
+        com.example.nav.NavigationController.togglePlannerLegDirect(legIndex, prefs.value.activityProfile)
+    }
+
+    fun togglePlannerDirectMode() {
+        com.example.nav.NavigationController.togglePlannerDirectMode()
+    }
+
     fun clearPlannerWaypoints() {
         com.example.nav.NavigationController.clearPlannerWaypoints()
     }
@@ -1160,10 +1180,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     trackId
                 }
             }
-            result.onSuccess { id ->
+            result.onSuccess {
                 _toastMessage.value = app.getString(R.string.msg_gpx_imported)
                 scheduleAutoBackup()
-                openTrackInVideo(id)
             }.onFailure { err ->
                 _toastMessage.value = app.getString(R.string.msg_gpx_error, err.localizedMessage ?: "")
             }
@@ -1331,13 +1350,16 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun preloadPreviewTiles() {
         val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
         val bbox = GeoUtils.computeBoundingBox(pts) ?: return
-        val sources = mapSources.value
-        val base = sources.find { it.id == (_videoBaseSourceId.value ?: prefs.value.baseSourceId) } ?: sources.firstOrNull() ?: return
         val allowNet = prefs.value.tileMode == TileMode.AUTO
         val baseZ = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
         val z = (baseZ + _videoConfig.value.mapZoomOffset.toInt()).coerceIn(8, 16)
+        val desiredBaseId = _videoBaseSourceId.value ?: prefs.value.baseSourceId
 
         viewModelScope.launch {
+            val sources = mapSources.value.ifEmpty {
+                withContext(Dispatchers.IO) { db.mapSourceDao().getAll() }
+            }
+            val base = sources.find { it.id == desiredBaseId } ?: sources.firstOrNull() ?: return@launch
             _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet) { _, _ -> }
             _previewOverlayTiles.value = emptyMap()
         }
@@ -1435,12 +1457,16 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun exportReliveVideo() {
         val track = _selectedVideoTrack.value ?: return
-        val sources = mapSources.value
-        val base = sources.find { it.id == (_videoBaseSourceId.value ?: prefs.value.baseSourceId) } ?: sources.firstOrNull() ?: return
-        val overlay = sources.find { it.id == (_videoOverlaySourceId.value ?: prefs.value.overlaySourceId) }
+        val desiredBaseId = _videoBaseSourceId.value ?: prefs.value.baseSourceId
+        val desiredOverlayId = _videoOverlaySourceId.value ?: prefs.value.overlaySourceId
 
         exportJob?.cancel()
         exportJob = viewModelScope.launch {
+            val sources = mapSources.value.ifEmpty {
+                withContext(Dispatchers.IO) { db.mapSourceDao().getAll() }
+            }
+            val base = sources.find { it.id == desiredBaseId } ?: sources.firstOrNull() ?: return@launch
+            val overlay = sources.find { it.id == desiredOverlayId }
             ReliveVideoExporter.exportMp4(
                 context = app,
                 tileEngine = tileEngine,

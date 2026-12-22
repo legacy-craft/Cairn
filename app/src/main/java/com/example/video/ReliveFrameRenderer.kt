@@ -83,6 +83,9 @@ object ReliveFrameRenderer {
     private val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
     }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+    }
     private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     private class SmoothedTrackCurve(
@@ -413,7 +416,10 @@ object ReliveFrameRenderer {
         val curIdxF = sample.routeProgress * points.lastIndex
         val curIdx = curIdxF.toInt().coerceIn(0, points.lastIndex)
         val nextIdx = (curIdx + 1).coerceAtMost(points.lastIndex)
-        val frac = curIdxF - curIdx
+        val frac = if (
+            points[curIdx].segmentIndex != points[nextIdx].segmentIndex ||
+            GeoUtils.haversineMeters(points[curIdx].lat, points[curIdx].lon, points[nextIdx].lat, points[nextIdx].lon) > 2500.0
+        ) 0f else curIdxF - curIdx
         val tipLat = points[curIdx].lat + (points[nextIdx].lat - points[curIdx].lat) * frac
         val tipLon = points[curIdx].lon + (points[nextIdx].lon - points[curIdx].lon) * frac
         val curEle = points[curIdx].ele + (points[nextIdx].ele - points[curIdx].ele) * frac
@@ -470,13 +476,13 @@ object ReliveFrameRenderer {
         val numTiles = 1 shl tileZoom
         val worldPx = numTiles * tileSizePx
 
-        // Strong 3D drone tilt in BOTH modes (POV = 58° dramatic flyover, North-Up = 38° cinematic 3D relief)
+        // Balanced 3D drone tilt so the entire route stays cleanly in front of the camera near plane
         val isSquare = width == height
-        val targetTiltDeg = if (isPov) 58f else 38f
-        val overviewTiltDeg = if (isPov) 44f else 36f
+        val targetTiltDeg = if (isPov) 46f else 32f
+        val overviewTiltDeg = if (isPov) 40f else 30f
         val tiltDeg = targetTiltDeg + (overviewTiltDeg - targetTiltDeg) * closingOverviewWeight
-        val tiltFrac = (tiltDeg / 58f).coerceIn(0f, 1f)
-        val depthFactor = if (isPov) 0.84f else 0.98f
+        val tiltFrac = (tiltDeg / 46f).coerceIn(0f, 1f)
+        val depthFactor = 1.18f
 
         val pivotX = width / 2f
         val routePivotY = if (isPov) 0.57f else 0.52f
@@ -509,28 +515,100 @@ object ReliveFrameRenderer {
             depthFactor = depthFactor
         )
         val isTransformed = abs(rotDeg) > 0.15f || abs(tiltDeg) > 0.15f
-        val ptBuf = FloatArray(2)
+        val perspValues = FloatArray(9).also { perspMatrix.getValues(it) }
 
         val eleSpan = max(stats.maxAltitudeM - stats.minAltitudeM, 15.0)
-        val maxLiftPx = (if (isPov) 138f else 92f) * scale * (0.65f + 0.35f * (1f - closingOverviewWeight))
+        val maxLiftPx = (if (isPov) 128f else 88f) * scale * (0.65f + 0.35f * (1f - closingOverviewWeight))
 
-        fun projectGround(lat: Double, lon: Double): Pair<Float, Float> {
-            ptBuf[0] = toScreenX(lat, lon)
-            ptBuf[1] = toScreenY(lat, lon)
-            if (isTransformed) perspMatrix.mapPoints(ptBuf)
-            return ptBuf[0] to ptBuf[1]
+        fun isValidCoord(lat: Double, lon: Double): Boolean {
+            return lat.isFinite() && lon.isFinite() &&
+                lat in -90.0..90.0 && lon in -180.0..180.0 &&
+                !(abs(lat) < 1e-6 && abs(lon) < 1e-6)
         }
 
-        fun projectElevated(lat: Double, lon: Double, ele: Double): Pair<Float, Float> {
-            val (gx, gy) = projectGround(lat, lon)
-            // Subtle perspective scale for elevation height so foreground peaks stand taller
-            val depthScale = ((gy / height.toFloat()).coerceIn(0.18f, 1.35f)) * 0.5f + 0.58f
-            val lift = (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx * depthScale
-            return gx to (gy - lift)
+        fun projectGroundH(lat: Double, lon: Double): Map3DCamera.HomogeneousPoint {
+            val sx = toScreenX(lat, lon)
+            val sy = toScreenY(lat, lon)
+            return if (isTransformed) {
+                Map3DCamera.projectHomogeneous(perspValues, sx, sy)
+            } else {
+                Map3DCamera.HomogeneousPoint(sx, sy, 1f)
+            }
+        }
+
+        fun liftFor(ele: Double, screenY: Float): Float {
+            val depthScale = ((screenY / height.toFloat()).coerceIn(0.22f, 1.30f)) * 0.45f + 0.62f
+            return (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx * depthScale
+        }
+
+        fun projectElevatedOrNull(lat: Double, lon: Double, ele: Double): Pair<Float, Float>? {
+            if (!isValidCoord(lat, lon)) return null
+            val h = projectGroundH(lat, lon)
+            if (!h.isInFront) return null
+            val gx = h.x / h.w
+            val gy = h.y / h.w
+            return gx to (gy - liftFor(ele, gy))
         }
 
         fun depthPinScale(screenY: Float): Float {
-            return (0.72f + 0.42f * (screenY / height.toFloat()).coerceIn(0f, 1.1f)) * (0.88f + 0.12f * (1f - closingOverviewWeight))
+            return (0.90f + 0.25f * (screenY / height.toFloat()).coerceIn(0f, 1.0f))
+                .coerceIn(0.90f, 1.15f)
+        }
+
+        fun drawClippedRoutePath(
+            endIdx: Int,
+            elevated: Boolean,
+            paint: Paint,
+            tipLatOpt: Double? = null,
+            tipLonOpt: Double? = null,
+            tipEleOpt: Double? = null
+        ) {
+            if (endIdx <= 0) return
+            val path = Path()
+            var hasOpen = false
+            for (i in 1..endIdx) {
+                val p0 = points[i - 1]
+                val p1 = points[i]
+                if (p0.segmentIndex != p1.segmentIndex || !isValidCoord(p0.lat, p0.lon) || !isValidCoord(p1.lat, p1.lon)) {
+                    hasOpen = false
+                    continue
+                }
+                if (GeoUtils.haversineMeters(p0.lat, p0.lon, p1.lat, p1.lon) > 2500.0) {
+                    hasOpen = false
+                    continue
+                }
+                val h0 = projectGroundH(p0.lat, p0.lon)
+                val h1 = projectGroundH(p1.lat, p1.lon)
+                val clipped = Map3DCamera.clipSegmentByW(h0, h1)
+                if (clipped != null) {
+                    val y0 = if (elevated) clipped.first.second - liftFor(p0.ele, clipped.first.second) else clipped.first.second
+                    val y1 = if (elevated) clipped.second.second - liftFor(p1.ele, clipped.second.second) else clipped.second.second
+                    if (!hasOpen || !h0.isInFront) {
+                        path.moveTo(clipped.first.first, y0)
+                    }
+                    path.lineTo(clipped.second.first, y1)
+                    hasOpen = h1.isInFront
+                } else {
+                    hasOpen = false
+                }
+            }
+            if (tipLatOpt != null && tipLonOpt != null && isValidCoord(tipLatOpt, tipLonOpt)) {
+                val pLast = points[endIdx]
+                if (isValidCoord(pLast.lat, pLast.lon) &&
+                    GeoUtils.haversineMeters(pLast.lat, pLast.lon, tipLatOpt, tipLonOpt) <= 2500.0
+                ) {
+                    val h0 = projectGroundH(pLast.lat, pLast.lon)
+                    val h1 = projectGroundH(tipLatOpt, tipLonOpt)
+                    val clipped = Map3DCamera.clipSegmentByW(h0, h1)
+                    if (clipped != null) {
+                        val y0 = if (elevated) clipped.first.second - liftFor(pLast.ele, clipped.first.second) else clipped.first.second
+                        val y1 = if (elevated && tipEleOpt != null) clipped.second.second - liftFor(tipEleOpt, clipped.second.second) else clipped.second.second
+                        if (!hasOpen || !h0.isInFront) path.moveTo(clipped.first.first, y0)
+                        path.lineTo(clipped.second.first, y1)
+                    }
+                }
+            }
+            canvas.drawPath(path, paint)
         }
 
         val drawRadius = hypot(width.toDouble(), height.toDouble()).toFloat() * (1.35f + 0.3f * tiltFrac)
@@ -567,11 +645,11 @@ object ReliveFrameRenderer {
             strokeWidth = 5f * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = Color.argb(90, 241, 245, 242)
+            color = Color.argb(95, 241, 245, 242)
         }
-        drawProjectedPath(canvas, points, points.lastIndex, { p -> projectElevated(p.lat, p.lon, p.ele) }, ghostPaint)
+        drawClippedRoutePath(points.lastIndex, elevated = true, paint = ghostPaint)
 
-        // 3. Solid 3D elevation curtain wall + dark ground shadow
+        // 3. Solid 3D elevation curtain wall + dark ground shadow (split across gaps/behind-camera points)
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 12f * scale
@@ -579,52 +657,72 @@ object ReliveFrameRenderer {
             strokeJoin = Paint.Join.ROUND
             color = Color.argb((125 * tiltFrac).roundToInt(), 4, 8, 7)
         }
-        drawProjectedPath(canvas, points, curIdx, { p -> projectGround(p.lat, p.lon) }, shadowPaint, projectGround(tipLat, tipLon))
+        drawClippedRoutePath(curIdx, elevated = false, paint = shadowPaint, tipLatOpt = tipLat, tipLonOpt = tipLon)
 
         val curtainFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.argb((68 * tiltFrac).roundToInt(), 255, 175, 42)
         }
-        val curtainPath = Path()
         if (curIdx > 0) {
             val stride = (points.size / 110).coerceAtLeast(1)
-            val sampledIndices = mutableListOf<Int>()
-            var k = 0
-            while (k < curIdx) {
-                sampledIndices.add(k)
-                k += stride
-            }
-            sampledIndices.add(curIdx)
+            val chunkGround = mutableListOf<Pair<Float, Float>>()
+            val chunkElev = mutableListOf<Pair<Float, Float>>()
 
-            val gFirst = projectGround(points[sampledIndices.first()].lat, points[sampledIndices.first()].lon)
-            curtainPath.moveTo(gFirst.first, gFirst.second)
-            for (idx in sampledIndices) {
-                val p = points[idx]
-                val e = projectElevated(p.lat, p.lon, p.ele)
-                curtainPath.lineTo(e.first, e.second)
+            fun flushCurtain() {
+                if (chunkGround.size >= 2) {
+                    val cp = Path()
+                    cp.moveTo(chunkGround.first().first, chunkGround.first().second)
+                    for (e in chunkElev) cp.lineTo(e.first, e.second)
+                    for (g in chunkGround.asReversed()) cp.lineTo(g.first, g.second)
+                    cp.close()
+                    canvas.drawPath(cp, curtainFillPaint)
+                }
+                chunkGround.clear()
+                chunkElev.clear()
             }
-            val tipE = projectElevated(tipLat, tipLon, curEle)
-            curtainPath.lineTo(tipE.first, tipE.second)
-            val tipG = projectGround(tipLat, tipLon)
-            curtainPath.lineTo(tipG.first, tipG.second)
-            for (idx in sampledIndices.asReversed()) {
-                val p = points[idx]
-                val g = projectGround(p.lat, p.lon)
-                curtainPath.lineTo(g.first, g.second)
+
+            var prevPt: TrackPointEntity? = null
+            var k = 0
+            while (k <= curIdx) {
+                val p = points[k]
+                val validJump = prevPt == null || (
+                    prevPt.segmentIndex == p.segmentIndex &&
+                        GeoUtils.haversineMeters(prevPt.lat, prevPt.lon, p.lat, p.lon) <= 2500.0
+                    )
+                if (!validJump) flushCurtain()
+                val h = if (isValidCoord(p.lat, p.lon)) projectGroundH(p.lat, p.lon) else null
+                if (h != null && h.isInFront) {
+                    val gx = h.x / h.w
+                    val gy = h.y / h.w
+                    chunkGround.add(gx to gy)
+                    chunkElev.add(gx to (gy - liftFor(p.ele, gy)))
+                } else {
+                    flushCurtain()
+                }
+                prevPt = p
+                if (k == curIdx) break
+                k = (k + stride).coerceAtMost(curIdx)
             }
-            curtainPath.close()
-            canvas.drawPath(curtainPath, curtainFillPaint)
+            if (isValidCoord(tipLat, tipLon)) {
+                val th = projectGroundH(tipLat, tipLon)
+                if (th.isInFront) {
+                    val gx = th.x / th.w
+                    val gy = th.y / th.w
+                    chunkGround.add(gx to gy)
+                    chunkElev.add(gx to (gy - liftFor(curEle, gy)))
+                }
+            }
+            flushCurtain()
         }
 
         // 4. Glowing 3D elevated animated route
-        val tipElev = projectElevated(tipLat, tipLon, curEle)
         lineDarkCasing.strokeWidth = 17f * scale
-        drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineDarkCasing, tipElev)
+        drawClippedRoutePath(curIdx, elevated = true, paint = lineDarkCasing, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
         if (config.routeColorMode == RouteColorMode.SOLID) {
             lineHaloPaint.strokeWidth = 24f * scale
             lineMainPaint.strokeWidth = 10f * scale
-            drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineHaloPaint, tipElev)
-            drawProjectedPath(canvas, points, curIdx, { p -> projectElevated(p.lat, p.lon, p.ele) }, lineMainPaint, tipElev)
+            drawClippedRoutePath(curIdx, elevated = true, paint = lineHaloPaint, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
+            drawClippedRoutePath(curIdx, elevated = true, paint = lineMainPaint, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
         } else {
             val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
@@ -635,118 +733,183 @@ object ReliveFrameRenderer {
                 val p0 = points[i - 1]
                 val p1 = points[i]
                 if (p0.segmentIndex != p1.segmentIndex) continue
-                val (x0, y0) = projectElevated(p0.lat, p0.lon, p0.ele)
-                val (x1, y1) = projectElevated(p1.lat, p1.lon, p1.ele)
+                if (!isValidCoord(p0.lat, p0.lon) || !isValidCoord(p1.lat, p1.lon)) continue
+                if (GeoUtils.haversineMeters(p0.lat, p0.lon, p1.lat, p1.lon) > 2500.0) continue
+                val clipped = Map3DCamera.clipSegmentByW(projectGroundH(p0.lat, p0.lon), projectGroundH(p1.lat, p1.lon)) ?: continue
+                val y0 = clipped.first.second - liftFor(p0.ele, clipped.first.second)
+                val y1 = clipped.second.second - liftFor(p1.ele, clipped.second.second)
                 segPaint.color = GeoUtils.metricColorArgb(metricData.values[i], config.routeColorMode)
-                canvas.drawLine(x0, y0, x1, y1, segPaint)
+                canvas.drawLine(clipped.first.first, y0, clipped.second.first, y1, segPaint)
             }
-            if (curIdx < points.size) {
+            if (curIdx < points.size && isValidCoord(tipLat, tipLon)) {
                 val pLast = points[curIdx]
-                val (xl, yl) = projectElevated(pLast.lat, pLast.lon, pLast.ele)
-                segPaint.color = GeoUtils.metricColorArgb(metricData.values[curIdx], config.routeColorMode)
-                canvas.drawLine(xl, yl, tipElev.first, tipElev.second, segPaint)
+                if (isValidCoord(pLast.lat, pLast.lon) &&
+                    GeoUtils.haversineMeters(pLast.lat, pLast.lon, tipLat, tipLon) <= 2500.0
+                ) {
+                    val clipped = Map3DCamera.clipSegmentByW(projectGroundH(pLast.lat, pLast.lon), projectGroundH(tipLat, tipLon))
+                    if (clipped != null) {
+                        val y0 = clipped.first.second - liftFor(pLast.ele, clipped.first.second)
+                        val y1 = clipped.second.second - liftFor(curEle, clipped.second.second)
+                        segPaint.color = GeoUtils.metricColorArgb(metricData.values[curIdx], config.routeColorMode)
+                        canvas.drawLine(clipped.first.first, y0, clipped.second.first, y1, segPaint)
+                    }
+                }
             }
         }
 
         // 5. Leading Comet / 3D Navigator Cursor
-        val tipX = tipElev.first
-        val tipY = tipElev.second
-        if (isPov && closingOverviewWeight < 0.7f) {
-            cardBgPaint.color = Color.argb(85, 255, 107, 44)
-            canvas.drawCircle(tipX, tipY, 32f * scale, cardBgPaint)
-            val chev = Path().apply {
-                moveTo(tipX, tipY - 26f * scale)
-                lineTo(tipX + 19f * scale, tipY + 17f * scale)
-                lineTo(tipX, tipY + 6f * scale)
-                lineTo(tipX - 19f * scale, tipY + 17f * scale)
-                close()
+        val tipElev = projectElevatedOrNull(tipLat, tipLon, curEle)
+        if (tipElev != null) {
+            val tipX = tipElev.first
+            val tipY = tipElev.second
+            if (isPov && closingOverviewWeight < 0.7f) {
+                cardBgPaint.color = Color.argb(85, 255, 107, 44)
+                canvas.drawCircle(tipX, tipY, 32f * scale, cardBgPaint)
+                val chev = Path().apply {
+                    moveTo(tipX, tipY - 26f * scale)
+                    lineTo(tipX + 19f * scale, tipY + 17f * scale)
+                    lineTo(tipX, tipY + 6f * scale)
+                    lineTo(tipX - 19f * scale, tipY + 17f * scale)
+                    close()
+                }
+                val chevStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 5f * scale
+                    strokeJoin = Paint.Join.ROUND
+                    color = Color.WHITE
+                }
+                cardBgPaint.color = Color.parseColor("#FF6B2C")
+                canvas.drawPath(chev, chevStroke)
+                canvas.drawPath(chev, cardBgPaint)
+            } else {
+                cardBgPaint.color = Color.argb(90, 255, 107, 44)
+                canvas.drawCircle(tipX, tipY, 24f * scale, cardBgPaint)
+                canvas.drawCircle(tipX, tipY, 13f * scale, whitePaint)
+                cardBgPaint.color = Color.parseColor("#FF6B2C")
+                canvas.drawCircle(tipX, tipY, 8.5f * scale, cardBgPaint)
             }
-            val chevStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 5f * scale
-                strokeJoin = Paint.Join.ROUND
-                color = Color.WHITE
-            }
-            cardBgPaint.color = Color.parseColor("#FF6B2C")
-            canvas.drawPath(chev, chevStroke)
-            canvas.drawPath(chev, cardBgPaint)
-        } else {
-            cardBgPaint.color = Color.argb(90, 255, 107, 44)
-            canvas.drawCircle(tipX, tipY, 24f * scale, cardBgPaint)
-            canvas.drawCircle(tipX, tipY, 13f * scale, whitePaint)
-            cardBgPaint.color = Color.parseColor("#FF6B2C")
-            canvas.drawCircle(tipX, tipY, 8.5f * scale, cardBgPaint)
         }
 
-        // 6. 3D Standing Lollipop Billboard Pins with depth scaling + cyan start ribbon
+        // 6. 3D Standing Lollipop Billboard Pins with collision avoidance & active pin drawn on top
+        val occupiedLabelRects = mutableListOf<RectF>()
+        val pinMargin = 90f * scale
+
+        fun isPinOnScreen(px: Float, py: Float): Boolean {
+            return px in -pinMargin..(width + pinMargin) && py in -pinMargin..(height + pinMargin)
+        }
+
         val startPt = points[0]
-        val (startX, startY) = projectElevated(startPt.lat, startPt.lon, startPt.ele)
-        val startDS = depthPinScale(startY)
-        drawStartBannerPin(
-            canvas = canvas,
-            cx = startX,
-            cy = startY,
-            stemH = 54f * scale * startDS,
-            label = labels.start,
-            scale = scale * startDS
+        projectElevatedOrNull(startPt.lat, startPt.lon, startPt.ele)?.let { (startX, startY) ->
+            if (isPinOnScreen(startX, startY)) {
+                val startDS = depthPinScale(startY)
+                drawStartBannerPin(
+                    canvas = canvas,
+                    cx = startX,
+                    cy = startY,
+                    stemH = 54f * scale * startDS,
+                    label = labels.start,
+                    scale = scale * startDS,
+                    occupiedRects = occupiedLabelRects,
+                    viewW = width.toFloat(),
+                    viewH = height.toFloat()
+                )
+            }
+        }
+
+        data class QueuedPin(
+            val cx: Float,
+            val cy: Float,
+            val stemH: Float,
+            val radius: Float,
+            val iconType: PinIconType,
+            val label: String?,
+            val isVisited: Boolean,
+            val isActive: Boolean,
+            val pinScale: Float
         )
 
+        val queuedPins = mutableListOf<QueuedPin>()
         if (stats.peakIndex >= 0) {
-            val (px, py) = projectElevated(stats.peakLat, stats.peakLon, stats.maxAltitudeM)
-            val ds = depthPinScale(py)
-            val peakVisited = sample.routeProgress >= peakProgress - 0.02f || closingOverviewWeight > 0.25f
-            drawLollipopPin(
-                canvas = canvas,
-                cx = px,
-                cy = py,
-                stemH = 56f * scale * ds,
-                radius = 22f * scale * ds,
-                iconType = PinIconType.PEAK,
-                label = "${stats.maxAltitudeM.toInt()} m",
-                isVisited = peakVisited,
-                isActive = sample.isAtPeak || sample.peakMilestoneAlpha > 0.2f,
-                scale = scale * ds
-            )
+            projectElevatedOrNull(stats.peakLat, stats.peakLon, stats.maxAltitudeM)?.let { (px, py) ->
+                if (isPinOnScreen(px, py)) {
+                    val ds = depthPinScale(py)
+                    val peakVisited = sample.routeProgress >= peakProgress - 0.02f || closingOverviewWeight > 0.25f
+                    queuedPins.add(
+                        QueuedPin(
+                            cx = px, cy = py,
+                            stemH = 56f * scale * ds, radius = 23f * scale * ds,
+                            iconType = PinIconType.PEAK,
+                            label = "${stats.maxAltitudeM.toInt()} m",
+                            isVisited = peakVisited,
+                            isActive = sample.isAtPeak || sample.peakMilestoneAlpha > 0.2f,
+                            pinScale = scale * ds
+                        )
+                    )
+                }
+            }
         }
 
         if (stats.maxSpeedKmh >= 15.0) {
             val spdIdx = (maxSpeedProgress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val spdPt = points[spdIdx]
-            val (sx, sy) = projectElevated(spdPt.lat, spdPt.lon, spdPt.ele)
-            val ds = depthPinScale(sy)
-            val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || closingOverviewWeight > 0.25f
-            drawLollipopPin(
-                canvas = canvas,
-                cx = sx,
-                cy = sy,
-                stemH = 48f * scale * ds,
-                radius = 20f * scale * ds,
-                iconType = PinIconType.ROCKET,
-                label = "${stats.maxSpeedKmh.roundToInt()} km/h",
-                isVisited = spdVisited,
-                isActive = sample.isAtMaxSpeed || sample.maxSpeedMilestoneAlpha > 0.2f,
-                scale = scale * ds
-            )
+            projectElevatedOrNull(spdPt.lat, spdPt.lon, spdPt.ele)?.let { (sx, sy) ->
+                if (isPinOnScreen(sx, sy)) {
+                    val ds = depthPinScale(sy)
+                    val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || closingOverviewWeight > 0.25f
+                    queuedPins.add(
+                        QueuedPin(
+                            cx = sx, cy = sy,
+                            stemH = 50f * scale * ds, radius = 21f * scale * ds,
+                            iconType = PinIconType.ROCKET,
+                            label = "${stats.maxSpeedKmh.roundToInt()} km/h",
+                            isVisited = spdVisited,
+                            isActive = sample.isAtMaxSpeed || sample.maxSpeedMilestoneAlpha > 0.2f,
+                            pinScale = scale * ds
+                        )
+                    )
+                }
+            }
         }
 
         for (pin in photoPins) {
             val pinIdx = (pin.progress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val pinPt = points[pinIdx]
-            val (phX, phY) = projectElevated(pinPt.lat, pinPt.lon, pinPt.ele)
-            val ds = depthPinScale(phY)
-            val isVisited = sample.routeProgress >= pin.progress - 0.015f || closingOverviewWeight > 0.25f
-            val isActive = sample.activePhoto == pin
+            projectElevatedOrNull(pinPt.lat, pinPt.lon, pinPt.ele)?.let { (phX, phY) ->
+                if (isPinOnScreen(phX, phY)) {
+                    val ds = depthPinScale(phY)
+                    val isVisited = sample.routeProgress >= pin.progress - 0.015f || closingOverviewWeight > 0.25f
+                    val isActive = sample.activePhoto == pin
+                    queuedPins.add(
+                        QueuedPin(
+                            cx = phX, cy = phY,
+                            stemH = 48f * scale * ds, radius = 22f * scale * ds,
+                            iconType = PinIconType.CAMERA,
+                            label = null,
+                            isVisited = isVisited,
+                            isActive = isActive,
+                            pinScale = scale * ds
+                        )
+                    )
+                }
+            }
+        }
+
+        // Draw inactive pins first, active milestone pin last so it stands on top
+        queuedPins.sortedBy { if (it.isActive) 1 else 0 }.forEach { qp ->
             drawLollipopPin(
                 canvas = canvas,
-                cx = phX,
-                cy = phY,
-                stemH = 48f * scale * ds,
-                radius = 21f * scale * ds,
-                iconType = PinIconType.CAMERA,
-                label = null,
-                isVisited = isVisited,
-                isActive = isActive,
-                scale = scale * ds
+                cx = qp.cx,
+                cy = qp.cy,
+                stemH = qp.stemH,
+                radius = qp.radius,
+                iconType = qp.iconType,
+                label = qp.label,
+                isVisited = qp.isVisited,
+                isActive = qp.isActive,
+                scale = qp.pinScale,
+                occupiedRects = occupiedLabelRects,
+                viewW = width.toFloat(),
+                viewH = height.toFloat()
             )
         }
 
@@ -887,48 +1050,63 @@ object ReliveFrameRenderer {
         cy: Float,
         stemH: Float,
         label: String,
-        scale: Float
+        scale: Float,
+        occupiedRects: MutableList<RectF>,
+        viewW: Float,
+        viewH: Float
     ) {
         // Ground contact shadow
-        cardBgPaint.color = Color.argb(95, 0, 0, 0)
+        cardBgPaint.color = Color.argb(110, 0, 0, 0)
         canvas.drawOval(
-            RectF(cx - 18f * scale, cy - 7f * scale, cx + 18f * scale, cy + 7f * scale),
+            RectF(cx - 20f * scale, cy - 8f * scale, cx + 20f * scale, cy + 8f * scale),
             cardBgPaint
         )
         // Standing pole
         val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeWidth = 4f * scale
+            strokeWidth = 5f * scale
             strokeCap = Paint.Cap.ROUND
             color = Color.parseColor("#E6F7FF")
         }
-        canvas.drawLine(cx, cy, cx, cy - stemH - 28f * scale, polePaint)
-        // Cyan flag banner
-        monoPaint.textSize = 20f * scale
-        monoPaint.textAlign = Paint.Align.LEFT
+        canvas.drawLine(cx, cy, cx, cy - stemH - 38f * scale, polePaint)
+        // Cyan flag banner with bold sans-serif text and crisp dark outline
+        labelPaint.textSize = 28f * scale
+        labelPaint.textAlign = Paint.Align.LEFT
         val upper = label.uppercase(Locale.getDefault())
-        val bannerW = monoPaint.measureText(upper) + 34f * scale
-        val bannerH = 34f * scale
-        val top = cy - stemH - 30f * scale
+        val bannerW = labelPaint.measureText(upper) + 42f * scale
+        val bannerH = 44f * scale
+        val rawLeft = cx.coerceIn(12f * scale, (viewW - bannerW - 12f * scale).coerceAtLeast(12f * scale))
+        val top = (cy - stemH - 42f * scale).coerceIn(16f * scale, (viewH - bannerH - 16f * scale).coerceAtLeast(16f * scale))
         val flagPath = Path().apply {
-            moveTo(cx, top)
-            lineTo(cx + bannerW, top)
-            lineTo(cx + bannerW - 10f * scale, top + bannerH * 0.5f)
-            lineTo(cx + bannerW, top + bannerH)
-            lineTo(cx, top + bannerH)
+            moveTo(rawLeft, top)
+            lineTo(rawLeft + bannerW, top)
+            lineTo(rawLeft + bannerW - 12f * scale, top + bannerH * 0.5f)
+            lineTo(rawLeft + bannerW, top + bannerH)
+            lineTo(rawLeft, top + bannerH)
             close()
+        }
+        val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f * scale
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb(230, 6, 20, 24)
         }
         cardBgPaint.color = Color.parseColor("#00BCD4")
         canvas.drawPath(flagPath, cardBgPaint)
-        monoPaint.color = Color.parseColor("#071E24")
-        canvas.drawText(upper, cx + 12f * scale, top + bannerH * 0.69f, monoPaint)
+        canvas.drawPath(flagPath, outlinePaint)
+        labelPaint.color = Color.parseColor("#061B20")
+        val fm = labelPaint.fontMetrics
+        val baseline = top + bannerH * 0.5f - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(upper, rawLeft + 14f * scale, baseline, labelPaint)
+        occupiedRects.add(RectF(rawLeft - 4f * scale, top - 4f * scale, rawLeft + bannerW + 4f * scale, top + bannerH + 4f * scale))
         // Base anchor dot
-        canvas.drawCircle(cx, cy, 7f * scale, whitePaint)
+        canvas.drawCircle(cx, cy, 8f * scale, whitePaint)
         cardBgPaint.color = Color.parseColor("#00BCD4")
-        canvas.drawCircle(cx, cy, 4.5f * scale, cardBgPaint)
+        canvas.drawCircle(cx, cy, 5f * scale, cardBgPaint)
     }
 
     /**
-     * 3D standing billboard lollipop pin rising vertically from terrain with an upright circular badge.
+     * 3D standing billboard lollipop pin rising vertically from terrain with an upright circular badge
+     * and collision-aware high-contrast label pill.
      */
     private fun drawLollipopPin(
         canvas: Canvas,
@@ -940,20 +1118,23 @@ object ReliveFrameRenderer {
         label: String?,
         isVisited: Boolean,
         isActive: Boolean,
-        scale: Float
+        scale: Float,
+        occupiedRects: MutableList<RectF>,
+        viewW: Float,
+        viewH: Float
     ) {
         // Ground shadow
-        cardBgPaint.color = Color.argb(85, 0, 0, 0)
+        cardBgPaint.color = Color.argb(95, 0, 0, 0)
         canvas.drawOval(
-            RectF(cx - radius * 0.75f, cy - radius * 0.32f, cx + radius * 0.75f, cy + radius * 0.32f),
+            RectF(cx - radius * 0.8f, cy - radius * 0.35f, cx + radius * 0.8f, cy + radius * 0.35f),
             cardBgPaint
         )
 
         // Vertical stem
         val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeWidth = (if (isActive) 3.5f else 2.5f) * scale
+            strokeWidth = (if (isActive) 4.2f else 3f) * scale
             strokeCap = Paint.Cap.ROUND
-            color = if (isVisited) Color.parseColor("#FFDD00") else Color.argb(200, 240, 245, 242)
+            color = if (isVisited) Color.parseColor("#FFDD00") else Color.argb(215, 240, 245, 242)
         }
         canvas.drawLine(cx, cy, cx, cy - stemH, stemPaint)
 
@@ -964,45 +1145,71 @@ object ReliveFrameRenderer {
 
         // Active outer halo
         if (isActive) {
-            cardBgPaint.color = Color.argb(85, 255, 221, 0)
+            cardBgPaint.color = Color.argb(95, 255, 221, 0)
             canvas.drawCircle(cx, by, r * 1.55f, cardBgPaint)
         }
 
         // Badge body
         if (isVisited) {
-            cardBgPaint.color = Color.parseColor("#FFDD00") // Authentic Relive vibrant yellow
+            cardBgPaint.color = Color.parseColor("#FFDD00")
             canvas.drawCircle(cx, by, r, cardBgPaint)
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 2f * scale
-                color = Color.parseColor("#121815")
+                strokeWidth = 2.8f * scale
+                color = Color.parseColor("#0D1310")
             }
             canvas.drawCircle(cx, by, r, border)
-            drawPinIcon(canvas, cx, by, r * 0.52f, Color.parseColor("#121815"), iconType, scale)
+            drawPinIcon(canvas, cx, by, r * 0.54f, Color.parseColor("#0D1310"), iconType, scale)
         } else {
-            cardBgPaint.color = Color.argb(215, 20, 28, 24)
+            cardBgPaint.color = Color.argb(235, 16, 24, 20)
             canvas.drawCircle(cx, by, r, cardBgPaint)
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 2f * scale
-                color = Color.argb(180, 225, 235, 230)
+                strokeWidth = 2.6f * scale
+                color = Color.argb(215, 235, 242, 238)
             }
             canvas.drawCircle(cx, by, r, border)
-            drawPinIcon(canvas, cx, by, r * 0.52f, Color.WHITE, iconType, scale)
+            drawPinIcon(canvas, cx, by, r * 0.54f, Color.WHITE, iconType, scale)
         }
 
-        // Optional billboard text banner above badge
+        // High-contrast bold sans-serif label pill with overlap avoidance
         if (label != null && (isActive || isVisited)) {
-            monoPaint.textSize = 20f * scale
-            val tw = monoPaint.measureText(label)
-            val pillW = tw + 24f * scale
-            val pillH = 32f * scale
-            val pillRect = RectF(cx - pillW / 2f, by - r - pillH - 6f * scale, cx + pillW / 2f, by - r - 6f * scale)
-            cardBgPaint.color = Color.argb(225, 18, 25, 22)
-            canvas.drawRoundRect(pillRect, 10f * scale, 10f * scale, cardBgPaint)
-            monoPaint.color = Color.parseColor("#FFDD00")
-            monoPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText(label, pillRect.centerX(), pillRect.centerY() + 7f * scale, monoPaint)
+            labelPaint.textSize = 26f * scale
+            labelPaint.textAlign = Paint.Align.CENTER
+            val tw = labelPaint.measureText(label)
+            val pillW = tw + 30f * scale
+            val pillH = 40f * scale
+            val clampedLeft = (cx - pillW / 2f).coerceIn(10f * scale, (viewW - pillW - 10f * scale).coerceAtLeast(10f * scale))
+            val baseBottom = (by - r - 8f * scale).coerceIn(pillH + 10f * scale, (viewH - 10f * scale).coerceAtLeast(pillH + 10f * scale))
+            var pillRect = RectF(clampedLeft, baseBottom - pillH, clampedLeft + pillW, baseBottom)
+            if (occupiedRects.any { RectF.intersects(it, pillRect) }) {
+                val nudged = RectF(pillRect.left, pillRect.top - pillH - 6f * scale, pillRect.right, pillRect.bottom - pillH - 6f * scale)
+                if (nudged.top >= 10f * scale && occupiedRects.none { RectF.intersects(it, nudged) }) {
+                    pillRect = nudged
+                } else if (!isActive) {
+                    return
+                }
+            }
+            // Drop shadow
+            cardBgPaint.color = Color.argb(145, 0, 0, 0)
+            canvas.drawRoundRect(
+                RectF(pillRect.left, pillRect.top + 3f * scale, pillRect.right, pillRect.bottom + 3f * scale),
+                12f * scale, 12f * scale, cardBgPaint
+            )
+            // Solid pill fill + dark/gold border
+            cardBgPaint.color = Color.argb(245, 14, 21, 18)
+            canvas.drawRoundRect(pillRect, 12f * scale, 12f * scale, cardBgPaint)
+            val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * scale
+                color = if (isActive) Color.parseColor("#FFDD00") else Color.argb(210, 255, 221, 0)
+            }
+            canvas.drawRoundRect(pillRect, 12f * scale, 12f * scale, pillBorder)
+            labelPaint.color = Color.parseColor("#FFDD00")
+            val fm = labelPaint.fontMetrics
+            val baseline = pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(label, pillRect.centerX(), baseline, labelPaint)
+            occupiedRects.add(RectF(pillRect.left - 4f * scale, pillRect.top - 4f * scale, pillRect.right + 4f * scale, pillRect.bottom + 4f * scale))
         }
     }
 
@@ -1278,14 +1485,14 @@ object ReliveFrameRenderer {
         canvas.drawCircle(dotX, dotY, 3f * scale, cardBgPaint)
 
         // Right Telemetry Block
-        monoPaint.textAlign = Paint.Align.RIGHT
-        monoPaint.textSize = 22f * scale
-        monoPaint.color = Color.argb(aInt, 245, 248, 246)
-        canvas.drawText(GeoUtils.formatDistance(curDistM), rect.right - 22f * scale, topY + 34f * scale, monoPaint)
+        labelPaint.textAlign = Paint.Align.RIGHT
+        labelPaint.textSize = 26f * scale
+        labelPaint.color = Color.argb(aInt, 245, 248, 246)
+        canvas.drawText(GeoUtils.formatDistance(curDistM), rect.right - 22f * scale, topY + 34f * scale, labelPaint)
 
-        monoPaint.textSize = 19f * scale
-        monoPaint.color = Color.argb(aInt, 255, 221, 0)
-        canvas.drawText("${curEleM.toInt()} m", rect.right - 22f * scale, topY + 62f * scale, monoPaint)
+        labelPaint.textSize = 22f * scale
+        labelPaint.color = Color.argb(aInt, 255, 221, 0)
+        canvas.drawText("${curEleM.toInt()} m", rect.right - 22f * scale, topY + 64f * scale, labelPaint)
     }
 
     /**
@@ -1338,26 +1545,34 @@ object ReliveFrameRenderer {
         alpha: Float
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        monoPaint.textSize = 21f * scale
-        monoPaint.textAlign = Paint.Align.LEFT
-        val tw = monoPaint.measureText(text)
-        val pillW = tw + 70f * scale
-        val pillH = 46f * scale
+        labelPaint.textSize = 26f * scale
+        labelPaint.textAlign = Paint.Align.LEFT
+        val tw = labelPaint.measureText(text)
+        val pillW = tw + 78f * scale
+        val pillH = 54f * scale
         val slideX = x + (1f - alpha) * -60f * scale
-        val pillRect = RectF(slideX, y, slideX + pillW, y + pillH)
+        val pillRect = RectF(slideX, y - 8f * scale, slideX + pillW, y - 8f * scale + pillH)
 
-        // Yellow Relive pill body
-        cardBgPaint.color = Color.argb((alpha * 240).roundToInt(), 255, 221, 0)
+        // Yellow Relive pill body + crisp dark outline
+        cardBgPaint.color = Color.argb((alpha * 245).roundToInt(), 255, 221, 0)
         canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, cardBgPaint)
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f * scale
+            color = Color.argb((alpha * 220).roundToInt(), 12, 18, 15)
+        }
+        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, outline)
 
         // Icon inside pill
-        val iconCx = slideX + 26f * scale
-        val iconCy = y + pillH / 2f
-        drawPinIcon(canvas, iconCx, iconCy, 10f * scale, Color.parseColor("#121815"), iconType, scale)
+        val iconCx = slideX + 28f * scale
+        val iconCy = pillRect.centerY()
+        drawPinIcon(canvas, iconCx, iconCy, 11f * scale, Color.parseColor("#121815"), iconType, scale)
 
         // Text
-        monoPaint.color = Color.argb(aInt, 18, 24, 21)
-        canvas.drawText(text, slideX + 48f * scale, y + pillH / 2f + 7f * scale, monoPaint)
+        labelPaint.color = Color.argb(aInt, 14, 20, 17)
+        val fm = labelPaint.fontMetrics
+        val baseline = pillRect.centerY() - (fm.ascent + fm.descent) * 0.5f
+        canvas.drawText(text, slideX + 52f * scale, baseline, labelPaint)
     }
 
     /**
@@ -1476,7 +1691,7 @@ object ReliveFrameRenderer {
         pad: Float
     ) {
         val gridPaint = Paint().apply {
-            color = Color.parseColor("#1B2823")
+            color = Color.parseColor("#24352F")
             strokeWidth = 1.5f
         }
         val extra = pad * 0.35f
@@ -1556,36 +1771,6 @@ object ReliveFrameRenderer {
         }
     }
 
-    private fun drawProjectedPath(
-        canvas: Canvas,
-        points: List<TrackPointEntity>,
-        endIdx: Int,
-        project: (TrackPointEntity) -> Pair<Float, Float>,
-        paint: Paint,
-        tipOverride: Pair<Float, Float>? = null
-    ) {
-        if (endIdx <= 0) return
-        val path = Path()
-        var lastSeg = -1
-        for (i in 0..endIdx) {
-            val pt = points[i]
-            val (sx, sy) = project(pt)
-            if (pt.segmentIndex != lastSeg) {
-                if (lastSeg != -1) {
-                    canvas.drawPath(path, paint)
-                    path.reset()
-                }
-                path.moveTo(sx, sy)
-                lastSeg = pt.segmentIndex
-            } else {
-                path.lineTo(sx, sy)
-            }
-        }
-        if (tipOverride != null) {
-            path.lineTo(tipOverride.first, tipOverride.second)
-        }
-        canvas.drawPath(path, paint)
-    }
 
     private fun drawFieldNoteCard(
         canvas: Canvas,
@@ -1630,25 +1815,25 @@ object ReliveFrameRenderer {
         minLabel: String,
         maxLabel: String
     ) {
-        val barW = 190f * scale
+        val barW = 210f * scale
         val barH = 12f * scale
-        val bgRect = RectF(left, top, left + barW + 32f * scale, top + 66f * scale)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 18, 26, 22) }
+        val bgRect = RectF(left, top, left + barW + 34f * scale, top + 72f * scale)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 14, 22, 18) }
         canvas.drawRoundRect(bgRect, 14f * scale, 14f * scale, bg)
         val colors = if (mode == RouteColorMode.GRADE) {
             intArrayOf(0xFF3B82F6.toInt(), 0xFF2ED3B7.toInt(), 0xFFF5C451.toInt(), 0xFFFF6B2C.toInt(), 0xFFFF3B5C.toInt())
         } else {
             intArrayOf(0xFF2ED3B7.toInt(), 0xFF4ADE80.toInt(), 0xFFF5C451.toInt(), 0xFFFF6B2C.toInt(), 0xFFFF3B5C.toInt())
         }
-        val grad = LinearGradient(left + 16f * scale, 0f, left + 16f * scale + barW, 0f, colors, null, Shader.TileMode.CLAMP)
+        val grad = LinearGradient(left + 17f * scale, 0f, left + 17f * scale + barW, 0f, colors, null, Shader.TileMode.CLAMP)
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = grad }
-        canvas.drawRoundRect(RectF(left + 16f * scale, top + 20f * scale, left + 16f * scale + barW, top + 20f * scale + barH), 6f * scale, 6f * scale, barPaint)
-        monoPaint.textSize = 16f * scale
-        monoPaint.color = Color.argb(225, 220, 232, 226)
-        monoPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(minLabel, left + 16f * scale, top + 52f * scale, monoPaint)
-        monoPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText(maxLabel, left + 16f * scale + barW, top + 52f * scale, monoPaint)
+        canvas.drawRoundRect(RectF(left + 17f * scale, top + 18f * scale, left + 17f * scale + barW, top + 18f * scale + barH), 6f * scale, 6f * scale, barPaint)
+        labelPaint.textSize = 20f * scale
+        labelPaint.color = Color.argb(240, 232, 240, 235)
+        labelPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(minLabel, left + 17f * scale, top + 56f * scale, labelPaint)
+        labelPaint.textAlign = Paint.Align.RIGHT
+        canvas.drawText(maxLabel, left + 17f * scale + barW, top + 56f * scale, labelPaint)
     }
 
     private fun drawSummaryCard(

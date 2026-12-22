@@ -59,9 +59,9 @@ class LocalTileEngine(
     private val inFlightKeys = mutableSetOf<String>()
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -87,8 +87,7 @@ class LocalTileEngine(
             ?: return false
         val network = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     fun getMemoryTile(sourceId: String, z: Int, x: Int, y: Int): Bitmap? {
@@ -588,6 +587,7 @@ class LocalTileEngine(
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "CairnAndroid/1.0 (local-gps-app)")
+            .header("Accept", "image/*,*/*;q=0.8")
             .build()
         repeat(2) { attempt ->
             try {

@@ -427,8 +427,17 @@
     <string name="planner_add_pt_btn">Add stop</string>
     <string name="planner_start_label">Start</string>
     <string name="planner_tap_hint">Tap map to add points (%1$d)</string>
-    <string name="planner_subtitle">Tap map to add stop • Long-press to avoid road</string>
+    <string name="planner_subtitle">Tap = stop • Tap pin = edit • Long-press = avoid road</string>
     <string name="planner_undo_btn">Undo</string>
+    <string name="planner_direct_btn">Straight line</string>
+    <string name="planner_direct_leg_cd">Toggle OSM trail or straight line</string>
+    <string name="planner_osm_gap_hint">Missing on OSM? Bridge with straight line</string>
+    <string name="planner_move_prev_cd">Move stop earlier</string>
+    <string name="planner_move_next_cd">Move stop later</string>
+    <string name="planner_delete_wp_cd">Delete stop</string>
+    <string name="planner_wp_start">Start</string>
+    <string name="planner_wp_end">Finish</string>
+    <string name="planner_wp_stop">Stop %1$d</string>
     <string name="planner_save_gpx_btn">Save GPX</string>
     <string name="planner_go_btn">Go</string>
     <string name="planner_default_title">Planned %1$s</string>
@@ -460,4 +469,6 @@
     <string name="nav_tts_reversed">Track direction reversed</string>
     <string name="nav_tts_follow_approach">Routing to track start</string>
     <string name="follow_badge_reversed">Reversed</string>
+    <string name="follow_badge_approach">Approach</string>
+    <string name="nav_tts_joined_track">You joined the track, follow the route</string>
 </resources>

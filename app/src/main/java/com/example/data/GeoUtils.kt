@@ -525,12 +525,22 @@ object GpxCodec {
                         "trk" -> inTrk = true
                         "trkseg" -> segIdx += 1
                         "trkpt" -> {
-                            inTrkPt = true
-                            curLat = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: 0.0
-                            curLon = parser.getAttributeValue(null, "lon")?.toDoubleOrNull() ?: 0.0
-                            curEle = 0.0
-                            curTime = System.currentTimeMillis() + syntheticTimeOffset
-                            syntheticTimeOffset += 3000L
+                            val latVal = parser.getAttributeValue(null, "lat")?.toDoubleOrNull()
+                            val lonVal = parser.getAttributeValue(null, "lon")?.toDoubleOrNull()
+                            val validCoord = latVal != null && lonVal != null &&
+                                latVal.isFinite() && lonVal.isFinite() &&
+                                latVal in -90.0..90.0 && lonVal in -180.0..180.0 &&
+                                !(kotlin.math.abs(latVal) < 1e-6 && kotlin.math.abs(lonVal) < 1e-6)
+                            if (validCoord) {
+                                inTrkPt = true
+                                curLat = latVal
+                                curLon = lonVal
+                                curEle = 0.0
+                                curTime = System.currentTimeMillis() + syntheticTimeOffset
+                                syntheticTimeOffset += 3000L
+                            } else {
+                                inTrkPt = false
+                            }
                         }
                     }
                 }
@@ -548,20 +558,22 @@ object GpxCodec {
                 }
                 XmlPullParser.END_TAG -> {
                     val tag = parser.name ?: ""
-                    if (tag == "trkpt" && inTrkPt) {
-                        points.add(
-                            TrackPointEntity(
-                                trackId = 0L,
-                                segmentIndex = segIdx.coerceAtLeast(0),
-                                lat = curLat,
-                                lon = curLon,
-                                ele = curEle,
-                                timeMs = curTime,
-                                speedMs = 0f,
-                                accuracyM = 5f
+                    if (tag == "trkpt") {
+                        if (inTrkPt) {
+                            points.add(
+                                TrackPointEntity(
+                                    trackId = 0L,
+                                    segmentIndex = segIdx.coerceAtLeast(0),
+                                    lat = curLat,
+                                    lon = curLon,
+                                    ele = curEle,
+                                    timeMs = curTime,
+                                    speedMs = 0f,
+                                    accuracyM = 5f
+                                )
                             )
-                        )
-                        inTrkPt = false
+                            inTrkPt = false
+                        }
                     } else if (tag == "trk") {
                         inTrk = false
                     }

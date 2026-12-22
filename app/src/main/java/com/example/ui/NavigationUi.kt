@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -10,18 +11,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -36,6 +43,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +76,9 @@ import com.example.ui.theme.AlpineOrange
 import com.example.ui.theme.GlacierTeal
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SignalRed
+import com.example.ui.theme.SlatePineCard
 import com.example.ui.theme.SlatePineElevated
+import com.example.ui.theme.SlatePineOutline
 import com.example.ui.theme.SummitGold
 import kotlin.math.roundToInt
 
@@ -177,10 +187,13 @@ fun NavigationHudBanner(
                         val avoidTag = if (route.avoidRoads && route.profile == ActivityProfile.BIKE) {
                             " • ${stringResource(R.string.nav_avoid_roads_short)}"
                         } else ""
+                        val approachTag = if (navState.isOnApproach) {
+                            " • ${stringResource(R.string.follow_badge_approach)}"
+                        } else ""
                         val revTag = if (route.isFollowTrack && route.isReversed) {
                             " • ${stringResource(R.string.follow_badge_reversed)}"
                         } else ""
-                        "${GeoUtils.formatDistance(navState.remainingDistanceM)} • ${etaMin} min$avoidTag$revTag"
+                        "${GeoUtils.formatDistance(navState.remainingDistanceM)} • ${etaMin} min$avoidTag$approachTag$revTag"
                     }
                     Text(
                         text = metaText,
@@ -646,6 +659,11 @@ private fun VoiceGlyph(
 @Composable
 fun RoutePlannerBar(
     navState: NavState,
+    onSelectWaypoint: (Int?) -> Unit,
+    onMoveWaypoint: (Int, Int) -> Unit,
+    onRemoveWaypoint: (Int) -> Unit,
+    onToggleLegDirect: (Int) -> Unit,
+    onToggleDirectMode: () -> Unit,
     onUndo: () -> Unit,
     onClearAvoids: () -> Unit,
     onSaveGpx: () -> Unit,
@@ -654,31 +672,36 @@ fun RoutePlannerBar(
     modifier: Modifier = Modifier
 ) {
     val planned = navState.plannedRoute
+    val wps = navState.plannerWaypoints
+    val selIdx = navState.selectedPlannerIndex?.takeIf { it in wps.indices }
+    val amberDirect = Color(0xFFFFB020)
+    val plannerViolet = Color(0xFFA78BFA)
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = SlatePineElevated.copy(alpha = 0.96f),
-        border = BorderStroke(1.5.dp, Color(0xFFA78BFA)),
+        border = BorderStroke(1.5.dp, plannerViolet),
         modifier = modifier
             .fillMaxWidth()
             .testTag("route_planner_bar")
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (navState.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color(0xFFA78BFA), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = plannerViolet, strokeWidth = 2.dp)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     val title = if (planned != null) {
                         val etaMin = (planned.totalDurationSec / 60.0).roundToInt().coerceAtLeast(1)
-                        "${GeoUtils.formatDistance(planned.totalDistanceM)} • ${etaMin} min (${navState.plannerWaypoints.size} pt)"
+                        "${GeoUtils.formatDistance(planned.totalDistanceM)} • ${etaMin} min (${wps.size} pt)"
                     } else {
-                        stringResource(R.string.planner_tap_hint, navState.plannerWaypoints.size)
+                        stringResource(R.string.planner_tap_hint, wps.size)
                     }
                     Text(
                         text = title,
@@ -701,14 +724,230 @@ fun RoutePlannerBar(
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close), modifier = Modifier.size(18.dp))
                 }
             }
+
+            if (wps.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    itemsIndexed(wps, key = { idx, wp -> "${idx}_${wp.lat}_${wp.lon}" }) { idx, wp ->
+                        val isSelected = idx == selIdx
+                        val chipColor = when {
+                            idx == 0 -> GlacierTeal
+                            idx == wps.lastIndex && wps.size >= 2 -> AlpineOrange
+                            else -> plannerViolet
+                        }
+                        val shortBadge = when {
+                            idx == 0 -> "S"
+                            idx == wps.lastIndex && wps.size >= 2 -> "F"
+                            else -> idx.toString()
+                        }
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectWaypoint(idx) }
+                                .testTag("planner_wp_chip_$idx")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isSelected) chipColor.copy(alpha = 0.28f) else chipColor.copy(alpha = 0.14f),
+                                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Color.White else chipColor.copy(alpha = 0.55f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = shortBadge,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = chipColor
+                                    )
+                                    if (wp.label.isNotBlank()) {
+                                        Text(
+                                            text = wp.label.take(10),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (idx < wps.lastIndex) {
+                            val isDirect = wp.directToNext
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onToggleLegDirect(idx) }
+                                    .testTag("planner_leg_toggle_$idx")
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (isDirect) amberDirect.copy(alpha = 0.22f) else Color.Transparent,
+                                    border = if (isDirect) BorderStroke(1.dp, amberDirect.copy(alpha = 0.75f)) else null
+                                ) {
+                                    Text(
+                                        text = if (isDirect) "┄" else "→",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDirect) amberDirect else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = selIdx != null) {
+                val activeIdx = selIdx ?: 0
+                val activeWp = wps.getOrNull(activeIdx)
+                if (activeWp != null) {
+                    val wpTitle = when {
+                        activeIdx == 0 -> stringResource(R.string.planner_wp_start)
+                        activeIdx == wps.lastIndex && wps.size >= 2 -> stringResource(R.string.planner_wp_end)
+                        else -> stringResource(R.string.planner_wp_stop, activeIdx)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SlatePineCard,
+                        border = BorderStroke(1.dp, SlatePineOutline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = wpTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { onMoveWaypoint(activeIdx, -1) },
+                                enabled = activeIdx > 0,
+                                modifier = Modifier.testTag("planner_move_prev_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.planner_move_prev_cd),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onMoveWaypoint(activeIdx, +1) },
+                                enabled = activeIdx < wps.lastIndex,
+                                modifier = Modifier.testTag("planner_move_next_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = stringResource(R.string.planner_move_next_cd),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (activeIdx < wps.lastIndex) {
+                                IconButton(
+                                    onClick = { onToggleLegDirect(activeIdx) },
+                                    modifier = Modifier.testTag("planner_selected_direct_button")
+                                ) {
+                                    Text(
+                                        text = "┄",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (activeWp.directToNext) amberDirect else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onRemoveWaypoint(activeIdx) },
+                                modifier = Modifier.testTag("planner_delete_wp_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription = stringResource(R.string.planner_delete_wp_cd),
+                                    tint = SignalRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (navState.lastPlannerRouteFailed && wps.size >= 2 && !wps[wps.lastIndex - 1].directToNext) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = amberDirect.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, amberDirect.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleLegDirect(wps.lastIndex - 1) }
+                        .testTag("planner_osm_gap_bridge_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.planner_osm_gap_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = amberDirect,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleDirectMode() }
+                        .testTag("planner_direct_mode_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (navState.plannerDirectMode) amberDirect.copy(alpha = 0.22f) else SlatePineCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (navState.plannerDirectMode) amberDirect else SlatePineOutline
+                        )
+                    ) {
+                        Text(
+                            text = "┄ ${stringResource(R.string.planner_direct_btn)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (navState.plannerDirectMode) amberDirect else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 TextButton(
                     onClick = onUndo,
-                    enabled = navState.plannerWaypoints.isNotEmpty(),
+                    enabled = wps.isNotEmpty(),
                     modifier = Modifier.testTag("planner_undo_button")
                 ) {
                     Text(stringResource(R.string.planner_undo_btn), maxLines = 1)
@@ -730,6 +969,7 @@ fun RoutePlannerBar(
                     shape = RoundedCornerShape(10.dp),
                     color = if (planned != null) NavBlue else SlatePineElevated,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = planned != null) { onNavigate() }
                         .testTag("planner_go_button")
@@ -884,7 +1124,13 @@ fun FollowTrackDialog(
                         bestIdx = i
                     }
                 }
-                val remNearest = (total - cum[bestIdx]).coerceAtLeast(0.0)
+                val isClosedLoop = ordered.size >= 4 &&
+                    total >= 500.0 &&
+                    GeoUtils.haversineMeters(
+                        ordered.first().lat, ordered.first().lon,
+                        ordered.last().lat, ordered.last().lon
+                    ) <= 250.0
+                val remNearest = if (isClosedLoop) total else (total - cum[bestIdx]).coerceAtLeast(0.0)
                 FollowTrackMetrics(total, distStart, bestDist, remNearest)
             } else {
                 FollowTrackMetrics(total, null, null, total)

@@ -427,8 +427,17 @@
     <string name="planner_add_pt_btn">Aggiungi tappa</string>
     <string name="planner_start_label">Partenza</string>
     <string name="planner_tap_hint">Tocca mappa per tappe (%1$d)</string>
-    <string name="planner_subtitle">Tocca per tappe • Premi a lungo per evitare strada</string>
+    <string name="planner_subtitle">Tocca = tappa • Tocca pin = modifica • Premi a lungo = evita</string>
     <string name="planner_undo_btn">Annulla</string>
+    <string name="planner_direct_btn">Linea d’aria</string>
+    <string name="planner_direct_leg_cd">Alterna sentiero OSM o linea d’aria</string>
+    <string name="planner_osm_gap_hint">Tratto assente su OSM? Unisci in linea d’aria</string>
+    <string name="planner_move_prev_cd">Anticipa tappa</string>
+    <string name="planner_move_next_cd">Posticipa tappa</string>
+    <string name="planner_delete_wp_cd">Elimina tappa</string>
+    <string name="planner_wp_start">Partenza</string>
+    <string name="planner_wp_end">Arrivo</string>
+    <string name="planner_wp_stop">Tappa %1$d</string>
     <string name="planner_save_gpx_btn">Salva GPX</string>
     <string name="planner_go_btn">Naviga</string>
     <string name="planner_default_title">Pianificato %1$s</string>
@@ -460,4 +469,6 @@
     <string name="nav_tts_reversed">Senso di marcia invertito</string>
     <string name="nav_tts_follow_approach">Percorso verso la traccia avviato</string>
     <string name="follow_badge_reversed">Invertita</string>
+    <string name="follow_badge_approach">Trasferimento</string>
+    <string name="nav_tts_joined_track">Sei sulla traccia, segui il percorso</string>
 </resources>

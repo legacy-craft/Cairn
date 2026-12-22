@@ -72,6 +72,58 @@ import kotlin.math.sin
  */
 object Map3DCamera {
     const val MAX_POV_TILT_DEG = 46f
+    const val MIN_CLIP_W = 0.14f
+
+    data class HomogeneousPoint(val x: Float, val y: Float, val w: Float) {
+        val isInFront: Boolean get() = w > MIN_CLIP_W
+        fun toScreen(): Pair<Float, Float> = (x / w) to (y / w)
+    }
+
+    fun projectHomogeneous(matValues: FloatArray, x: Float, y: Float): HomogeneousPoint {
+        val ox = matValues[Matrix.MSCALE_X] * x + matValues[Matrix.MSKEW_X] * y + matValues[Matrix.MTRANS_X]
+        val oy = matValues[Matrix.MSKEW_Y] * x + matValues[Matrix.MSCALE_Y] * y + matValues[Matrix.MTRANS_Y]
+        val ow = matValues[Matrix.MPERSP_0] * x + matValues[Matrix.MPERSP_1] * y + matValues[Matrix.MPERSP_2]
+        return HomogeneousPoint(ox, oy, ow)
+    }
+
+    /**
+     * Clips a segment in homogeneous coordinates against the camera near plane (w = minW)
+     * BEFORE perspective divide so points behind the camera never flip across w = 0.
+     */
+    fun clipSegmentByW(
+        a: HomogeneousPoint,
+        b: HomogeneousPoint,
+        minW: Float = MIN_CLIP_W
+    ): Pair<Pair<Float, Float>, Pair<Float, Float>>? {
+        val aIn = a.w > minW
+        val bIn = b.w > minW
+        if (!aIn && !bIn) return null
+        val ax: Float
+        val ay: Float
+        val aw: Float
+        val bx: Float
+        val by: Float
+        val bw: Float
+        if (aIn && bIn) {
+            ax = a.x; ay = a.y; aw = a.w
+            bx = b.x; by = b.y; bw = b.w
+        } else if (aIn) {
+            val denom = (b.w - a.w).let { if (abs(it) < 1e-6f) 1e-6f else it }
+            val t = ((minW - a.w) / denom).coerceIn(0f, 1f)
+            ax = a.x; ay = a.y; aw = a.w
+            bx = a.x + (b.x - a.x) * t
+            by = a.y + (b.y - a.y) * t
+            bw = minW
+        } else {
+            val denom = (b.w - a.w).let { if (abs(it) < 1e-6f) 1e-6f else it }
+            val t = ((minW - a.w) / denom).coerceIn(0f, 1f)
+            ax = a.x + (b.x - a.x) * t
+            ay = a.y + (b.y - a.y) * t
+            aw = minW
+            bx = b.x; by = b.y; bw = b.w
+        }
+        return (ax / aw to ay / aw) to (bx / bw to by / bw)
+    }
 
     fun buildPerspectiveMatrix(
         pivotX: Float,
@@ -132,13 +184,17 @@ fun TileMapCanvas(
     trackPoints: List<TrackPointEntity> = emptyList(),
     ghostTracks: List<List<TrackPointEntity>> = emptyList(),
     navRoutePoints: List<com.example.nav.NavRoutePoint> = emptyList(),
+    navFollowTrackStartIndex: Int = 0,
     plannedRoutePoints: List<com.example.nav.NavRoutePoint> = emptyList(),
+    plannedDirectRanges: List<IntRange> = emptyList(),
     plannerWaypoints: List<com.example.nav.PlannerWaypoint> = emptyList(),
+    selectedPlannerIndex: Int? = null,
     avoidPoints: List<com.example.nav.NavRoutePoint> = emptyList(),
     fieldNotes: List<TrackNoteEntity> = emptyList(),
     viewpoints: List<ViewpointEntity> = emptyList(),
     measuredPoint: MeasuredPoint? = null,
     onMapTap: ((lat: Double, lon: Double) -> Unit)? = null,
+    onPlannerWaypointClick: ((Int) -> Unit)? = null,
     onAvoidPointClick: ((Int) -> Unit)? = null,
     onMapLongPress: ((lat: Double, lon: Double) -> Unit)? = null,
     onViewpointClick: ((ViewpointEntity) -> Unit)? = null,
@@ -217,9 +273,11 @@ fun TileMapCanvas(
     val curRot by rememberUpdatedState(smoothRotation)
     val curTilt by rememberUpdatedState(smoothTilt)
     val curViewpoints by rememberUpdatedState(viewpoints)
+    val curPlannerWaypoints by rememberUpdatedState(plannerWaypoints)
     val curAvoidPoints by rememberUpdatedState(avoidPoints)
     val curOnCameraChange by rememberUpdatedState(onCameraChange)
     val curOnMapTap by rememberUpdatedState(onMapTap)
+    val curOnPlannerWaypointClick by rememberUpdatedState(onPlannerWaypointClick)
     val curOnAvoidPointClick by rememberUpdatedState(onAvoidPointClick)
     val curOnLongPress by rememberUpdatedState(onMapLongPress)
     val curOnViewpointClick by rememberUpdatedState(onViewpointClick)
@@ -278,7 +336,8 @@ fun TileMapCanvas(
         val topWorldPx = (cWy * worldPx).toFloat() - pivotY
 
         val (wx, wy) = GeoUtils.latLonToWorldNormalized(lat, lon)
-        val pt = floatArrayOf((wx * worldPx).toFloat() - leftWorldPx, (wy * worldPx).toFloat() - topWorldPx)
+        val sx = (wx * worldPx).toFloat() - leftWorldPx
+        val sy = (wy * worldPx).toFloat() - topWorldPx
         if (abs(curRot) > 0.3f || abs(curTilt) > 0.3f) {
             val mat = Map3DCamera.buildPerspectiveMatrix(
                 pivotX = pivotX,
@@ -289,15 +348,18 @@ fun TileMapCanvas(
                 viewH = h,
                 zoomBoost = 1f + 0.14f * tiltFrac
             )
-            mat.mapPoints(pt)
+            val matValues = FloatArray(9).also { mat.getValues(it) }
+            val hPt = Map3DCamera.projectHomogeneous(matValues, sx, sy)
+            if (!hPt.isInFront) return null
+            return Offset(hPt.x / hPt.w, hPt.y / hPt.w)
         }
-        return Offset(pt[0], pt[1])
+        return Offset(sx, sy)
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SlatePineBg)
+            .background(Color(0xFF121C18))
             .onSizeChanged { canvasSize = it }
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -317,6 +379,25 @@ fun TileMapCanvas(
                             }
                             if (bestAvoidIdx >= 0) {
                                 avoidClick(bestAvoidIdx)
+                                return@detectTapGestures
+                            }
+                        }
+
+                        val wpClick = curOnPlannerWaypointClick
+                        if (wpClick != null && curPlannerWaypoints.isNotEmpty()) {
+                            var bestWpIdx = -1
+                            var bestWpDist = hitRadiusPx
+                            for (idx in curPlannerWaypoints.indices) {
+                                val wp = curPlannerWaypoints[idx]
+                                val sp = latLonToScreenApprox(wp.lat, wp.lon) ?: continue
+                                val d = hypot(tapOffset.x - sp.x, tapOffset.y - sp.y)
+                                if (d <= bestWpDist) {
+                                    bestWpDist = d
+                                    bestWpIdx = idx
+                                }
+                            }
+                            if (bestWpIdx >= 0) {
+                                wpClick(bestWpIdx)
                                 return@detectTapGestures
                             }
                         }
@@ -422,7 +503,7 @@ fun TileMapCanvas(
                 viewH = size.height,
                 zoomBoost = 1f + 0.14f * tiltFrac
             )
-            val ptBuf = FloatArray(2)
+            val perspValues = FloatArray(9).also { perspMatrix.getValues(it) }
 
             fun worldScreen(lat: Double, lon: Double): Offset {
                 val (wx, wy) = GeoUtils.latLonToWorldNormalized(lat, lon)
@@ -432,22 +513,33 @@ fun TileMapCanvas(
                 )
             }
 
-            fun projectedScreen(lat: Double, lon: Double): Offset {
+            fun projectedHomogeneous(lat: Double, lon: Double): Map3DCamera.HomogeneousPoint {
                 val w = worldScreen(lat, lon)
-                ptBuf[0] = w.x
-                ptBuf[1] = w.y
-                perspMatrix.mapPoints(ptBuf)
-                return Offset(ptBuf[0], ptBuf[1])
+                return if (isTransformed) {
+                    Map3DCamera.projectHomogeneous(perspValues, w.x, w.y)
+                } else {
+                    Map3DCamera.HomogeneousPoint(w.x, w.y, 1f)
+                }
             }
 
-            val hasOverlay = overlaySource != null && overlaySource.id != baseSource?.id
+            fun projectedScreenOrNull(lat: Double, lon: Double): Offset? {
+                val h = projectedHomogeneous(lat, lon)
+                if (!h.isInFront) return null
+                return Offset(h.x / h.w, h.y / h.w)
+            }
+
+            fun projectedScreen(lat: Double, lon: Double): Offset {
+                val h = projectedHomogeneous(lat, lon)
+                val safeW = if (h.w > Map3DCamera.MIN_CLIP_W) h.w else Map3DCamera.MIN_CLIP_W
+                return Offset(h.x / safeW, h.y / safeW)
+            }
 
             // 1. BASE raster layer in 2D or tilted 3D perspective
             drawIntoCanvas { canvas ->
                 val nc = canvas.nativeCanvas
                 nc.save()
                 if (isTransformed) nc.concat(perspMatrix)
-                drawCartographicGrid(leftWorldPx, topWorldPx, tileSizePx, drawRadius)
+                drawCartographicGridNative(nc, size.width, size.height, leftWorldPx, topWorldPx, tileSizePx, drawRadius)
                 if (baseSource != null) {
                     basePaint.alpha = 255
                     drawRasterLayerNative(
@@ -459,7 +551,7 @@ fun TileMapCanvas(
             }
 
             // 2. OVERLAY raster layer: single-pass alpha composite to prevent tile-edge seam flicker
-            if (hasOverlay && overlaySource != null && overlayOpacity > 0.005f) {
+            if (overlaySource != null && overlaySource.id != baseSource?.id && overlayOpacity > 0.005f) {
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     val alphaVal = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
@@ -490,6 +582,28 @@ fun TileMapCanvas(
                 )
             }
 
+            fun buildClippedPath(pts: List<Pair<Double, Double>>): Path {
+                val path = Path()
+                if (pts.size < 2) return path
+                var prevH = projectedHomogeneous(pts[0].first, pts[0].second)
+                var hasOpen = false
+                for (i in 1 until pts.size) {
+                    val curH = projectedHomogeneous(pts[i].first, pts[i].second)
+                    val seg = Map3DCamera.clipSegmentByW(prevH, curH)
+                    if (seg != null) {
+                        if (!hasOpen || !prevH.isInFront) {
+                            path.moveTo(seg.first.first, seg.first.second)
+                        }
+                        path.lineTo(seg.second.first, seg.second.second)
+                        hasOpen = curH.isInFront
+                    } else {
+                        hasOpen = false
+                    }
+                    prevH = curH
+                }
+                return path
+            }
+
             // 3. Projected Ghost tracks, 3D-elevated active route, notes, viewpoints, peak pin & GPS chevron
             if (ghostTracks.isNotEmpty()) {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f))
@@ -497,13 +611,7 @@ fun TileMapCanvas(
                     if (ghost.size < 2) continue
                     for ((_, seg) in ghost.groupBy { it.segmentIndex }) {
                         if (seg.size < 2) continue
-                        val path = Path()
-                        val f = projectedScreen(seg.first().lat, seg.first().lon)
-                        path.moveTo(f.x, f.y)
-                        for (i in 1 until seg.size) {
-                            val p = projectedScreen(seg[i].lat, seg[i].lon)
-                            path.lineTo(p.x, p.y)
-                        }
+                        val path = buildClippedPath(seg.map { it.lat to it.lon })
                         drawPath(
                             path = path,
                             color = Color(0x992ED3B7),
@@ -514,48 +622,157 @@ fun TileMapCanvas(
             }
 
             if (plannedRoutePoints.size >= 2) {
-                val planPath = Path()
-                val firstPl = projectedScreen(plannedRoutePoints.first().lat, plannedRoutePoints.first().lon)
-                planPath.moveTo(firstPl.x, firstPl.y)
-                for (i in 1 until plannedRoutePoints.size) {
-                    val p = projectedScreen(plannedRoutePoints[i].lat, plannedRoutePoints[i].lon)
-                    planPath.lineTo(p.x, p.y)
+                val sortedDirect = plannedDirectRanges
+                    .mapNotNull { r ->
+                        val a = r.first.coerceIn(0, plannedRoutePoints.lastIndex)
+                        val b = r.last.coerceIn(0, plannedRoutePoints.lastIndex)
+                        if (b > a) a..b else null
+                    }
+                    .sortedBy { it.first }
+                if (sortedDirect.isEmpty()) {
+                    val planPath = buildClippedPath(plannedRoutePoints.map { it.lat to it.lon })
+                    drawPath(
+                        path = planPath,
+                        color = Color(0xCC061621),
+                        style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = planPath,
+                        color = Color(0xFFA78BFA),
+                        style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                } else {
+                    val directDash = PathEffect.dashPathEffect(floatArrayOf(18f, 12f))
+                    var cursor = 0
+                    for (r in sortedDirect) {
+                        if (r.first > cursor) {
+                            val osmPath = buildClippedPath(
+                                plannedRoutePoints.subList(cursor, r.first + 1).map { it.lat to it.lon }
+                            )
+                            drawPath(
+                                path = osmPath,
+                                color = Color(0xCC061621),
+                                style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = osmPath,
+                                color = Color(0xFFA78BFA),
+                                style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
+                        val directPath = buildClippedPath(
+                            plannedRoutePoints.subList(r.first, r.last + 1).map { it.lat to it.lon }
+                        )
+                        drawPath(
+                            path = directPath,
+                            color = Color(0xCC061621),
+                            style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = directDash)
+                        )
+                        drawPath(
+                            path = directPath,
+                            color = Color(0xFFFFB020),
+                            style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = directDash)
+                        )
+                        cursor = maxOf(cursor, r.last)
+                    }
+                    if (plannedRoutePoints.lastIndex > cursor) {
+                        val tailOsmPath = buildClippedPath(
+                            plannedRoutePoints.subList(cursor, plannedRoutePoints.size).map { it.lat to it.lon }
+                        )
+                        drawPath(
+                            path = tailOsmPath,
+                            color = Color(0xCC061621),
+                            style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        drawPath(
+                            path = tailOsmPath,
+                            color = Color(0xFFA78BFA),
+                            style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
                 }
-                drawPath(
-                    path = planPath,
-                    color = Color(0xCC061621),
-                    style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = planPath,
-                    color = Color(0xFFA78BFA),
-                    style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+            } else if (plannerWaypoints.size >= 2) {
+                val previewDash = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))
+                for (i in 0 until plannerWaypoints.lastIndex) {
+                    if (plannerWaypoints[i].directToNext) {
+                        val segPath = buildClippedPath(
+                            listOf(
+                                plannerWaypoints[i].lat to plannerWaypoints[i].lon,
+                                plannerWaypoints[i + 1].lat to plannerWaypoints[i + 1].lon
+                            )
+                        )
+                        drawPath(
+                            path = segPath,
+                            color = Color(0xAAFFB020),
+                            style = Stroke(width = 6f, cap = StrokeCap.Round, pathEffect = previewDash)
+                        )
+                    }
+                }
             }
 
             if (navRoutePoints.size >= 2) {
-                val navPath = Path()
-                val firstNav = projectedScreen(navRoutePoints.first().lat, navRoutePoints.first().lon)
-                navPath.moveTo(firstNav.x, firstNav.y)
-                for (i in 1 until navRoutePoints.size) {
-                    val p = projectedScreen(navRoutePoints[i].lat, navRoutePoints[i].lon)
-                    navPath.lineTo(p.x, p.y)
+                val splitIdx = navFollowTrackStartIndex.coerceIn(0, navRoutePoints.lastIndex)
+                val hasDistinctApproach = splitIdx > 0 && splitIdx < navRoutePoints.lastIndex
+
+                if (hasDistinctApproach) {
+                    // Draw approach transfer leg as dashed teal line leading into the GPX route
+                    val approachPath = buildClippedPath(
+                        navRoutePoints.subList(0, splitIdx + 1).map { it.lat to it.lon }
+                    )
+                    val approachDash = PathEffect.dashPathEffect(floatArrayOf(16f, 12f))
+                    drawPath(
+                        path = approachPath,
+                        color = Color(0xCC061621),
+                        style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = approachDash)
+                    )
+                    drawPath(
+                        path = approachPath,
+                        color = GlacierTeal,
+                        style = Stroke(width = 8f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = approachDash)
+                    )
+
+                    // Draw actual GPX follow-track leg solid and bold
+                    val trackPath = buildClippedPath(
+                        navRoutePoints.subList(splitIdx, navRoutePoints.size).map { it.lat to it.lon }
+                    )
+                    drawPath(
+                        path = trackPath,
+                        color = Color(0xCC061621),
+                        style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = trackPath,
+                        color = Color(0xFF38BDF8),
+                        style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+
+                    // Junction marker dot where approach connects to GPX track
+                    projectedScreenOrNull(navRoutePoints[splitIdx].lat, navRoutePoints[splitIdx].lon)?.let { joinPt ->
+                        drawCircle(color = Color(0x552ED3B7), radius = 22f, center = joinPt)
+                        drawCircle(color = Color(0xFF061621), radius = 12f, center = joinPt)
+                        drawCircle(color = Color.White, radius = 9.5f, center = joinPt)
+                        drawCircle(color = GlacierTeal, radius = 6f, center = joinPt)
+                    }
+                } else {
+                    val navPath = buildClippedPath(navRoutePoints.map { it.lat to it.lon })
+                    drawPath(
+                        path = navPath,
+                        color = Color(0xCC061621),
+                        style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = navPath,
+                        color = Color(0xFF38BDF8),
+                        style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                 }
-                drawPath(
-                    path = navPath,
-                    color = Color(0xCC061621),
-                    style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                drawPath(
-                    path = navPath,
-                    color = Color(0xFF38BDF8),
-                    style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-                val destPt = projectedScreen(navRoutePoints.last().lat, navRoutePoints.last().lon)
-                drawCircle(color = Color(0x4438BDF8), radius = 26f, center = destPt)
-                drawCircle(color = Color(0xFF061621), radius = 14f, center = destPt)
-                drawCircle(color = Color.White, radius = 11.5f, center = destPt)
-                drawCircle(color = Color(0xFF38BDF8), radius = 7.5f, center = destPt)
+
+                projectedScreenOrNull(navRoutePoints.last().lat, navRoutePoints.last().lon)?.let { destPt ->
+                    drawCircle(color = Color(0x4438BDF8), radius = 26f, center = destPt)
+                    drawCircle(color = Color(0xFF061621), radius = 14f, center = destPt)
+                    drawCircle(color = Color.White, radius = 11.5f, center = destPt)
+                    drawCircle(color = Color(0xFF38BDF8), radius = 7.5f, center = destPt)
+                }
             }
 
             // Planner waypoint pins (Start green, intermediates numbered purple/blue, End orange)
@@ -567,6 +784,10 @@ fun TileMapCanvas(
                         idx == 0 -> GlacierTeal
                         idx == plannerWaypoints.lastIndex && plannerWaypoints.size >= 2 -> AlpineOrange
                         else -> Color(0xFFA78BFA)
+                    }
+                    if (idx == selectedPlannerIndex) {
+                        drawCircle(color = Color(0x55D8B4FE), radius = 24f, center = sp)
+                        drawCircle(color = Color.White, radius = 17.5f, center = sp)
                     }
                     drawCircle(color = Color(0xFF0B110E), radius = 15f, center = sp)
                     drawCircle(color = pinColor, radius = 12f, center = sp)
@@ -615,27 +836,69 @@ fun TileMapCanvas(
                     return Offset(base.x, base.y - lift)
                 }
 
+                fun elevatedPathForSegment(seg: List<TrackPointEntity>): Path {
+                    val path = Path()
+                    if (seg.size < 2) return path
+                    var prevH = projectedHomogeneous(seg[0].lat, seg[0].lon)
+                    var prevLift = (((seg[0].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
+                    var hasOpen = false
+                    for (i in 1 until seg.size) {
+                        val curH = projectedHomogeneous(seg[i].lat, seg[i].lon)
+                        val curLift = (((seg[i].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
+                        val clipped = Map3DCamera.clipSegmentByW(prevH, curH)
+                        if (clipped != null) {
+                            val sx0 = clipped.first.first
+                            val sy0 = clipped.first.second - prevLift
+                            val sx1 = clipped.second.first
+                            val sy1 = clipped.second.second - curLift
+                            if (!hasOpen || !prevH.isInFront) {
+                                path.moveTo(sx0, sy0)
+                            }
+                            path.lineTo(sx1, sy1)
+                            hasOpen = curH.isInFront
+                        } else {
+                            hasOpen = false
+                        }
+                        prevH = curH
+                        prevLift = curLift
+                    }
+                    return path
+                }
+
                 if (tiltFrac > 0.1f) {
                     val shadowPath = Path()
+                    var prevH: Map3DCamera.HomogeneousPoint? = null
                     var lastSeg = -1
+                    var hasOpen = false
                     for (i in trackPoints.indices) {
                         val pt = trackPoints[i]
-                        val g = projectedScreen(pt.lat, pt.lon)
-                        if (pt.segmentIndex != lastSeg) {
-                            shadowPath.moveTo(g.x, g.y)
+                        val curH = projectedHomogeneous(pt.lat, pt.lon)
+                        if (pt.segmentIndex != lastSeg || prevH == null) {
                             lastSeg = pt.segmentIndex
+                            hasOpen = false
                         } else {
-                            shadowPath.lineTo(g.x, g.y)
+                            val seg = Map3DCamera.clipSegmentByW(prevH, curH)
+                            if (seg != null) {
+                                if (!hasOpen || !prevH.isInFront) {
+                                    shadowPath.moveTo(seg.first.first, seg.first.second)
+                                }
+                                shadowPath.lineTo(seg.second.first, seg.second.second)
+                                hasOpen = curH.isInFront
+                            } else {
+                                hasOpen = false
+                            }
                         }
-                        val e = elevatedScreen(pt)
-                        if (i % 2 == 0) {
+                        if (i % 2 == 0 && curH.isInFront) {
+                            val g = Offset(curH.x / curH.w, curH.y / curH.w)
+                            val lift = (((pt.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
                             drawLine(
                                 color = AlpineOrange.copy(alpha = 0.24f * tiltFrac),
                                 start = g,
-                                end = e,
+                                end = Offset(g.x, g.y - lift),
                                 strokeWidth = 2.5f
                             )
                         }
+                        prevH = curH
                     }
                     drawPath(
                         path = shadowPath,
@@ -647,13 +910,7 @@ fun TileMapCanvas(
                 val grouped = trackPoints.groupBy { it.segmentIndex }
                 for ((_, seg) in grouped) {
                     if (seg.size < 2) continue
-                    val casing = Path()
-                    val first = elevatedScreen(seg.first())
-                    casing.moveTo(first.x, first.y)
-                    for (i in 1 until seg.size) {
-                        val pt = elevatedScreen(seg[i])
-                        casing.lineTo(pt.x, pt.y)
-                    }
+                    val casing = elevatedPathForSegment(seg)
                     drawPath(
                         path = casing,
                         color = Color(0xCC0A110E),
@@ -664,13 +921,7 @@ fun TileMapCanvas(
                 if (routeColorMode == RouteColorMode.SOLID) {
                     for ((_, seg) in grouped) {
                         if (seg.size < 2) continue
-                        val path = Path()
-                        val first = elevatedScreen(seg.first())
-                        path.moveTo(first.x, first.y)
-                        for (i in 1 until seg.size) {
-                            val pt = elevatedScreen(seg[i])
-                            path.lineTo(pt.x, pt.y)
-                        }
+                        val path = elevatedPathForSegment(seg)
                         drawPath(
                             path = path,
                             color = AlpineOrange,
@@ -682,11 +933,16 @@ fun TileMapCanvas(
                         val a = trackPoints[i - 1]
                         val b = trackPoints[i]
                         if (a.segmentIndex != b.segmentIndex) continue
+                        val aH = projectedHomogeneous(a.lat, a.lon)
+                        val bH = projectedHomogeneous(b.lat, b.lon)
+                        val clipped = Map3DCamera.clipSegmentByW(aH, bH) ?: continue
+                        val liftA = (((a.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
+                        val liftB = (((b.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
                         val color = Color(GeoUtils.metricColorArgb(metricData.values[i], routeColorMode))
                         drawLine(
                             color = color,
-                            start = elevatedScreen(a),
-                            end = elevatedScreen(b),
+                            start = Offset(clipped.first.first, clipped.first.second - liftA),
+                            end = Offset(clipped.second.first, clipped.second.second - liftB),
                             strokeWidth = 6.5f,
                             cap = StrokeCap.Round
                         )
@@ -851,22 +1107,28 @@ fun viewpointColor(cat: ViewpointCategory): Color = when (cat) {
     ViewpointCategory.PARKING -> Color(0xFFA78BFA)
 }
 
-private fun DrawScope.drawCartographicGrid(
+private fun drawCartographicGridNative(
+    nc: android.graphics.Canvas,
+    viewW: Float,
+    viewH: Float,
     leftWorldPx: Float,
     topWorldPx: Float,
     tileSizePx: Float,
     pad: Float
 ) {
-    val startX = -(leftWorldPx % tileSizePx) - pad * 0.35f
-    val startY = -(topWorldPx % tileSizePx) - pad * 0.35f
-    var x = startX
-    while (x < size.width + pad * 0.35f) {
-        drawLine(SlatePineOutlineSubtle, Offset(x, -pad * 0.35f), Offset(x, size.height + pad * 0.35f), strokeWidth = 1f)
+    val gridPaint = Paint().apply {
+        color = android.graphics.Color.parseColor("#24352F")
+        strokeWidth = 1.5f
+    }
+    val extra = pad * 0.35f
+    var x = -(leftWorldPx % tileSizePx) - extra
+    while (x < viewW + extra) {
+        nc.drawLine(x, -extra, x, viewH + extra, gridPaint)
         x += tileSizePx
     }
-    var y = startY
-    while (y < size.height + pad * 0.35f) {
-        drawLine(SlatePineOutlineSubtle, Offset(-pad * 0.35f, y), Offset(size.width + pad * 0.35f, y), strokeWidth = 1f)
+    var y = -(topWorldPx % tileSizePx) - extra
+    while (y < viewH + extra) {
+        nc.drawLine(-extra, y, viewW + extra, y, gridPaint)
         y += tileSizePx
     }
 }

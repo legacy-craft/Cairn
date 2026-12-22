@@ -427,8 +427,17 @@
     <string name="planner_add_pt_btn">Étape</string>
     <string name="planner_start_label">Départ</string>
     <string name="planner_tap_hint">Touchez la carte (%1$d)</string>
-    <string name="planner_subtitle">Touchez = étape • Appui long = éviter route</string>
+    <string name="planner_subtitle">Touchez = étape • Pin = modifier • Appui long = éviter</string>
     <string name="planner_undo_btn">Annuler</string>
+    <string name="planner_direct_btn">Ligne droite</string>
+    <string name="planner_direct_leg_cd">Alterner sentier OSM ou ligne droite</string>
+    <string name="planner_osm_gap_hint">Absent sur OSM ? Relier en ligne droite</string>
+    <string name="planner_move_prev_cd">Avancer l’étape</string>
+    <string name="planner_move_next_cd">Reculer l’étape</string>
+    <string name="planner_delete_wp_cd">Supprimer l’étape</string>
+    <string name="planner_wp_start">Départ</string>
+    <string name="planner_wp_end">Arrivée</string>
+    <string name="planner_wp_stop">Étape %1$d</string>
     <string name="planner_save_gpx_btn">Sauver GPX</string>
     <string name="planner_go_btn">Aller</string>
     <string name="planner_default_title">Planifié %1$s</string>
@@ -460,4 +469,6 @@
     <string name="nav_tts_reversed">Sens de parcours inversé</string>
     <string name="nav_tts_follow_approach">Itinéraire vers la trace démarré</string>
     <string name="follow_badge_reversed">Inversée</string>
+    <string name="follow_badge_approach">Approche</string>
+    <string name="nav_tts_joined_track">Vous êtes sur la trace, suivez le parcours</string>
 </resources>

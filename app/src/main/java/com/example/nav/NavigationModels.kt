@@ -42,13 +42,15 @@ data class NavRoute(
     val provider: String,
     val isFollowTrack: Boolean = false,
     val isReversed: Boolean = false,
-    val followTrackStartIndex: Int = 0
+    val followTrackStartIndex: Int = 0,
+    val directPointRanges: List<IntRange> = emptyList()
 )
 
 data class PlannerWaypoint(
     val lat: Double,
     val lon: Double,
-    val label: String = ""
+    val label: String = "",
+    val directToNext: Boolean = false
 )
 
 data class PlaceSearchResult(
@@ -68,12 +70,16 @@ data class NavState(
     val remainingDistanceM: Double = 0.0,
     val remainingDurationSec: Double = 0.0,
     val isOffRoute: Boolean = false,
+    val isOnApproach: Boolean = false,
     val hasArrived: Boolean = false,
     val voiceEnabled: Boolean = true,
     val avoidRoads: Boolean = true,
     val avoidPoints: List<NavRoutePoint> = emptyList(),
     val isPlanning: Boolean = false,
     val plannerWaypoints: List<PlannerWaypoint> = emptyList(),
+    val selectedPlannerIndex: Int? = null,
+    val plannerDirectMode: Boolean = false,
+    val lastPlannerRouteFailed: Boolean = false,
     val plannedRoute: NavRoute? = null,
     val errorMessage: String? = null,
     val searchResults: List<PlaceSearchResult> = emptyList(),

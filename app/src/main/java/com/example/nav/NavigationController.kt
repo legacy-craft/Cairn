@@ -47,6 +47,7 @@ object NavigationController {
     private var consecutiveOffRoute = 0
     private var lastRerouteMs = 0L
     private var offRouteSpoken = false
+    private var joinedTrackSpoken = false
     private var lastMatchedIndex = 0
 
     fun init(context: Context, avoidRoads: Boolean, voiceEnabled: Boolean) {
@@ -168,6 +169,8 @@ object NavigationController {
         _state.value = _state.value.copy(
             isPlanning = true,
             plannerWaypoints = list,
+            selectedPlannerIndex = null,
+            lastPlannerRouteFailed = false,
             errorMessage = null
         )
     }
@@ -178,25 +181,121 @@ object NavigationController {
             isPlanning = false,
             isLoading = false,
             plannerWaypoints = emptyList(),
+            selectedPlannerIndex = null,
+            plannerDirectMode = false,
+            lastPlannerRouteFailed = false,
             plannedRoute = null
         )
     }
 
+    fun togglePlannerDirectMode() {
+        _state.value = _state.value.copy(plannerDirectMode = !_state.value.plannerDirectMode)
+    }
+
+    fun selectPlannerWaypoint(index: Int?) {
+        val wps = _state.value.plannerWaypoints
+        val resolved = if (index == null || index !in wps.indices || _state.value.selectedPlannerIndex == index) {
+            null
+        } else {
+            index
+        }
+        _state.value = _state.value.copy(selectedPlannerIndex = resolved)
+    }
+
     fun addPlannerWaypoint(lat: Double, lon: Double, label: String, profile: ActivityProfile) {
-        val next = _state.value.plannerWaypoints + PlannerWaypoint(lat, lon, label)
-        _state.value = _state.value.copy(plannerWaypoints = next, errorMessage = null)
+        val snap = _state.value
+        val updatedCur = if (snap.plannerDirectMode && snap.plannerWaypoints.isNotEmpty()) {
+            val mutable = snap.plannerWaypoints.toMutableList()
+            mutable[mutable.lastIndex] = mutable.last().copy(directToNext = true)
+            mutable
+        } else {
+            snap.plannerWaypoints
+        }
+        val next = updatedCur + PlannerWaypoint(lat, lon, label, directToNext = false)
+        _state.value = snap.copy(
+            plannerWaypoints = next,
+            selectedPlannerIndex = null,
+            lastPlannerRouteFailed = false,
+            errorMessage = null
+        )
         if (next.size >= 2) {
             recalculatePlannedRoute(profile)
         }
     }
 
+    fun movePlannerWaypoint(index: Int, delta: Int, profile: ActivityProfile) {
+        val cur = _state.value.plannerWaypoints
+        val target = index + delta
+        if (index !in cur.indices || target !in cur.indices || delta == 0) return
+        val mutable = cur.toMutableList()
+        val item = mutable.removeAt(index)
+        mutable.add(target, item)
+        if (mutable.isNotEmpty()) {
+            mutable[mutable.lastIndex] = mutable.last().copy(directToNext = false)
+        }
+        _state.value = _state.value.copy(
+            plannerWaypoints = mutable,
+            selectedPlannerIndex = target,
+            lastPlannerRouteFailed = false,
+            errorMessage = null
+        )
+        if (mutable.size >= 2) {
+            recalculatePlannedRoute(profile)
+        }
+    }
+
+    fun removePlannerWaypoint(index: Int, profile: ActivityProfile) {
+        val cur = _state.value.plannerWaypoints
+        if (index !in cur.indices) return
+        val mutable = cur.toMutableList()
+        mutable.removeAt(index)
+        if (mutable.isNotEmpty()) {
+            mutable[mutable.lastIndex] = mutable.last().copy(directToNext = false)
+        }
+        if (mutable.size < 2) {
+            planJob?.cancel()
+        }
+        _state.value = _state.value.copy(
+            plannerWaypoints = mutable,
+            selectedPlannerIndex = null,
+            lastPlannerRouteFailed = false,
+            plannedRoute = if (mutable.size < 2) null else _state.value.plannedRoute,
+            isLoading = false,
+            errorMessage = null
+        )
+        if (mutable.size >= 2) {
+            recalculatePlannedRoute(profile)
+        }
+    }
+
+    fun togglePlannerLegDirect(legIndex: Int, profile: ActivityProfile) {
+        val cur = _state.value.plannerWaypoints
+        if (legIndex < 0 || legIndex >= cur.lastIndex) return
+        val mutable = cur.toMutableList()
+        mutable[legIndex] = mutable[legIndex].copy(directToNext = !mutable[legIndex].directToNext)
+        _state.value = _state.value.copy(
+            plannerWaypoints = mutable,
+            lastPlannerRouteFailed = false,
+            errorMessage = null
+        )
+        recalculatePlannedRoute(profile)
+    }
+
     fun undoPlannerWaypoint(profile: ActivityProfile) {
         val cur = _state.value.plannerWaypoints
         if (cur.isEmpty()) return
-        val next = cur.dropLast(1)
+        val next = cur.dropLast(1).let { list ->
+            if (list.isNotEmpty()) {
+                list.dropLast(1) + list.last().copy(directToNext = false)
+            } else list
+        }
+        if (next.size < 2) planJob?.cancel()
         _state.value = _state.value.copy(
             plannerWaypoints = next,
-            plannedRoute = if (next.size < 2) null else _state.value.plannedRoute
+            selectedPlannerIndex = null,
+            lastPlannerRouteFailed = false,
+            plannedRoute = if (next.size < 2) null else _state.value.plannedRoute,
+            isLoading = false
         )
         if (next.size >= 2) {
             recalculatePlannedRoute(profile)
@@ -207,6 +306,8 @@ object NavigationController {
         planJob?.cancel()
         _state.value = _state.value.copy(
             plannerWaypoints = emptyList(),
+            selectedPlannerIndex = null,
+            lastPlannerRouteFailed = false,
             plannedRoute = null,
             isLoading = false
         )
@@ -216,13 +317,13 @@ object NavigationController {
         val snap = _state.value
         val wps = snap.plannerWaypoints
         if (wps.size < 2) return
-        val ctx = appContext ?: return
+        val ctx = appContext
         planJob?.cancel()
-        _state.value = snap.copy(isLoading = true, errorMessage = null)
+        _state.value = snap.copy(isLoading = true, lastPlannerRouteFailed = false, errorMessage = null)
         planJob = scope.launch {
-            val destLabel = wps.last().label.ifBlank { ctx.getString(R.string.nav_dest_fallback) }
-            val res = routingClient.fetchMultiWaypointRoute(
-                waypoints = wps.map { NavRoutePoint(it.lat, it.lon) },
+            val destLabel = wps.last().label.ifBlank { ctx?.getString(R.string.nav_dest_fallback) ?: "Destinazione" }
+            val res = routingClient.fetchMixedPlannerRoute(
+                waypoints = wps,
                 destLabel = destLabel,
                 profile = profile,
                 avoidRoads = snap.avoidRoads,
@@ -232,12 +333,14 @@ object NavigationController {
                 _state.value = _state.value.copy(
                     isLoading = false,
                     plannedRoute = route,
+                    lastPlannerRouteFailed = false,
                     errorMessage = null
                 )
             }.onFailure { err ->
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = ctx.getString(R.string.nav_error_route, err.message ?: "offline")
+                    lastPlannerRouteFailed = true,
+                    errorMessage = ctx?.getString(R.string.nav_error_route, err.message ?: "offline") ?: (err.message ?: "offline")
                 )
             }
         }
@@ -253,6 +356,9 @@ object NavigationController {
         _state.value = _state.value.copy(
             isPlanning = false,
             plannerWaypoints = emptyList(),
+            selectedPlannerIndex = null,
+            plannerDirectMode = false,
+            lastPlannerRouteFailed = false,
             plannedRoute = null,
             isActive = true,
             isLoading = false,
@@ -263,6 +369,7 @@ object NavigationController {
             remainingDistanceM = planned.totalDistanceM,
             remainingDurationSec = planned.totalDurationSec,
             isOffRoute = false,
+            isOnApproach = false,
             hasArrived = false,
             errorMessage = null
         )
@@ -302,7 +409,13 @@ object NavigationController {
         } else {
             0
         }
-        val activeSlice = ordered.subList(joinIdx, ordered.size)
+        val activeSlice = if (joinIdx > 0 && isClosedLoopTrack(ordered)) {
+            // Rotate closed loops so starting from the nearest point still rides the full loop
+            // instead of discarding earlier points and immediately triggering arrival.
+            ordered.subList(joinIdx, ordered.size) + ordered.subList(1, joinIdx + 1)
+        } else {
+            ordered.subList(joinIdx, ordered.size)
+        }
         val trackRoute = GpxTurnExtractor.buildFollowRoute(title, profile, activeSlice, isReversed = reverse) ?: return false
 
         routeJob?.cancel()
@@ -387,7 +500,17 @@ object NavigationController {
         } else {
             0
         }
-        val slice = reversedCoords.subList(joinIdx, reversedCoords.size)
+        val isLoop = reversedCoords.size >= 4 &&
+            GeoUtils.haversineMeters(
+                reversedCoords.first().lat, reversedCoords.first().lon,
+                reversedCoords.last().lat, reversedCoords.last().lon
+            ) <= 250.0 &&
+            polylineLengthMeters(reversedCoords) >= 500.0
+        val slice = if (joinIdx > 0 && isLoop) {
+            reversedCoords.subList(joinIdx, reversedCoords.size) + reversedCoords.subList(1, joinIdx + 1)
+        } else {
+            reversedCoords.subList(joinIdx, reversedCoords.size)
+        }
         val newRoute = GpxTurnExtractor.buildFollowRouteFromCoords(
             title = current.destLabel,
             profile = current.profile,
@@ -409,6 +532,7 @@ object NavigationController {
             remainingDistanceM = newRoute.totalDistanceM,
             remainingDurationSec = newRoute.totalDurationSec,
             isOffRoute = false,
+            isOnApproach = false,
             hasArrived = false,
             errorMessage = null
         )
@@ -422,12 +546,12 @@ object NavigationController {
         return true
     }
 
-    private fun activateFollowRoute(
+    internal fun activateFollowRoute(
         ctx: Context,
         route: NavRoute,
         voiceEnabled: Boolean,
         isApproach: Boolean,
-        onReady: (() -> Unit)?
+        onReady: (() -> Unit)? = null
     ) {
         saveRouteToDisk(ctx, route)
         val firstStepIdx = if (route.steps.size > 1 && route.steps[0].type == NavManeuverType.START) 1 else 0
@@ -445,6 +569,7 @@ object NavigationController {
             remainingDistanceM = route.totalDistanceM,
             remainingDurationSec = route.totalDurationSec,
             isOffRoute = false,
+            isOnApproach = isApproach && route.followTrackStartIndex > 0,
             hasArrived = false,
             voiceEnabled = voiceEnabled,
             errorMessage = null
@@ -601,6 +726,7 @@ object NavigationController {
             remainingDistanceM = 0.0,
             remainingDurationSec = 0.0,
             isOffRoute = false,
+            isOnApproach = false,
             hasArrived = false,
             errorMessage = null
         )
@@ -644,15 +770,28 @@ object NavigationController {
             ActivityProfile.MOTO, ActivityProfile.DRIVE -> 80.0
         }
 
+        val prevMatched = lastMatchedIndex
         // Prefer a local window around lastMatchedIndex so closed loops / out-and-backs
         // never jump straight from start to finish on fix #1; fall back to full scan if off-route.
-        val winStart = (lastMatchedIndex - 6).coerceAtLeast(0)
+        val approachSplit = if (route.isFollowTrack) route.followTrackStartIndex.coerceIn(0, pts.lastIndex) else 0
+        val gpxLen = pts.size - approachSplit
+        val minWindowIdx = if (route.isFollowTrack && approachSplit > 0 && lastMatchedIndex > approachSplit + (gpxLen / 2)) {
+            approachSplit + (gpxLen / 2)
+        } else if (lastMatchedIndex > pts.size / 2) {
+            pts.size / 2
+        } else {
+            0
+        }
+        val winStart = (lastMatchedIndex - 4).coerceAtLeast(minWindowIdx)
         val winEnd = (lastMatchedIndex + 35).coerceAtMost(pts.lastIndex)
         var bestIdx = winStart
         var bestDistM = Double.MAX_VALUE
+        var bestScore = Double.MAX_VALUE
         for (i in winStart..winEnd) {
             val d = GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
-            if (d < bestDistM) {
+            val score = d + if (i < lastMatchedIndex) 8.0 else 0.0
+            if (score < bestScore) {
+                bestScore = score
                 bestDistM = d
                 bestIdx = i
             }
@@ -669,12 +808,40 @@ object NavigationController {
             }
             // Do not jump from the very start straight onto the tail of a closed loop
             val isLoopStartJump = lastMatchedIndex < (pts.size / 4) && globalIdx > (pts.size * 3 / 4) && bestDistM <= offRouteThreshold * 1.8
-            if (!isLoopStartJump && globalDist < bestDistM) {
+            val tailWindow = if (gpxLen > 12) (gpxLen / 4).coerceAtLeast(10) else (gpxLen / 3).coerceAtLeast(1)
+            val tailStartIdx = (pts.lastIndex - tailWindow).coerceAtLeast(approachSplit + 2)
+            // During approach leg, never jump straight over the GPX route to the final stretch
+            val isApproachToEndJump = route.isFollowTrack &&
+                approachSplit > 0 &&
+                lastMatchedIndex < approachSplit &&
+                gpxLen >= 4 &&
+                globalIdx > tailStartIdx
+            if (!isLoopStartJump && !isApproachToEndJump && globalDist < bestDistM) {
                 bestIdx = globalIdx
                 bestDistM = globalDist
             }
         }
+        // While on the approach leg of a GPX route, cap sudden jumps past the join zone
+        if (route.isFollowTrack && approachSplit > 0 && prevMatched < approachSplit && gpxLen >= 4) {
+            val tailWindow = if (gpxLen > 12) (gpxLen / 4).coerceAtLeast(10) else (gpxLen / 3).coerceAtLeast(1)
+            val tailStartIdx = (pts.lastIndex - tailWindow).coerceAtLeast(approachSplit + 2)
+            val maxJumpIntoTrack = (approachSplit + minOf(6, (gpxLen / 2).coerceAtLeast(1))).coerceAtMost(pts.lastIndex)
+            if (bestIdx > tailStartIdx) {
+                bestIdx = approachSplit.coerceAtMost(maxJumpIntoTrack)
+                bestDistM = GeoUtils.haversineMeters(lat, lon, pts[bestIdx].lat, pts[bestIdx].lon)
+            }
+        }
         lastMatchedIndex = bestIdx
+
+        val isOnApproachNow = route.isFollowTrack && approachSplit > 0 && bestIdx < approachSplit
+        if (route.isFollowTrack && approachSplit > 0 && !joinedTrackSpoken &&
+            prevMatched < approachSplit && bestIdx >= approachSplit
+        ) {
+            joinedTrackSpoken = true
+            if (snap.voiceEnabled) {
+                appContext?.getString(R.string.nav_tts_joined_track)?.let { voiceEngine?.speak(it) }
+            }
+        }
 
         val remDist = computeDistanceAlongFrom(route, bestIdx, pts.lastIndex)
         val arrivalDist = GeoUtils.haversineMeters(lat, lon, route.destLat, route.destLon)
@@ -684,11 +851,23 @@ object NavigationController {
             ActivityProfile.MOTO, ActivityProfile.DRIVE -> 40.0
             ActivityProfile.CUSTOM -> 25.0
         }
-        val nearEndOfRoute = bestIdx >= (pts.size - 1 - 12).coerceAtLeast(0) || remDist <= arriveThreshold * 3.5
-        if (arrivalDist <= arriveThreshold && nearEndOfRoute) {
+        val minJoinSteps = when {
+            gpxLen <= 2 -> 0
+            gpxLen <= 12 -> (gpxLen / 3).coerceAtLeast(1)
+            else -> 4
+        }
+        val passedJoinMargin = !route.isFollowTrack || approachSplit == 0 || bestIdx >= approachSplit + minJoinSteps
+        val endMargin = if (route.isFollowTrack && approachSplit > 0 && gpxLen <= 12) {
+            (gpxLen / 4).coerceAtLeast(1)
+        } else {
+            12
+        }
+        val nearEndOfRoute = bestIdx >= (pts.size - 1 - endMargin).coerceAtLeast(0) || remDist <= arriveThreshold * 3.5
+        if (!isOnApproachNow && passedJoinMargin && arrivalDist <= arriveThreshold && nearEndOfRoute) {
             _state.value = snap.copy(
                 hasArrived = true,
                 isOffRoute = false,
+                isOnApproach = false,
                 distanceToNextM = arrivalDist,
                 remainingDistanceM = 0.0,
                 remainingDurationSec = 0.0,
@@ -751,7 +930,8 @@ object NavigationController {
             distanceToNextM = distToNext,
             remainingDistanceM = remDist,
             remainingDurationSec = remSec,
-            isOffRoute = confirmedOffRoute
+            isOffRoute = confirmedOffRoute,
+            isOnApproach = isOnApproachNow
         )
 
         if (snap.voiceEnabled && !confirmedOffRoute && step.type != NavManeuverType.START) {
@@ -840,11 +1020,34 @@ object NavigationController {
         return sum
     }
 
+    private fun isClosedLoopTrack(points: List<TrackPointEntity>): Boolean {
+        if (points.size < 4) return false
+        val endGap = GeoUtils.haversineMeters(
+            points.first().lat, points.first().lon,
+            points.last().lat, points.last().lon
+        )
+        if (endGap > 250.0) return false
+        var total = 0.0
+        for (i in 1 until points.size) {
+            total += GeoUtils.haversineMeters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon)
+        }
+        return total >= 500.0
+    }
+
+    private fun polylineLengthMeters(points: List<NavRoutePoint>): Double {
+        var total = 0.0
+        for (i in 1 until points.size) {
+            total += GeoUtils.haversineMeters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon)
+        }
+        return total
+    }
+
     private fun resetAnnouncementState() {
         announcedPreSteps.clear()
         announcedNowSteps.clear()
         consecutiveOffRoute = 0
         offRouteSpoken = false
+        joinedTrackSpoken = false
         lastMatchedIndex = 0
     }
 
@@ -925,7 +1128,8 @@ object NavigationController {
                         currentStepIndex = firstStepIdx,
                         remainingDistanceM = route.totalDistanceM,
                         remainingDurationSec = route.totalDurationSec,
-                        distanceToNextM = route.steps[firstStepIdx].distanceMeters
+                        distanceToNextM = route.steps[firstStepIdx].distanceMeters,
+                        isOnApproach = route.isFollowTrack && route.followTrackStartIndex > 0
                     )
                 }
             }
