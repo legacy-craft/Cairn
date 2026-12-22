@@ -1,0 +1,165 @@
+package com.example.nav
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import com.example.R
+import java.util.Locale
+
+/**
+ * Zero-permission, offline-capable turn-by-turn spoken guidance using Android TextToSpeech.
+ * Uses transient ducking audio focus so music/podcasts dip smoothly during instructions.
+ */
+class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitListener {
+
+    private var tts: TextToSpeech? = null
+    @Volatile
+    private var isReady = false
+    private var pendingSpeech: String? = null
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+
+    init {
+        runCatching {
+            tts = TextToSpeech(context.applicationContext, this)
+        }
+    }
+
+    override fun onInit(status: Int) {
+        if (status != TextToSpeech.SUCCESS) {
+            isReady = false
+            return
+        }
+        val engine = tts ?: return
+        val locale = Locale.getDefault()
+        val langRes = engine.setLanguage(locale)
+        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            engine.setLanguage(Locale.ITALIAN)
+        }
+        engine.setSpeechRate(1.02f)
+        engine.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+        )
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) {
+                abandonFocus()
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                abandonFocus()
+            }
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                abandonFocus()
+            }
+        })
+        isReady = true
+        pendingSpeech?.let {
+            pendingSpeech = null
+            speak(it)
+        }
+    }
+
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        val engine = tts ?: return
+        if (!isReady) {
+            pendingSpeech = text
+            return
+        }
+        requestDuckFocus()
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cairn_nav_${System.currentTimeMillis()}")
+    }
+
+    fun stop() {
+        runCatching { tts?.stop() }
+        abandonFocus()
+    }
+
+    fun shutdown() {
+        pendingSpeech = null
+        abandonFocus()
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
+        isReady = false
+    }
+
+    fun formatActionText(step: NavStep): String {
+        val resId = when (step.type) {
+            NavManeuverType.START -> R.string.nav_dir_start
+            NavManeuverType.CONTINUE -> R.string.nav_dir_continue
+            NavManeuverType.SLIGHT_LEFT -> R.string.nav_dir_slight_left
+            NavManeuverType.LEFT -> R.string.nav_dir_left
+            NavManeuverType.SHARP_LEFT -> R.string.nav_dir_sharp_left
+            NavManeuverType.SLIGHT_RIGHT -> R.string.nav_dir_slight_right
+            NavManeuverType.RIGHT -> R.string.nav_dir_right
+            NavManeuverType.SHARP_RIGHT -> R.string.nav_dir_sharp_right
+            NavManeuverType.UTURN -> R.string.nav_dir_uturn
+            NavManeuverType.ROUNDABOUT -> {
+                if (step.roundaboutExit in 1..6) {
+                    return context.getString(R.string.nav_dir_roundabout_exit, step.roundaboutExit)
+                }
+                R.string.nav_dir_roundabout
+            }
+            NavManeuverType.ARRIVE -> R.string.nav_dir_arrive
+        }
+        return context.getString(resId)
+    }
+
+    fun formatUpcomingSpeech(step: NavStep, distanceMeters: Double): String {
+        val action = formatActionText(step)
+        val roundedM = when {
+            distanceMeters >= 1000.0 -> {
+                val km = (distanceMeters / 100.0).toInt() / 10.0
+                return context.getString(R.string.nav_tts_in_km, String.format(Locale.getDefault(), "%.1f", km), action)
+            }
+            distanceMeters >= 100.0 -> ((distanceMeters / 50.0).toInt() * 50).coerceAtLeast(100)
+            else -> ((distanceMeters / 10.0).toInt() * 10).coerceAtLeast(20)
+        }
+        return context.getString(R.string.nav_tts_in_m, roundedM, action)
+    }
+
+    private fun requestDuckFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                    .also { focusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        }
+    }
+
+    private fun abandonFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        }
+    }
+}

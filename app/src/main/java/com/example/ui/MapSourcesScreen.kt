@@ -699,7 +699,7 @@ private fun AddEditMapSourceDialog(
                             placeholder = {
                                 Text(
                                     if (sourceType == SourceType.XYZ) "https://.../{z}/{x}/{y}.png"
-                                    else "https://www502.regione.toscana.it/wmsraster/..."
+                                    else "https://..."
                                 )
                             },
                             modifier = Modifier.weight(1f)
@@ -802,7 +802,6 @@ private fun AddEditMapSourceDialog(
                             value = wmsLayers,
                             onValueChange = { wmsLayers = it },
                             label = { Text(stringResource(R.string.maps_layers_param)) },
-                            placeholder = { Text("es. r_toscan_cst_fogli") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )

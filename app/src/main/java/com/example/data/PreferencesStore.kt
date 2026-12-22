@@ -27,9 +27,12 @@ data class UserMapPreferences(
     val lastMapLon: Double = 12.1357,
     val lastMapZoom: Float = 12.0f,
     val recordCameraMode: CameraOrientationMode = CameraOrientationMode.NORTH_UP,
+    val mapOrientationMode: MapOrientationMode = MapOrientationMode.NORTH_UP,
     val showGhostTracks: Boolean = false,
     val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION,
     val warmGpsStandby: Boolean = false,
+    val navAvoidRoads: Boolean = true,
+    val navVoiceEnabled: Boolean = true,
     val backupTreeUri: String? = null,
     val lastBackupMs: Long = 0L
 )
@@ -49,9 +52,12 @@ class PreferencesStore(private val context: Context) {
         val LAST_LON = stringPreferencesKey("last_map_lon")
         val LAST_ZOOM = floatPreferencesKey("last_map_zoom")
         val RECORD_CAMERA_MODE = stringPreferencesKey("record_camera_mode")
+        val MAP_ORIENTATION_MODE = stringPreferencesKey("map_orientation_mode")
         val SHOW_GHOST_TRACKS = booleanPreferencesKey("show_ghost_tracks")
         val ROUTE_COLOR_MODE = stringPreferencesKey("route_color_mode")
         val WARM_GPS_STANDBY = booleanPreferencesKey("warm_gps_standby")
+        val NAV_AVOID_ROADS = booleanPreferencesKey("nav_avoid_roads")
+        val NAV_VOICE_ENABLED = booleanPreferencesKey("nav_voice_enabled")
         val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
     }
@@ -75,11 +81,15 @@ class PreferencesStore(private val context: Context) {
             recordCameraMode = runCatching {
                 CameraOrientationMode.valueOf(p[Keys.RECORD_CAMERA_MODE] ?: CameraOrientationMode.NORTH_UP.name)
             }.getOrDefault(CameraOrientationMode.NORTH_UP),
+            mapOrientationMode = p[Keys.MAP_ORIENTATION_MODE]?.let { MapOrientationMode.fromStored(it) }
+                ?: if (p[Keys.RECORD_CAMERA_MODE] == CameraOrientationMode.POV.name) MapOrientationMode.POV_3D else MapOrientationMode.NORTH_UP,
             showGhostTracks = p[Keys.SHOW_GHOST_TRACKS] ?: false,
             routeColorMode = runCatching {
                 RouteColorMode.valueOf(p[Keys.ROUTE_COLOR_MODE] ?: RouteColorMode.ELEVATION.name)
             }.getOrDefault(RouteColorMode.ELEVATION),
             warmGpsStandby = p[Keys.WARM_GPS_STANDBY] ?: false,
+            navAvoidRoads = p[Keys.NAV_AVOID_ROADS] ?: true,
+            navVoiceEnabled = p[Keys.NAV_VOICE_ENABLED] ?: true,
             backupTreeUri = p[Keys.BACKUP_TREE_URI]?.takeIf { it.isNotBlank() },
             lastBackupMs = p[Keys.LAST_BACKUP_MS] ?: 0L
         )
@@ -129,6 +139,17 @@ class PreferencesStore(private val context: Context) {
         context.sentieroPrefs.edit { it[Keys.RECORD_CAMERA_MODE] = mode.name }
     }
 
+    suspend fun setMapOrientationMode(mode: MapOrientationMode) {
+        context.sentieroPrefs.edit {
+            it[Keys.MAP_ORIENTATION_MODE] = mode.name
+            it[Keys.RECORD_CAMERA_MODE] = if (mode == MapOrientationMode.POV_3D) {
+                CameraOrientationMode.POV.name
+            } else {
+                CameraOrientationMode.NORTH_UP.name
+            }
+        }
+    }
+
     suspend fun setShowGhostTracks(show: Boolean) {
         context.sentieroPrefs.edit { it[Keys.SHOW_GHOST_TRACKS] = show }
     }
@@ -139,6 +160,14 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setWarmGpsStandby(enabled: Boolean) {
         context.sentieroPrefs.edit { it[Keys.WARM_GPS_STANDBY] = enabled }
+    }
+
+    suspend fun setNavAvoidRoads(avoid: Boolean) {
+        context.sentieroPrefs.edit { it[Keys.NAV_AVOID_ROADS] = avoid }
+    }
+
+    suspend fun setNavVoiceEnabled(enabled: Boolean) {
+        context.sentieroPrefs.edit { it[Keys.NAV_VOICE_ENABLED] = enabled }
     }
 
     suspend fun setBackupTreeUri(uri: String?) {
@@ -170,9 +199,12 @@ class PreferencesStore(private val context: Context) {
             it[Keys.LAST_LON] = prefs.lastMapLon.toString()
             it[Keys.LAST_ZOOM] = prefs.lastMapZoom.coerceIn(2f, 18f)
             it[Keys.RECORD_CAMERA_MODE] = prefs.recordCameraMode.name
+            it[Keys.MAP_ORIENTATION_MODE] = prefs.mapOrientationMode.name
             it[Keys.SHOW_GHOST_TRACKS] = prefs.showGhostTracks
             it[Keys.ROUTE_COLOR_MODE] = prefs.routeColorMode.name
             it[Keys.WARM_GPS_STANDBY] = prefs.warmGpsStandby
+            it[Keys.NAV_AVOID_ROADS] = prefs.navAvoidRoads
+            it[Keys.NAV_VOICE_ENABLED] = prefs.navVoiceEnabled
         }
     }
 }

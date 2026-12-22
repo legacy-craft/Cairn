@@ -256,7 +256,7 @@ fun VideoEditorScreen(
                             )
                             if (tracks.isEmpty()) {
                                 Button(
-                                    onClick = { viewModel.generateDemoTrack() },
+                                    onClick = { viewModel.selectTab(AppTab.RECORD) },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.primary,
                                         contentColor = Color(0xFF190801)
@@ -264,9 +264,9 @@ fun VideoEditorScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Icon(CairnIcons.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(CairnIcons.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.tab_record), fontWeight = FontWeight.Bold)
                                 }
                             } else {
                                 tracks.forEach { tr ->

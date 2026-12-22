@@ -17,7 +17,7 @@ import com.example.data.BackupManager
 import com.example.data.BoundingBox
 import com.example.data.CacheTier
 import com.example.data.CameraOrientationMode
-import com.example.data.DemoTrackGenerator
+import com.example.data.MapOrientationMode
 import com.example.data.DownloadAreaProgress
 import com.example.data.ExifPhotoReader
 import com.example.data.GeoUtils
@@ -69,7 +69,7 @@ import java.util.Date
 import java.util.Locale
 
 enum class AppTab(val label: String) {
-    RECORD("Registra"),
+    RECORD("Esplora"),
     TRACKS("Tracce"),
     VIDEO("Video"),
     MAPS("Mappe")
@@ -97,6 +97,8 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recordingState: StateFlow<RecordingSnapshot> = LocationRecordingService.state
+
+    val navState: StateFlow<com.example.nav.NavState> = com.example.nav.NavigationController.state
 
     private val _activeNotes = MutableStateFlow<List<TrackNoteEntity>>(emptyList())
     val activeNotes: StateFlow<List<TrackNoteEntity>> = _activeNotes.asStateFlow()
@@ -145,6 +147,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     private val previewGpsClient = GpsLocationClient(app) { loc ->
         LocationRecordingService.updateForegroundPreviewFix(loc)
     }
+
+    private val compassClient = com.example.gps.CompassSensorClient(app)
+    val compassAzimuthDeg: StateFlow<Float> = compassClient.azimuthDeg
 
     // Download Area state
     private val _downloadProgress = MutableStateFlow(DownloadAreaProgress())
@@ -218,6 +223,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val initialPrefs = prefsStore.prefsFlow.first()
             tileEngine.autoCacheLimitMb = initialPrefs.autoCacheLimitMb
+            com.example.nav.NavigationController.init(app, initialPrefs.navAvoidRoads, initialPrefs.navVoiceEnabled)
             if (initialPrefs.hasSavedCamera) {
                 _cameraLat.value = initialPrefs.lastMapLat
                 _cameraLon.value = initialPrefs.lastMapLon
@@ -294,6 +300,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         previewGpsClient.stop()
+        compassClient.stop()
         super.onCleared()
     }
 
@@ -305,6 +312,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun onForegroundResume() {
         isForegroundActive = true
+        if (prefs.value.mapOrientationMode == MapOrientationMode.COMPASS_UP) {
+            compassClient.start()
+        }
         if (!hasLocationPermission()) {
             LocationRecordingService.setForegroundSearching(false)
             return
@@ -321,6 +331,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun onForegroundPause() {
         isForegroundActive = false
         previewGpsClient.stop()
+        compassClient.stop()
         LocationRecordingService.setForegroundSearching(false)
     }
 
@@ -427,6 +438,276 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         _measuredPoint.value = point
     }
 
+    // --- Lightweight Online OSM Navigation + Offline TTS Voice ---
+    fun searchPlaces(query: String) {
+        val snap = recordingState.value
+        com.example.nav.NavigationController.searchPlaces(
+            query = query,
+            biasLat = snap.lastLat ?: _cameraLat.value,
+            biasLon = snap.lastLon ?: _cameraLon.value
+        )
+    }
+
+    fun clearPlaceSearch() {
+        com.example.nav.NavigationController.clearSearch()
+    }
+
+    fun toggleNavAvoidRoads(avoid: Boolean? = null) {
+        val next = avoid ?: !prefs.value.navAvoidRoads
+        com.example.nav.NavigationController.setAvoidRoads(next)
+        viewModelScope.launch { prefsStore.setNavAvoidRoads(next) }
+    }
+
+    fun toggleNavVoice(enabled: Boolean? = null) {
+        val next = enabled ?: !prefs.value.navVoiceEnabled
+        com.example.nav.NavigationController.setVoiceEnabled(next)
+        viewModelScope.launch { prefsStore.setNavVoiceEnabled(next) }
+    }
+
+    fun repeatNavInstruction() {
+        com.example.nav.NavigationController.repeatCurrentInstruction()
+    }
+
+    fun startNavigationTo(destLat: Double, destLon: Double, destLabel: String) {
+        val snap = recordingState.value
+        val startLat = snap.lastLat ?: _cameraLat.value
+        val startLon = snap.lastLon ?: _cameraLon.value
+        if (snap.lastLat == null || snap.lastLon == null) {
+            _toastMessage.value = app.getString(R.string.nav_using_map_center)
+        }
+        val profile = prefs.value.activityProfile
+        val avoidRoads = prefs.value.navAvoidRoads
+        val voiceEnabled = prefs.value.navVoiceEnabled
+        _isFollowingGps.value = true
+        com.example.nav.NavigationController.startNavigation(
+            context = app,
+            startLat = startLat,
+            startLon = startLon,
+            destLat = destLat,
+            destLon = destLon,
+            destLabel = destLabel.ifBlank { app.getString(R.string.nav_dest_fallback) },
+            profile = profile,
+            avoidRoads = avoidRoads,
+            voiceEnabled = voiceEnabled,
+            onReady = {
+                if (hasLocationPermission() &&
+                    recordingState.value.phase == RecordingPhase.IDLE &&
+                    !recordingState.value.isWarmStandby
+                ) {
+                    LocationRecordingService.startWarmStandby(app)
+                }
+            }
+        )
+    }
+
+    fun stopNavigation() {
+        com.example.nav.NavigationController.stopNavigation()
+        if (!prefs.value.warmGpsStandby &&
+            recordingState.value.phase == RecordingPhase.IDLE &&
+            recordingState.value.isWarmStandby
+        ) {
+            LocationRecordingService.stopWarmStandby(app)
+        }
+    }
+
+    // --- OsmAnd-style "Evita strada" roadblock points ---
+    fun addAvoidPoint(lat: Double, lon: Double) {
+        val snap = recordingState.value
+        com.example.nav.NavigationController.addAvoidPoint(
+            lat = lat,
+            lon = lon,
+            currentGpsLat = snap.lastLat,
+            currentGpsLon = snap.lastLon,
+            profile = prefs.value.activityProfile
+        )
+        _toastMessage.value = app.getString(R.string.nav_avoid_point_added)
+    }
+
+    fun removeAvoidPoint(index: Int) {
+        val snap = recordingState.value
+        com.example.nav.NavigationController.removeAvoidPoint(
+            index = index,
+            currentGpsLat = snap.lastLat,
+            currentGpsLon = snap.lastLon,
+            profile = prefs.value.activityProfile
+        )
+        _toastMessage.value = app.getString(R.string.nav_avoid_point_removed)
+    }
+
+    fun clearAvoidPoints() {
+        val snap = recordingState.value
+        com.example.nav.NavigationController.clearAvoidPoints(
+            currentGpsLat = snap.lastLat,
+            currentGpsLon = snap.lastLon,
+            profile = prefs.value.activityProfile
+        )
+    }
+
+    // --- Multi-waypoint Route Planner ("calcolo a tavolino") ---
+    fun startRoutePlanner(useCurrentGpsAsStart: Boolean = false) {
+        val snap = recordingState.value
+        val start = if (useCurrentGpsAsStart && snap.lastLat != null && snap.lastLon != null) {
+            com.example.nav.PlannerWaypoint(snap.lastLat, snap.lastLon, app.getString(R.string.planner_start_label))
+        } else null
+        com.example.nav.NavigationController.startPlanner(start)
+    }
+
+    fun stopRoutePlanner() {
+        com.example.nav.NavigationController.stopPlanner()
+    }
+
+    fun addPlannerWaypoint(lat: Double, lon: Double, label: String = "") {
+        com.example.nav.NavigationController.addPlannerWaypoint(lat, lon, label, prefs.value.activityProfile)
+    }
+
+    fun undoPlannerWaypoint() {
+        com.example.nav.NavigationController.undoPlannerWaypoint(prefs.value.activityProfile)
+    }
+
+    fun clearPlannerWaypoints() {
+        com.example.nav.NavigationController.clearPlannerWaypoints()
+    }
+
+    fun launchPlannedRoute() {
+        com.example.nav.NavigationController.activatePlannedRoute {
+            if (hasLocationPermission() &&
+                recordingState.value.phase == RecordingPhase.IDLE &&
+                !recordingState.value.isWarmStandby
+            ) {
+                LocationRecordingService.startWarmStandby(app)
+            }
+        }
+        _isFollowingGps.value = true
+    }
+
+    fun savePlannedRouteAsGpx(customTitle: String? = null) {
+        val planned = navState.value.plannedRoute ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val dateStr = SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date(now))
+            val title = customTitle?.takeIf { it.isNotBlank() }
+                ?: app.getString(R.string.planner_default_title, dateStr)
+            val id = db.trackDao().insertTrack(
+                TrackEntity(
+                    title = title,
+                    activityProfile = planned.profile.displayName,
+                    startedAtMs = now,
+                    endedAtMs = now + (planned.totalDurationSec * 1000.0).toLong(),
+                    durationMs = (planned.totalDurationSec * 1000.0).toLong(),
+                    distanceMeters = planned.totalDistanceM,
+                    elevationGainM = 0.0,
+                    elevationLossM = 0.0,
+                    maxAltitudeM = 0.0,
+                    maxSpeedKmh = 0.0,
+                    pointCount = planned.points.size,
+                    segmentCount = 1,
+                    gpxFilePath = "",
+                    isRecording = false
+                )
+            )
+            val pts = planned.points.mapIndexed { idx, p ->
+                TrackPointEntity(
+                    trackId = id,
+                    segmentIndex = 0,
+                    lat = p.lat,
+                    lon = p.lon,
+                    ele = 0.0,
+                    timeMs = now + idx * 1000L,
+                    speedMs = 0f,
+                    accuracyM = 0f
+                )
+            }
+            db.trackDao().insertPoints(pts)
+            val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }
+            val fileName = "cairn_plan_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(now))}.gpx"
+            val gpxFile = File(gpxDir, fileName)
+            val xml = GpxCodec.buildGpxXml(title, planned.profile.displayName, pts)
+            gpxFile.writeText(xml, Charsets.UTF_8)
+            val inserted = db.trackDao().getTrackById(id)
+            if (inserted != null) {
+                db.trackDao().updateTrack(inserted.copy(gpxFilePath = gpxFile.absolutePath))
+            }
+            BackupManager.mirrorTrackGpxToDocuments(app, title, now, xml)
+            scheduleAutoBackup()
+            _toastMessage.value = app.getString(R.string.planner_saved_gpx, GeoUtils.formatDistance(planned.totalDistanceM))
+        }
+    }
+
+    // --- GPX "Segui traccia" (reverse, nearest-point join, optional OSM approach) ---
+    fun followTrackOffline(
+        track: TrackEntity,
+        reverse: Boolean = false,
+        startFromNearest: Boolean = false,
+        navigateToStart: Boolean = false
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pts = _trackPointsCache.value[track.id] ?: db.trackDao().getPointsForTrack(track.id)
+            if (pts.size < 2) {
+                _toastMessage.value = app.getString(R.string.msg_gpx_error, "traccia vuota")
+                return@launch
+            }
+            val snap = recordingState.value
+            val profile = prefs.value.activityProfile
+            val ordered = if (reverse) pts.reversed() else pts
+            val targetPt = if (startFromNearest && snap.lastLat != null && snap.lastLon != null) {
+                ordered.minByOrNull { GeoUtils.haversineMeters(snap.lastLat, snap.lastLon, it.lat, it.lon) } ?: ordered.first()
+            } else {
+                ordered.first()
+            }
+            val ok = com.example.nav.NavigationController.startFollowTrack(
+                context = app,
+                title = track.title,
+                profile = profile,
+                points = pts,
+                voiceEnabled = prefs.value.navVoiceEnabled,
+                reverse = reverse,
+                startFromNearest = startFromNearest,
+                navigateToStart = navigateToStart,
+                currentGpsLat = snap.lastLat,
+                currentGpsLon = snap.lastLon,
+                onReady = {
+                    if (hasLocationPermission() &&
+                        recordingState.value.phase == RecordingPhase.IDLE &&
+                        !recordingState.value.isWarmStandby
+                    ) {
+                        LocationRecordingService.startWarmStandby(app)
+                    }
+                },
+                onApproachFallback = {
+                    _toastMessage.value = app.getString(R.string.follow_approach_fallback)
+                }
+            )
+            if (ok) {
+                withContext(Dispatchers.Main) {
+                    _activeTab.value = AppTab.RECORD
+                    if (navigateToStart && snap.lastLat != null && snap.lastLon != null) {
+                        _isFollowingGps.value = true
+                        _cameraLat.value = snap.lastLat
+                        _cameraLon.value = snap.lastLon
+                        _cameraZoom.value = maxOf(_cameraZoom.value, 14.5f)
+                    } else {
+                        _isFollowingGps.value = false
+                        _cameraLat.value = targetPt.lat
+                        _cameraLon.value = targetPt.lon
+                        _cameraZoom.value = maxOf(_cameraZoom.value, 14.2f)
+                    }
+                }
+                _toastMessage.value = app.getString(R.string.nav_follow_started, track.title)
+            }
+        }
+    }
+
+    fun reverseActiveFollowTrack() {
+        val snap = recordingState.value
+        val ok = com.example.nav.NavigationController.reverseActiveFollowTrack(
+            currentGpsLat = snap.lastLat,
+            currentGpsLon = snap.lastLon
+        )
+        if (ok) {
+            _toastMessage.value = app.getString(R.string.follow_reversed_toast)
+        }
+    }
+
     fun saveViewpoint(
         existingId: Long? = null,
         name: String,
@@ -500,18 +781,34 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleRecordCameraMode() {
-        val next = if (prefs.value.recordCameraMode == CameraOrientationMode.NORTH_UP) {
-            CameraOrientationMode.POV
+        val next = when (prefs.value.mapOrientationMode) {
+            MapOrientationMode.NORTH_UP -> MapOrientationMode.COURSE_UP
+            MapOrientationMode.COURSE_UP -> MapOrientationMode.COMPASS_UP
+            MapOrientationMode.COMPASS_UP -> MapOrientationMode.POV_3D
+            MapOrientationMode.POV_3D -> MapOrientationMode.NORTH_UP
+        }
+        setMapOrientationMode(next)
+    }
+
+    fun setMapOrientationMode(mode: MapOrientationMode) {
+        if (mode == MapOrientationMode.COMPASS_UP && !compassClient.isAvailable) {
+            _toastMessage.value = app.getString(R.string.orient_compass_unavailable)
+            return
+        }
+        if (mode == MapOrientationMode.COMPASS_UP && isForegroundActive) {
+            compassClient.start()
         } else {
-            CameraOrientationMode.NORTH_UP
+            compassClient.stop()
         }
         viewModelScope.launch {
-            prefsStore.setRecordCameraMode(next)
-            _toastMessage.value = if (next == CameraOrientationMode.POV) {
-                app.getString(R.string.msg_cam_pov)
-            } else {
-                app.getString(R.string.msg_cam_north)
+            prefsStore.setMapOrientationMode(mode)
+            val msgRes = when (mode) {
+                MapOrientationMode.NORTH_UP -> R.string.orient_north_up
+                MapOrientationMode.COURSE_UP -> R.string.orient_course_up
+                MapOrientationMode.COMPASS_UP -> R.string.orient_compass_up
+                MapOrientationMode.POV_3D -> R.string.orient_pov_3d
             }
+            _toastMessage.value = app.getString(msgRes)
         }
     }
 
@@ -870,41 +1167,6 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 _toastMessage.value = app.getString(R.string.msg_gpx_error, err.localizedMessage ?: "")
             }
-        }
-    }
-
-    fun generateDemoTrack() {
-        viewModelScope.launch {
-            val id = withContext(Dispatchers.IO) {
-                val (title, rawPts) = DemoTrackGenerator.generateDolomitiLoop()
-                val stats = GeoUtils.computeStats(rawPts)
-                val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }
-                val file = File(gpxDir, "demo_tre_cime_${System.currentTimeMillis()}.gpx")
-                file.writeText(GpxCodec.buildGpxXml(title, ActivityProfile.HIKE.displayName, rawPts), Charsets.UTF_8)
-
-                val trackId = db.trackDao().insertTrack(
-                    TrackEntity(
-                        title = title,
-                        activityProfile = ActivityProfile.HIKE.displayName,
-                        startedAtMs = rawPts.first().timeMs,
-                        endedAtMs = rawPts.last().timeMs,
-                        durationMs = stats.durationMs,
-                        distanceMeters = stats.distanceMeters,
-                        elevationGainM = stats.elevationGainM,
-                        elevationLossM = stats.elevationLossM,
-                        maxAltitudeM = stats.maxAltitudeM,
-                        maxSpeedKmh = stats.maxSpeedKmh,
-                        pointCount = rawPts.size,
-                        segmentCount = rawPts.map { it.segmentIndex }.distinct().size,
-                        gpxFilePath = file.absolutePath,
-                        isDemo = true
-                    )
-                )
-                db.trackDao().insertPoints(rawPts.map { it.copy(trackId = trackId) })
-                trackId
-            }
-            _toastMessage.value = app.getString(R.string.msg_demo_ready)
-            openTrackInVideo(id)
         }
     }
 

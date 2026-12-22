@@ -150,6 +150,9 @@ fun MapLongPressDialog(
     gpsLat: Double?,
     gpsLon: Double?,
     onMeasureBeeline: () -> Unit,
+    onNavigate: () -> Unit,
+    onAvoidRoad: () -> Unit,
+    onAddPlannerPoint: () -> Unit,
     onSaveViewpoint: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -186,6 +189,35 @@ fun MapLongPressDialog(
                         color = if (gpsLat != null) SummitGold else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+                Button(
+                    onClick = onNavigate,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF031722)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("longpress_navigate_button")
+                ) {
+                    Icon(CairnIcons.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.nav_go_btn), fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onAvoidRoad,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("longpress_avoid_road_button")
+                    ) {
+                        Text(stringResource(R.string.nav_avoid_road_point_btn), color = SignalRed, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onAddPlannerPoint,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("longpress_add_waypoint_button")
+                    ) {
+                        Text(stringResource(R.string.planner_add_pt_btn), color = Color(0xFFA78BFA), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 OutlinedButton(
                     onClick = onMeasureBeeline,
@@ -313,6 +345,7 @@ fun ViewpointDetailDialog(
     gpsLat: Double?,
     gpsLon: Double?,
     onMeasureBeeline: () -> Unit,
+    onNavigate: () -> Unit,
     onCenter: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -371,6 +404,17 @@ fun ViewpointDetailDialog(
                         color = if (gpsLat != null) SummitGold else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
                     )
+                }
+                Button(
+                    onClick = onNavigate,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF031722)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("viewpoint_navigate_button")
+                ) {
+                    Icon(CairnIcons.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.nav_go_btn), fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(

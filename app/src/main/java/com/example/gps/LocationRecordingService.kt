@@ -361,6 +361,7 @@ class LocationRecordingService : Service() {
         val acc = if (location.hasAccuracy()) location.accuracy else 0f
         val ele = if (location.hasAltitude()) location.altitude else snap.currentAltitudeM
         val fixTime = if (location.time > 0) location.time else System.currentTimeMillis()
+        com.example.nav.NavigationController.onLocationUpdate(location.latitude, location.longitude)
 
         // Warm standby (not recording): just keep live puck & notification warm without saving a track
         if (snap.phase == RecordingPhase.IDLE) {
@@ -374,9 +375,11 @@ class LocationRecordingService : Service() {
                 hasGpsLock = true
             )
             if (snap.isWarmStandby) {
+                val navSummary = com.example.nav.NavigationController.currentNotificationSummary()
+                val notifText = navSummary ?: getString(R.string.notif_warm_locked, acc.toInt())
                 updateNotification(
-                    getString(R.string.notif_warm_title),
-                    getString(R.string.notif_warm_locked, acc.toInt())
+                    getString(if (navSummary != null) R.string.nav_notif_title else R.string.notif_warm_title),
+                    notifText
                 )
             }
             return
@@ -506,9 +509,11 @@ class LocationRecordingService : Service() {
                     val elapsed = accumulatedActiveMs + (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
                     _state.value = snap.copy(elapsedMs = elapsed)
                     if (elapsed % 5000L < 1100L) {
+                        val navSummary = com.example.nav.NavigationController.currentNotificationSummary()
+                        val recText = "${GeoUtils.formatDistance(snap.distanceMeters)} • ${GeoUtils.formatDuration(elapsed)} • +${snap.elevationGainM.toInt()} m"
                         updateNotification(
                             getString(R.string.notif_recording_title),
-                            "${GeoUtils.formatDistance(snap.distanceMeters)} • ${GeoUtils.formatDuration(elapsed)} • +${snap.elevationGainM.toInt()} m"
+                            if (navSummary != null) "$navSummary | $recText" else recText
                         )
                     }
                 }
@@ -632,6 +637,7 @@ class LocationRecordingService : Service() {
             val snap = _state.value
             if (snap.phase != RecordingPhase.IDLE || snap.isWarmStandby) return
             val smoothBearing = computeSmoothedBearing(location, snap.lastLat, snap.lastLon, snap.bearingDeg)
+            com.example.nav.NavigationController.onLocationUpdate(location.latitude, location.longitude)
             _state.value = snap.copy(
                 lastLat = location.latitude,
                 lastLon = location.longitude,

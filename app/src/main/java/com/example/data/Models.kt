@@ -30,6 +30,18 @@ enum class CameraOrientationMode(val label: String, val shortLabel: String) {
     POV("POV Navigatore", "POV")
 }
 
+enum class MapOrientationMode {
+    NORTH_UP,
+    COURSE_UP,
+    COMPASS_UP,
+    POV_3D;
+
+    companion object {
+        fun fromStored(raw: String?): MapOrientationMode =
+            runCatching { valueOf(raw ?: NORTH_UP.name) }.getOrDefault(NORTH_UP)
+    }
+}
+
 enum class PhotoPlacementFilter(val label: String) {
     ALL("Tutte"),
     EXIF_GPS("EXIF GPS"),

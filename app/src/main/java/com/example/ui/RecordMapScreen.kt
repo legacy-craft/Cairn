@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +75,7 @@ import com.example.R
 import com.example.data.ActivityProfile
 import com.example.data.BoundingBox
 import com.example.data.CameraOrientationMode
+import com.example.data.MapOrientationMode
 import com.example.data.GeoUtils
 import com.example.data.L10n
 import com.example.data.MeasuredPoint
@@ -122,6 +124,8 @@ fun RecordMapScreen(
     val isFollowingGps by viewModel.isFollowingGps.collectAsStateWithLifecycle()
     val viewpoints by viewModel.viewpoints.collectAsStateWithLifecycle()
     val measuredPoint by viewModel.measuredPoint.collectAsStateWithLifecycle()
+    val navState by viewModel.navState.collectAsStateWithLifecycle()
+    val compassAzimuth by viewModel.compassAzimuthDeg.collectAsStateWithLifecycle()
 
     val baseSource = sources.find { it.id == prefs.baseSourceId } ?: sources.firstOrNull()
     val overlaySource = sources.find { it.id == prefs.overlaySourceId }
@@ -147,6 +151,8 @@ fun RecordMapScreen(
     }
     var showWarmStandbyDialog by remember { mutableStateOf(false) }
     var showViewpointsList by remember { mutableStateOf(false) }
+    var showNavSearchDialog by remember { mutableStateOf(false) }
+    var showOrientationDialog by remember { mutableStateOf(false) }
     var pendingLongPressLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var selectedViewpoint by remember { mutableStateOf<ViewpointEntity?>(null) }
     var editingViewpointTarget by remember { mutableStateOf<Triple<ViewpointEntity?, Double, Double>?>(null) }
@@ -239,17 +245,24 @@ fun RecordMapScreen(
             onCameraChange = viewModel::onUserPanMap,
             trackPoints = rec.points,
             ghostTracks = ghostTracks,
+            navRoutePoints = navState.route?.points.orEmpty(),
+            plannedRoutePoints = navState.plannedRoute?.points.orEmpty(),
+            plannerWaypoints = navState.plannerWaypoints,
+            avoidPoints = navState.avoidPoints,
             fieldNotes = activeNotes,
             viewpoints = viewpoints,
             measuredPoint = measuredPoint,
+            onMapTap = if (navState.isPlanning) { pLat, pLon -> viewModel.addPlannerWaypoint(pLat, pLon) } else null,
+            onAvoidPointClick = { idx -> viewModel.removeAvoidPoint(idx) },
             onMapLongPress = { pLat, pLon -> pendingLongPressLatLon = pLat to pLon },
             onViewpointClick = { vp -> selectedViewpoint = vp },
             routeColorMode = prefs.routeColorMode,
             currentGpsLat = rec.lastLat,
             currentGpsLon = rec.lastLon,
             currentAccuracyM = rec.lastAccuracyM,
-            bearingDeg = rec.bearingDeg,
-            isPovMode = prefs.recordCameraMode == CameraOrientationMode.POV,
+            bearingDeg = if (prefs.mapOrientationMode == MapOrientationMode.COMPASS_UP) compassAzimuth else rec.bearingDeg,
+            isPovMode = prefs.mapOrientationMode == MapOrientationMode.POV_3D,
+            rotateMapByBearing = prefs.mapOrientationMode == MapOrientationMode.COURSE_UP || prefs.mapOrientationMode == MapOrientationMode.COMPASS_UP,
             showDownloadBox = showDownloadSheet,
             onVisibleBoundsChanged = { visibleBounds = it },
             modifier = Modifier.fillMaxSize()
@@ -413,7 +426,8 @@ fun RecordMapScreen(
         }
 
         // Right-side map camera mode (Nord / POV), zoom, viewpoints & MyTrail Follow/Detach buttons
-        val isPov = prefs.recordCameraMode == CameraOrientationMode.POV
+        val orientMode = prefs.mapOrientationMode
+        val isRotatedOr3d = orientMode != MapOrientationMode.NORTH_UP
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -422,17 +436,39 @@ fun RecordMapScreen(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (isPov) AlpineOrange.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
-                border = BorderStroke(1.dp, if (isPov) AlpineOrange else SlatePineOutline)
+                color = if (navState.isActive) Color(0xFF38BDF8).copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, if (navState.isActive) Color(0xFF38BDF8) else SlatePineOutline)
             ) {
                 IconButton(
-                    onClick = { viewModel.toggleRecordCameraMode() },
+                    onClick = { showNavSearchDialog = true },
+                    modifier = Modifier.testTag("nav_search_open_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = stringResource(R.string.nav_dialog_title),
+                        tint = if (navState.isActive) Color(0xFF031722) else Color(0xFF38BDF8),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = when (orientMode) {
+                    MapOrientationMode.POV_3D -> AlpineOrange.copy(alpha = 0.94f)
+                    MapOrientationMode.COMPASS_UP -> SignalRed.copy(alpha = 0.92f)
+                    MapOrientationMode.COURSE_UP -> Color(0xFF38BDF8).copy(alpha = 0.92f)
+                    MapOrientationMode.NORTH_UP -> SlatePineCard.copy(alpha = 0.90f)
+                },
+                border = BorderStroke(1.dp, if (isRotatedOr3d) Color.Transparent else SlatePineOutline)
+            ) {
+                IconButton(
+                    onClick = { showOrientationDialog = true },
                     modifier = Modifier.testTag("record_camera_mode_toggle")
                 ) {
                     Icon(
-                        imageVector = if (isPov) CairnIcons.Navigation else CairnIcons.Explore,
-                        contentDescription = stringResource(if (isPov) R.string.cd_pov_active else R.string.cd_north_active),
-                        tint = if (isPov) Color(0xFF190801) else MaterialTheme.colorScheme.onSurface,
+                        imageVector = if (orientMode == MapOrientationMode.NORTH_UP) CairnIcons.Explore else CairnIcons.Navigation,
+                        contentDescription = stringResource(R.string.orient_dialog_title),
+                        tint = if (isRotatedOr3d) Color(0xFF08100D) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -539,13 +575,31 @@ fun RecordMapScreen(
             }
         }
 
-        // Top-left Attribution + optional Beeline straight-line measurement HUD banner
+        // Top-left Attribution + Turn-by-Turn HUD + optional Beeline measurement banner
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(top = topPadding.calculateTopPadding() + 58.dp, start = 14.dp, end = 86.dp),
+                .padding(top = topPadding.calculateTopPadding() + 58.dp, start = 12.dp, end = 66.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (navState.isPlanning) {
+                RoutePlannerBar(
+                    navState = navState,
+                    onUndo = { viewModel.undoPlannerWaypoint() },
+                    onClearAvoids = { viewModel.clearAvoidPoints() },
+                    onSaveGpx = { viewModel.savePlannedRouteAsGpx() },
+                    onNavigate = { viewModel.launchPlannedRoute() },
+                    onClose = { viewModel.stopRoutePlanner() }
+                )
+            } else if (navState.isActive || navState.isLoading) {
+                NavigationHudBanner(
+                    navState = navState,
+                    onRepeatVoice = { viewModel.repeatNavInstruction() },
+                    onToggleVoice = { viewModel.toggleNavVoice() },
+                    onStopNavigation = { viewModel.stopNavigation() },
+                    onReverseTrack = { viewModel.reverseActiveFollowTrack() }
+                )
+            }
             val attrText = buildString {
                 baseSource?.let { append(it.attribution) }
                 if (prefs.overlayOpacity > 0.05f && overlaySource != null && overlaySource.id != baseSource?.id) {
@@ -1071,6 +1125,51 @@ fun RecordMapScreen(
         )
     }
 
+    LaunchedEffect(navState.errorMessage, showNavSearchDialog) {
+        val err = navState.errorMessage
+        if (!showNavSearchDialog && err != null) {
+            viewModel.showMessage(err)
+            com.example.nav.NavigationController.clearError()
+        }
+    }
+
+    if (showOrientationDialog) {
+        MapOrientationDialog(
+            current = prefs.mapOrientationMode,
+            onSelect = { viewModel.setMapOrientationMode(it) },
+            onDismiss = { showOrientationDialog = false }
+        )
+    }
+
+    if (showNavSearchDialog) {
+        NavigationSearchDialog(
+            navState = navState,
+            activeProfile = prefs.activityProfile,
+            onSearch = { viewModel.searchPlaces(it) },
+            onOpenPlanner = {
+                showNavSearchDialog = false
+                viewModel.clearPlaceSearch()
+                viewModel.startRoutePlanner(useCurrentGpsAsStart = false)
+            },
+            onClearAvoidPoints = { viewModel.clearAvoidPoints() },
+            onToggleAvoidRoads = { viewModel.toggleNavAvoidRoads(it) },
+            onToggleVoice = { viewModel.toggleNavVoice(it) },
+            onSelectResult = { res ->
+                showNavSearchDialog = false
+                viewModel.clearPlaceSearch()
+                if (navState.isPlanning) {
+                    viewModel.addPlannerWaypoint(res.lat, res.lon, res.name)
+                } else {
+                    viewModel.startNavigationTo(res.lat, res.lon, res.name)
+                }
+            },
+            onDismiss = {
+                showNavSearchDialog = false
+                viewModel.clearPlaceSearch()
+            }
+        )
+    }
+
     pendingLongPressLatLon?.let { (pLat, pLon) ->
         MapLongPressDialog(
             targetLat = pLat,
@@ -1080,6 +1179,23 @@ fun RecordMapScreen(
             onMeasureBeeline = {
                 viewModel.setMeasuredPoint(MeasuredPoint(pLat, pLon))
                 pendingLongPressLatLon = null
+            },
+            onNavigate = {
+                pendingLongPressLatLon = null
+                viewModel.startNavigationTo(
+                    pLat,
+                    pLon,
+                    String.format(Locale.US, "%.4f, %.4f", pLat, pLon)
+                )
+            },
+            onAvoidRoad = {
+                pendingLongPressLatLon = null
+                viewModel.addAvoidPoint(pLat, pLon)
+            },
+            onAddPlannerPoint = {
+                pendingLongPressLatLon = null
+                if (!navState.isPlanning) viewModel.startRoutePlanner(useCurrentGpsAsStart = false)
+                viewModel.addPlannerWaypoint(pLat, pLon)
             },
             onSaveViewpoint = {
                 pendingLongPressLatLon = null
@@ -1117,6 +1233,10 @@ fun RecordMapScreen(
             onMeasureBeeline = {
                 viewModel.setMeasuredPoint(MeasuredPoint(vp.lat, vp.lon, vp.name))
                 selectedViewpoint = null
+            },
+            onNavigate = {
+                selectedViewpoint = null
+                viewModel.startNavigationTo(vp.lat, vp.lon, vp.name)
             },
             onCenter = {
                 viewModel.focusViewpoint(vp)

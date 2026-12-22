@@ -79,8 +79,10 @@ fun TracksScreen(
 ) {
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
+    val recState by viewModel.recordingState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingShareTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var pendingFollowTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
 
     // Zero-permission SAF GPX picker
@@ -190,35 +192,26 @@ fun TracksScreen(
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Button(
-                                    onClick = { viewModel.generateDemoTrack() },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15)),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("load_demo_track_button")
-                                ) {
-                                    Icon(CairnIcons.Terrain, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.tracks_demo_btn), fontWeight = FontWeight.Bold)
-                                }
-                                OutlinedButton(
                                     onClick = { gpxPicker.launch(arrayOf("*/*")) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange, contentColor = Color(0xFF190801)),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(stringResource(R.string.tracks_open_gpx_btn))
+                                    Icon(CairnIcons.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.tracks_open_gpx_btn), fontWeight = FontWeight.Bold)
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = { showBackupDialog = true },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("restore_backup_empty_button")
-                            ) {
-                                Icon(CairnIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(stringResource(R.string.backup_empty_restore_btn))
+                                OutlinedButton(
+                                    onClick = { showBackupDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("restore_backup_empty_button")
+                                ) {
+                                    Icon(CairnIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.backup_empty_restore_btn))
+                                }
                             }
                         }
                     }
@@ -229,6 +222,7 @@ fun TracksScreen(
                 TrackCard(
                     track = track,
                     points = ptsCache[track.id].orEmpty(),
+                    onFollowTrack = { pendingFollowTrack = track },
                     onOpenVideo = { viewModel.openTrackInVideo(track.id) },
                     onShareGpx = { pendingShareTrack = track },
                     onDelete = { pendingDelete = track }
@@ -311,12 +305,32 @@ fun TracksScreen(
             }
         )
     }
+
+    pendingFollowTrack?.let { tr ->
+        FollowTrackDialog(
+            track = tr,
+            points = ptsCache[tr.id].orEmpty(),
+            gpsLat = recState.lastLat,
+            gpsLon = recState.lastLon,
+            onStart = { reverse, startFromNearest, navigateToStart ->
+                viewModel.followTrackOffline(
+                    track = tr,
+                    reverse = reverse,
+                    startFromNearest = startFromNearest,
+                    navigateToStart = navigateToStart
+                )
+                pendingFollowTrack = null
+            },
+            onDismiss = { pendingFollowTrack = null }
+        )
+    }
 }
 
 @Composable
 private fun TrackCard(
     track: TrackEntity,
     points: List<TrackPointEntity>,
+    onFollowTrack: () -> Unit,
     onOpenVideo: () -> Unit,
     onShareGpx: () -> Unit,
     onDelete: () -> Unit
@@ -385,21 +399,36 @@ private fun TrackCard(
             // Action row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Button(
+                    onClick = onFollowTrack,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF031722)),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("follow_track_button")
+                ) {
+                    Icon(CairnIcons.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.tracks_follow_btn), fontWeight = FontWeight.Bold, maxLines = 1)
+                }
                 Button(
                     onClick = onOpenVideo,
                     colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange, contentColor = Color(0xFF190801)),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("open_video_button")
                 ) {
-                    Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold)
+                    Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 IconButton(onClick = onShareGpx) {
                     Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share), tint = GlacierTeal)

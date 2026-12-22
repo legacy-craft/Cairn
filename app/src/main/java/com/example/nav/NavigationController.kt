@@ -1,0 +1,941 @@
+package com.example.nav
+
+import android.content.Context
+import com.example.R
+import com.example.data.ActivityProfile
+import com.example.data.GeoUtils
+import com.example.data.TrackPointEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Shared singleton controller managing:
+ * - Active turn-by-turn OSM navigation (Valhalla + OSRM fallback)
+ * - Exact OsmAnd-style roadblock avoid points (`exclude_locations`)
+ * - Multi-waypoint route planning ("calcolo a tavolino" -> measure / save GPX / navigate)
+ * - Offline GPX "Segui traccia" with geometry-extracted turn voice alerts
+ */
+object NavigationController {
+    private const val ACTIVE_ROUTE_FILE = "active_nav_route.json"
+    private const val REROUTE_COOLDOWN_MS = 22_000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val routingClient = OsmRoutingClient()
+
+    private val _state = MutableStateFlow(NavState())
+    val state: StateFlow<NavState> = _state.asStateFlow()
+
+    @Volatile
+    private var voiceEngine: NavigationVoiceEngine? = null
+    @Volatile
+    private var appContext: Context? = null
+    private var routeJob: Job? = null
+    private var planJob: Job? = null
+    private var searchJob: Job? = null
+
+    private val announcedPreSteps = mutableSetOf<Int>()
+    private val announcedNowSteps = mutableSetOf<Int>()
+    private var consecutiveOffRoute = 0
+    private var lastRerouteMs = 0L
+    private var offRouteSpoken = false
+    private var lastMatchedIndex = 0
+
+    fun init(context: Context, avoidRoads: Boolean, voiceEnabled: Boolean) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (voiceEngine == null) {
+            voiceEngine = NavigationVoiceEngine(ctx)
+        }
+        _state.value = _state.value.copy(
+            avoidRoads = avoidRoads,
+            voiceEnabled = voiceEnabled
+        )
+        if (_state.value.route == null) {
+            restoreRouteFromDisk(ctx)
+        }
+    }
+
+    fun setVoiceEnabled(enabled: Boolean) {
+        _state.value = _state.value.copy(voiceEnabled = enabled)
+        if (!enabled) voiceEngine?.stop()
+    }
+
+    fun setAvoidRoads(avoid: Boolean) {
+        _state.value = _state.value.copy(avoidRoads = avoid)
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(errorMessage = null)
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        _state.value = _state.value.copy(searchResults = emptyList(), isSearching = false)
+    }
+
+    fun searchPlaces(query: String, biasLat: Double?, biasLon: Double?) {
+        searchJob?.cancel()
+        if (query.trim().length < 2) {
+            _state.value = _state.value.copy(searchResults = emptyList(), isSearching = false)
+            return
+        }
+        searchJob = scope.launch {
+            _state.value = _state.value.copy(isSearching = true, errorMessage = null)
+            val res = routingClient.searchPlaces(query, biasLat, biasLon)
+            res.onSuccess { list ->
+                _state.value = _state.value.copy(searchResults = list, isSearching = false)
+            }.onFailure {
+                val ctx = appContext
+                _state.value = _state.value.copy(
+                    isSearching = false,
+                    searchResults = emptyList(),
+                    errorMessage = ctx?.getString(R.string.nav_error_search) ?: "Search failed"
+                )
+            }
+        }
+    }
+
+    // --- OsmAnd-style "Evita strada" roadblock points ---
+    fun addAvoidPoint(
+        lat: Double,
+        lon: Double,
+        currentGpsLat: Double?,
+        currentGpsLon: Double?,
+        profile: ActivityProfile
+    ) {
+        val nextList = _state.value.avoidPoints + NavRoutePoint(lat, lon)
+        _state.value = _state.value.copy(avoidPoints = nextList)
+        val snap = _state.value
+        if (snap.isPlanning && snap.plannerWaypoints.size >= 2) {
+            recalculatePlannedRoute(profile)
+        } else if (snap.isActive && snap.route != null && !snap.route.isFollowTrack) {
+            val sLat = currentGpsLat ?: snap.route.points.first().lat
+            val sLon = currentGpsLon ?: snap.route.points.first().lon
+            triggerAutoReroute(sLat, sLon, snap.route, force = true)
+        }
+    }
+
+    fun removeAvoidPoint(
+        index: Int,
+        currentGpsLat: Double?,
+        currentGpsLon: Double?,
+        profile: ActivityProfile
+    ) {
+        val cur = _state.value.avoidPoints
+        if (index !in cur.indices) return
+        val nextList = cur.toMutableList().apply { removeAt(index) }
+        _state.value = _state.value.copy(avoidPoints = nextList)
+        val snap = _state.value
+        if (snap.isPlanning && snap.plannerWaypoints.size >= 2) {
+            recalculatePlannedRoute(profile)
+        } else if (snap.isActive && snap.route != null && !snap.route.isFollowTrack) {
+            val sLat = currentGpsLat ?: snap.route.points.first().lat
+            val sLon = currentGpsLon ?: snap.route.points.first().lon
+            triggerAutoReroute(sLat, sLon, snap.route, force = true)
+        }
+    }
+
+    fun clearAvoidPoints(
+        currentGpsLat: Double?,
+        currentGpsLon: Double?,
+        profile: ActivityProfile
+    ) {
+        if (_state.value.avoidPoints.isEmpty()) return
+        _state.value = _state.value.copy(avoidPoints = emptyList())
+        val snap = _state.value
+        if (snap.isPlanning && snap.plannerWaypoints.size >= 2) {
+            recalculatePlannedRoute(profile)
+        } else if (snap.isActive && snap.route != null && !snap.route.isFollowTrack) {
+            val sLat = currentGpsLat ?: snap.route.points.first().lat
+            val sLon = currentGpsLon ?: snap.route.points.first().lon
+            triggerAutoReroute(sLat, sLon, snap.route, force = true)
+        }
+    }
+
+    // --- Multi-waypoint Route Planner ("calcolo a tavolino") ---
+    fun startPlanner(initialStart: PlannerWaypoint? = null) {
+        val existing = _state.value.plannerWaypoints
+        val list = if (existing.isNotEmpty()) existing else listOfNotNull(initialStart)
+        _state.value = _state.value.copy(
+            isPlanning = true,
+            plannerWaypoints = list,
+            errorMessage = null
+        )
+    }
+
+    fun stopPlanner() {
+        planJob?.cancel()
+        _state.value = _state.value.copy(
+            isPlanning = false,
+            isLoading = false,
+            plannerWaypoints = emptyList(),
+            plannedRoute = null
+        )
+    }
+
+    fun addPlannerWaypoint(lat: Double, lon: Double, label: String, profile: ActivityProfile) {
+        val next = _state.value.plannerWaypoints + PlannerWaypoint(lat, lon, label)
+        _state.value = _state.value.copy(plannerWaypoints = next, errorMessage = null)
+        if (next.size >= 2) {
+            recalculatePlannedRoute(profile)
+        }
+    }
+
+    fun undoPlannerWaypoint(profile: ActivityProfile) {
+        val cur = _state.value.plannerWaypoints
+        if (cur.isEmpty()) return
+        val next = cur.dropLast(1)
+        _state.value = _state.value.copy(
+            plannerWaypoints = next,
+            plannedRoute = if (next.size < 2) null else _state.value.plannedRoute
+        )
+        if (next.size >= 2) {
+            recalculatePlannedRoute(profile)
+        }
+    }
+
+    fun clearPlannerWaypoints() {
+        planJob?.cancel()
+        _state.value = _state.value.copy(
+            plannerWaypoints = emptyList(),
+            plannedRoute = null,
+            isLoading = false
+        )
+    }
+
+    fun recalculatePlannedRoute(profile: ActivityProfile) {
+        val snap = _state.value
+        val wps = snap.plannerWaypoints
+        if (wps.size < 2) return
+        val ctx = appContext ?: return
+        planJob?.cancel()
+        _state.value = snap.copy(isLoading = true, errorMessage = null)
+        planJob = scope.launch {
+            val destLabel = wps.last().label.ifBlank { ctx.getString(R.string.nav_dest_fallback) }
+            val res = routingClient.fetchMultiWaypointRoute(
+                waypoints = wps.map { NavRoutePoint(it.lat, it.lon) },
+                destLabel = destLabel,
+                profile = profile,
+                avoidRoads = snap.avoidRoads,
+                avoidPoints = snap.avoidPoints
+            )
+            res.onSuccess { route ->
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    plannedRoute = route,
+                    errorMessage = null
+                )
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    errorMessage = ctx.getString(R.string.nav_error_route, err.message ?: "offline")
+                )
+            }
+        }
+    }
+
+    fun activatePlannedRoute(onReady: (() -> Unit)? = null) {
+        val ctx = appContext ?: return
+        val planned = _state.value.plannedRoute ?: return
+        resetAnnouncementState()
+        saveRouteToDisk(ctx, planned)
+        val firstStepIdx = if (planned.steps.size > 1 && planned.steps[0].type == NavManeuverType.START) 1 else 0
+        val distNext = computeDistanceAlongFrom(planned, 0, planned.steps[firstStepIdx].startIndex)
+        _state.value = _state.value.copy(
+            isPlanning = false,
+            plannerWaypoints = emptyList(),
+            plannedRoute = null,
+            isActive = true,
+            isLoading = false,
+            isRerouting = false,
+            route = planned,
+            currentStepIndex = firstStepIdx,
+            distanceToNextM = distNext,
+            remainingDistanceM = planned.totalDistanceM,
+            remainingDurationSec = planned.totalDurationSec,
+            isOffRoute = false,
+            hasArrived = false,
+            errorMessage = null
+        )
+        onReady?.invoke()
+        if (_state.value.voiceEnabled) {
+            voiceEngine?.let { ve ->
+                val s = ctx.getString(R.string.nav_tts_started)
+                val next = ve.formatUpcomingSpeech(planned.steps[firstStepIdx], distNext)
+                ve.speak("$s. $next")
+            }
+        }
+    }
+
+    // --- Offline GPX "Segui traccia" (with reverse, nearest-point join & optional OSM approach) ---
+    fun startFollowTrack(
+        context: Context,
+        title: String,
+        profile: ActivityProfile,
+        points: List<TrackPointEntity>,
+        voiceEnabled: Boolean,
+        reverse: Boolean = false,
+        startFromNearest: Boolean = false,
+        navigateToStart: Boolean = false,
+        currentGpsLat: Double? = null,
+        currentGpsLon: Double? = null,
+        onReady: (() -> Unit)? = null,
+        onApproachFallback: (() -> Unit)? = null
+    ): Boolean {
+        if (points.size < 2) return false
+        val ctx = context.applicationContext
+        init(ctx, _state.value.avoidRoads, voiceEnabled)
+
+        val ordered = if (reverse) points.reversed() else points
+        val joinIdx = if (startFromNearest && currentGpsLat != null && currentGpsLon != null) {
+            findNearestPointIndex(ordered, currentGpsLat, currentGpsLon)
+                .coerceIn(0, (ordered.size - 2).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val activeSlice = ordered.subList(joinIdx, ordered.size)
+        val trackRoute = GpxTurnExtractor.buildFollowRoute(title, profile, activeSlice, isReversed = reverse) ?: return false
+
+        routeJob?.cancel()
+        planJob?.cancel()
+        resetAnnouncementState()
+
+        val entryPt = trackRoute.points.first()
+        val distToEntry = if (currentGpsLat != null && currentGpsLon != null) {
+            GeoUtils.haversineMeters(currentGpsLat, currentGpsLon, entryPt.lat, entryPt.lon)
+        } else {
+            0.0
+        }
+
+        val shouldFetchApproach = navigateToStart &&
+            currentGpsLat != null &&
+            currentGpsLon != null &&
+            distToEntry >= 60.0
+
+        if (!shouldFetchApproach) {
+            activateFollowRoute(ctx, trackRoute, voiceEnabled, isApproach = false, onReady = onReady)
+            return true
+        }
+
+        val avoidRoads = _state.value.avoidRoads
+        val avoidPts = _state.value.avoidPoints
+        _state.value = _state.value.copy(
+            isPlanning = false,
+            plannerWaypoints = emptyList(),
+            plannedRoute = null,
+            isLoading = true,
+            isRerouting = false,
+            errorMessage = null,
+            hasArrived = false,
+            isOffRoute = false,
+            voiceEnabled = voiceEnabled
+        )
+        routeJob = scope.launch {
+            val res = routingClient.fetchRoute(
+                startLat = currentGpsLat,
+                startLon = currentGpsLon,
+                destLat = entryPt.lat,
+                destLon = entryPt.lon,
+                destLabel = title,
+                profile = profile,
+                avoidRoads = avoidRoads,
+                avoidPoints = avoidPts
+            )
+            res.onSuccess { approach ->
+                val merged = mergeApproachWithFollowTrack(approach, trackRoute)
+                activateFollowRoute(ctx, merged, voiceEnabled, isApproach = true, onReady = onReady)
+            }.onFailure {
+                onApproachFallback?.invoke()
+                activateFollowRoute(ctx, trackRoute, voiceEnabled, isApproach = false, onReady = onReady)
+            }
+        }
+        return true
+    }
+
+    /** Reverses the currently active GPX follow-track in place (offline, from nearest point if GPS fix available). */
+    fun reverseActiveFollowTrack(
+        currentGpsLat: Double? = null,
+        currentGpsLon: Double? = null
+    ): Boolean {
+        val ctx = appContext ?: return false
+        val current = _state.value.route ?: return false
+        if (!current.isFollowTrack) return false
+        val startOffset = current.followTrackStartIndex.coerceIn(0, (current.points.size - 2).coerceAtLeast(0))
+        val gpxOnly = current.points.subList(startOffset, current.points.size)
+        if (gpxOnly.size < 2) return false
+        val reversedCoords = gpxOnly.reversed()
+        val joinIdx = if (currentGpsLat != null && currentGpsLon != null) {
+            var bestIdx = 0
+            var bestDist = Double.MAX_VALUE
+            for (i in reversedCoords.indices) {
+                val d = GeoUtils.haversineMeters(currentGpsLat, currentGpsLon, reversedCoords[i].lat, reversedCoords[i].lon)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = i
+                }
+            }
+            bestIdx.coerceIn(0, (reversedCoords.size - 2).coerceAtLeast(0))
+        } else {
+            0
+        }
+        val slice = reversedCoords.subList(joinIdx, reversedCoords.size)
+        val newRoute = GpxTurnExtractor.buildFollowRouteFromCoords(
+            title = current.destLabel,
+            profile = current.profile,
+            rawPoints = slice,
+            isReversed = !current.isReversed
+        ) ?: return false
+        routeJob?.cancel()
+        resetAnnouncementState()
+        saveRouteToDisk(ctx, newRoute)
+        val firstStepIdx = if (newRoute.steps.size > 1 && newRoute.steps[0].type == NavManeuverType.START) 1 else 0
+        val distNext = computeDistanceAlongFrom(newRoute, 0, newRoute.steps[firstStepIdx].startIndex)
+        _state.value = _state.value.copy(
+            isActive = true,
+            isLoading = false,
+            isRerouting = false,
+            route = newRoute,
+            currentStepIndex = firstStepIdx,
+            distanceToNextM = distNext,
+            remainingDistanceM = newRoute.totalDistanceM,
+            remainingDurationSec = newRoute.totalDurationSec,
+            isOffRoute = false,
+            hasArrived = false,
+            errorMessage = null
+        )
+        if (_state.value.voiceEnabled) {
+            voiceEngine?.let { ve ->
+                val msg = ctx.getString(R.string.nav_tts_reversed)
+                val next = ve.formatUpcomingSpeech(newRoute.steps[firstStepIdx], distNext)
+                ve.speak("$msg. $next")
+            }
+        }
+        return true
+    }
+
+    private fun activateFollowRoute(
+        ctx: Context,
+        route: NavRoute,
+        voiceEnabled: Boolean,
+        isApproach: Boolean,
+        onReady: (() -> Unit)?
+    ) {
+        saveRouteToDisk(ctx, route)
+        val firstStepIdx = if (route.steps.size > 1 && route.steps[0].type == NavManeuverType.START) 1 else 0
+        val distNext = computeDistanceAlongFrom(route, 0, route.steps[firstStepIdx].startIndex)
+        _state.value = _state.value.copy(
+            isPlanning = false,
+            plannerWaypoints = emptyList(),
+            plannedRoute = null,
+            isActive = true,
+            isLoading = false,
+            isRerouting = false,
+            route = route,
+            currentStepIndex = firstStepIdx,
+            distanceToNextM = distNext,
+            remainingDistanceM = route.totalDistanceM,
+            remainingDurationSec = route.totalDurationSec,
+            isOffRoute = false,
+            hasArrived = false,
+            voiceEnabled = voiceEnabled,
+            errorMessage = null
+        )
+        onReady?.invoke()
+        if (voiceEnabled) {
+            voiceEngine?.let { ve ->
+                val res = if (isApproach) R.string.nav_tts_follow_approach else R.string.nav_tts_follow_started
+                val s = ctx.getString(res)
+                val next = ve.formatUpcomingSpeech(route.steps[firstStepIdx], distNext)
+                ve.speak("$s. $next")
+            }
+        }
+    }
+
+    private fun findNearestPointIndex(points: List<TrackPointEntity>, lat: Double, lon: Double): Int {
+        var bestIdx = 0
+        var bestDist = Double.MAX_VALUE
+        for (i in points.indices) {
+            val d = GeoUtils.haversineMeters(lat, lon, points[i].lat, points[i].lon)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    internal fun mergeApproachWithFollowTrack(approach: NavRoute, trackRoute: NavRoute): NavRoute {
+        val approachOffset = (approach.points.size - 1).coerceAtLeast(0)
+        val mergedPoints = approach.points + trackRoute.points.drop(1)
+        val mergedSteps = ArrayList<NavStep>(approach.steps.size + trackRoute.steps.size)
+        for (s in approach.steps) {
+            if (s.type != NavManeuverType.ARRIVE) {
+                mergedSteps.add(s)
+            }
+        }
+        for (s in trackRoute.steps) {
+            val mappedType = if (s.type == NavManeuverType.START) NavManeuverType.CONTINUE else s.type
+            mergedSteps.add(
+                s.copy(
+                    type = mappedType,
+                    startIndex = (s.startIndex + approachOffset).coerceIn(0, mergedPoints.lastIndex),
+                    endIndex = (s.endIndex + approachOffset).coerceIn(0, mergedPoints.lastIndex)
+                )
+            )
+        }
+        return NavRoute(
+            destLat = trackRoute.destLat,
+            destLon = trackRoute.destLon,
+            destLabel = trackRoute.destLabel,
+            profile = trackRoute.profile,
+            avoidRoads = approach.avoidRoads,
+            points = mergedPoints,
+            steps = mergedSteps,
+            totalDistanceM = approach.totalDistanceM + trackRoute.totalDistanceM,
+            totalDurationSec = approach.totalDurationSec + trackRoute.totalDurationSec,
+            provider = "${approach.provider}+GPX",
+            isFollowTrack = true,
+            isReversed = trackRoute.isReversed,
+            followTrackStartIndex = approachOffset
+        )
+    }
+
+    // --- Point-to-Point Online OSM Navigation ---
+    fun startNavigation(
+        context: Context,
+        startLat: Double,
+        startLon: Double,
+        destLat: Double,
+        destLon: Double,
+        destLabel: String,
+        profile: ActivityProfile,
+        avoidRoads: Boolean,
+        voiceEnabled: Boolean,
+        onReady: (() -> Unit)? = null
+    ) {
+        val ctx = context.applicationContext
+        init(ctx, avoidRoads, voiceEnabled)
+        routeJob?.cancel()
+        resetAnnouncementState()
+
+        _state.value = _state.value.copy(
+            isLoading = true,
+            isRerouting = false,
+            errorMessage = null,
+            hasArrived = false,
+            isOffRoute = false,
+            avoidRoads = avoidRoads,
+            voiceEnabled = voiceEnabled
+        )
+
+        val avoidPts = _state.value.avoidPoints
+        routeJob = scope.launch {
+            val res = routingClient.fetchRoute(
+                startLat = startLat,
+                startLon = startLon,
+                destLat = destLat,
+                destLon = destLon,
+                destLabel = destLabel,
+                profile = profile,
+                avoidRoads = avoidRoads,
+                avoidPoints = avoidPts
+            )
+            res.onSuccess { route ->
+                saveRouteToDisk(ctx, route)
+                val firstStepIdx = if (route.steps.size > 1 && route.steps[0].type == NavManeuverType.START) 1 else 0
+                val distNext = computeDistanceAlongFrom(route, 0, route.steps[firstStepIdx].startIndex)
+                _state.value = _state.value.copy(
+                    isActive = true,
+                    isLoading = false,
+                    isRerouting = false,
+                    route = route,
+                    currentStepIndex = firstStepIdx,
+                    distanceToNextM = distNext,
+                    remainingDistanceM = route.totalDistanceM,
+                    remainingDurationSec = route.totalDurationSec,
+                    isOffRoute = false,
+                    hasArrived = false,
+                    errorMessage = null
+                )
+                onReady?.invoke()
+                if (_state.value.voiceEnabled) {
+                    val step = route.steps[firstStepIdx]
+                    val spoken = voiceEngine?.let { ve ->
+                        val startPhrase = ctx.getString(R.string.nav_tts_started)
+                        val nextPhrase = ve.formatUpcomingSpeech(step, distNext)
+                        "$startPhrase. $nextPhrase"
+                    }
+                    if (!spoken.isNullOrBlank()) voiceEngine?.speak(spoken)
+                }
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    isRerouting = false,
+                    errorMessage = ctx.getString(R.string.nav_error_route, err.message ?: "offline")
+                )
+            }
+        }
+    }
+
+    fun stopNavigation() {
+        routeJob?.cancel()
+        voiceEngine?.stop()
+        resetAnnouncementState()
+        appContext?.let { deleteRouteFromDisk(it) }
+        _state.value = _state.value.copy(
+            isActive = false,
+            isLoading = false,
+            isRerouting = false,
+            route = null,
+            currentStepIndex = 0,
+            distanceToNextM = 0.0,
+            remainingDistanceM = 0.0,
+            remainingDurationSec = 0.0,
+            isOffRoute = false,
+            hasArrived = false,
+            errorMessage = null
+        )
+    }
+
+    fun repeatCurrentInstruction() {
+        val snap = _state.value
+        val step = snap.currentStep ?: return
+        val ve = voiceEngine ?: return
+        val text = if (snap.hasArrived) {
+            appContext?.getString(R.string.nav_dir_arrive) ?: ""
+        } else if (snap.distanceToNextM <= immediateThreshold(snap.route?.profile ?: ActivityProfile.BIKE) * 1.4) {
+            ve.formatActionText(step)
+        } else {
+            ve.formatUpcomingSpeech(step, snap.distanceToNextM)
+        }
+        ve.speak(text)
+    }
+
+    fun currentNotificationSummary(): String? {
+        val snap = _state.value
+        if (!snap.isActive || snap.route == null) return null
+        val step = snap.currentStep ?: return null
+        val ve = voiceEngine ?: return null
+        val action = ve.formatActionText(step)
+        return "${GeoUtils.formatDistance(snap.distanceToNextM)} • $action"
+    }
+
+    /** Called on every live GPS fix from LocationRecordingService (background-safe). */
+    fun onLocationUpdate(lat: Double, lon: Double) {
+        val snap = _state.value
+        val route = snap.route ?: return
+        if (!snap.isActive || snap.hasArrived) return
+
+        val pts = route.points
+        if (pts.size < 2) return
+
+        val offRouteThreshold = when (route.profile) {
+            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 50.0
+            ActivityProfile.BIKE -> 55.0
+            ActivityProfile.MOTO, ActivityProfile.DRIVE -> 80.0
+        }
+
+        // Prefer a local window around lastMatchedIndex so closed loops / out-and-backs
+        // never jump straight from start to finish on fix #1; fall back to full scan if off-route.
+        val winStart = (lastMatchedIndex - 6).coerceAtLeast(0)
+        val winEnd = (lastMatchedIndex + 35).coerceAtMost(pts.lastIndex)
+        var bestIdx = winStart
+        var bestDistM = Double.MAX_VALUE
+        for (i in winStart..winEnd) {
+            val d = GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
+            if (d < bestDistM) {
+                bestDistM = d
+                bestIdx = i
+            }
+        }
+        if (bestDistM > offRouteThreshold) {
+            var globalIdx = 0
+            var globalDist = Double.MAX_VALUE
+            for (i in pts.indices) {
+                val d = GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
+                if (d < globalDist) {
+                    globalDist = d
+                    globalIdx = i
+                }
+            }
+            // Do not jump from the very start straight onto the tail of a closed loop
+            val isLoopStartJump = lastMatchedIndex < (pts.size / 4) && globalIdx > (pts.size * 3 / 4) && bestDistM <= offRouteThreshold * 1.8
+            if (!isLoopStartJump && globalDist < bestDistM) {
+                bestIdx = globalIdx
+                bestDistM = globalDist
+            }
+        }
+        lastMatchedIndex = bestIdx
+
+        val remDist = computeDistanceAlongFrom(route, bestIdx, pts.lastIndex)
+        val arrivalDist = GeoUtils.haversineMeters(lat, lon, route.destLat, route.destLon)
+        val arriveThreshold = when (route.profile) {
+            ActivityProfile.HIKE -> 22.0
+            ActivityProfile.BIKE -> 28.0
+            ActivityProfile.MOTO, ActivityProfile.DRIVE -> 40.0
+            ActivityProfile.CUSTOM -> 25.0
+        }
+        val nearEndOfRoute = bestIdx >= (pts.size - 1 - 12).coerceAtLeast(0) || remDist <= arriveThreshold * 3.5
+        if (arrivalDist <= arriveThreshold && nearEndOfRoute) {
+            _state.value = snap.copy(
+                hasArrived = true,
+                isOffRoute = false,
+                distanceToNextM = arrivalDist,
+                remainingDistanceM = 0.0,
+                remainingDurationSec = 0.0,
+                currentStepIndex = route.steps.lastIndex
+            )
+            if (snap.voiceEnabled) {
+                appContext?.getString(R.string.nav_dir_arrive)?.let { voiceEngine?.speak(it) }
+            }
+            appContext?.let { deleteRouteFromDisk(it) }
+            return
+        }
+
+        val isOff = bestDistM > offRouteThreshold
+        if (isOff) {
+            consecutiveOffRoute++
+        } else {
+            consecutiveOffRoute = 0
+            offRouteSpoken = false
+        }
+
+        val confirmedOffRoute = consecutiveOffRoute >= 2
+        if (confirmedOffRoute) {
+            if (!offRouteSpoken && snap.voiceEnabled) {
+                offRouteSpoken = true
+                appContext?.getString(R.string.nav_tts_off_route)?.let { voiceEngine?.speak(it) }
+            }
+            // Do NOT auto-reroute GPX follow-track: keep user strictly on their chosen GPX!
+            if (!route.isFollowTrack) {
+                val now = System.currentTimeMillis()
+                if (!snap.isRerouting && now - lastRerouteMs >= REROUTE_COOLDOWN_MS) {
+                    lastRerouteMs = now
+                    triggerAutoReroute(lat, lon, route, force = false)
+                }
+            }
+        }
+
+        val currentIdx = snap.currentStepIndex.coerceIn(0, route.steps.lastIndex)
+        var nextIdx = currentIdx
+        while (nextIdx < route.steps.lastIndex && route.steps[nextIdx].startIndex <= bestIdx + 1) {
+            val maneuverPt = pts[route.steps[nextIdx].startIndex]
+            val distToTurn = GeoUtils.haversineMeters(lat, lon, maneuverPt.lat, maneuverPt.lon)
+            if (bestIdx >= route.steps[nextIdx].startIndex + 1 || distToTurn < 16.0) {
+                nextIdx++
+            } else {
+                break
+            }
+        }
+        if (nextIdx == 0 && route.steps.size > 1 && route.steps[0].type == NavManeuverType.START) {
+            nextIdx = 1
+        }
+
+        val step = route.steps[nextIdx]
+        val distToNext = computeDistanceAlongFrom(route, bestIdx, step.startIndex)
+            .let { if (it < 1.0) GeoUtils.haversineMeters(lat, lon, pts[step.startIndex].lat, pts[step.startIndex].lon) else it }
+        val speedRatio = if (route.totalDistanceM > 10.0) (remDist / route.totalDistanceM).coerceIn(0.0, 1.0) else 0.0
+        val remSec = route.totalDurationSec * speedRatio
+
+        _state.value = snap.copy(
+            currentStepIndex = nextIdx,
+            distanceToNextM = distToNext,
+            remainingDistanceM = remDist,
+            remainingDurationSec = remSec,
+            isOffRoute = confirmedOffRoute
+        )
+
+        if (snap.voiceEnabled && !confirmedOffRoute && step.type != NavManeuverType.START) {
+            val preThresh = preAlertThreshold(route.profile)
+            val nowThresh = immediateThreshold(route.profile)
+
+            if (distToNext <= nowThresh && nextIdx !in announcedNowSteps) {
+                announcedNowSteps.add(nextIdx)
+                announcedPreSteps.add(nextIdx)
+                voiceEngine?.let { ve -> ve.speak(ve.formatActionText(step)) }
+            } else if (distToNext in (nowThresh + 15.0)..preThresh && nextIdx !in announcedPreSteps) {
+                announcedPreSteps.add(nextIdx)
+                voiceEngine?.let { ve -> ve.speak(ve.formatUpcomingSpeech(step, distToNext)) }
+            }
+        }
+    }
+
+    private fun triggerAutoReroute(lat: Double, lon: Double, oldRoute: NavRoute, force: Boolean) {
+        val ctx = appContext ?: return
+        _state.value = _state.value.copy(isRerouting = true, errorMessage = null)
+        routeJob?.cancel()
+        val avoidPts = _state.value.avoidPoints
+        routeJob = scope.launch {
+            val res = routingClient.fetchRoute(
+                startLat = lat,
+                startLon = lon,
+                destLat = oldRoute.destLat,
+                destLon = oldRoute.destLon,
+                destLabel = oldRoute.destLabel,
+                profile = oldRoute.profile,
+                avoidRoads = oldRoute.avoidRoads,
+                avoidPoints = avoidPts
+            )
+            res.onSuccess { newRoute ->
+                resetAnnouncementState()
+                saveRouteToDisk(ctx, newRoute)
+                val firstStepIdx = if (newRoute.steps.size > 1 && newRoute.steps[0].type == NavManeuverType.START) 1 else 0
+                val distNext = computeDistanceAlongFrom(newRoute, 0, newRoute.steps[firstStepIdx].startIndex)
+                _state.value = _state.value.copy(
+                    isActive = true,
+                    isRerouting = false,
+                    isOffRoute = false,
+                    route = newRoute,
+                    currentStepIndex = firstStepIdx,
+                    distanceToNextM = distNext,
+                    remainingDistanceM = newRoute.totalDistanceM,
+                    remainingDurationSec = newRoute.totalDurationSec,
+                    errorMessage = null
+                )
+                if (_state.value.voiceEnabled && !force) {
+                    voiceEngine?.let { ve ->
+                        val rerouted = ctx.getString(R.string.nav_tts_rerouted)
+                        ve.speak("$rerouted. ${ve.formatUpcomingSpeech(newRoute.steps[firstStepIdx], distNext)}")
+                    }
+                }
+            }.onFailure { err ->
+                _state.value = _state.value.copy(
+                    isRerouting = false,
+                    errorMessage = if (force) ctx.getString(R.string.nav_error_route, err.message ?: "offline") else null
+                )
+            }
+        }
+    }
+
+    private fun preAlertThreshold(profile: ActivityProfile): Double = when (profile) {
+        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 90.0
+        ActivityProfile.BIKE -> 190.0
+        ActivityProfile.MOTO, ActivityProfile.DRIVE -> 380.0
+    }
+
+    private fun immediateThreshold(profile: ActivityProfile): Double = when (profile) {
+        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 22.0
+        ActivityProfile.BIKE -> 40.0
+        ActivityProfile.MOTO, ActivityProfile.DRIVE -> 65.0
+    }
+
+    private fun computeDistanceAlongFrom(route: NavRoute, fromIdx: Int, toIdx: Int): Double {
+        val pts = route.points
+        val start = fromIdx.coerceIn(0, pts.lastIndex)
+        val end = toIdx.coerceIn(0, pts.lastIndex)
+        if (end <= start) return 0.0
+        var sum = 0.0
+        for (i in start until end) {
+            sum += GeoUtils.haversineMeters(pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)
+        }
+        return sum
+    }
+
+    private fun resetAnnouncementState() {
+        announcedPreSteps.clear()
+        announcedNowSteps.clear()
+        consecutiveOffRoute = 0
+        offRouteSpoken = false
+        lastMatchedIndex = 0
+    }
+
+    private fun saveRouteToDisk(context: Context, route: NavRoute) {
+        runCatching {
+            val ptsArr = JSONArray()
+            for (p in route.points) {
+                ptsArr.put(JSONArray().put(p.lat).put(p.lon))
+            }
+            val stepsArr = JSONArray()
+            for (s in route.steps) {
+                stepsArr.put(
+                    JSONObject()
+                        .put("type", s.type.name)
+                        .put("dist", s.distanceMeters)
+                        .put("start", s.startIndex)
+                        .put("end", s.endIndex)
+                        .put("exit", s.roundaboutExit)
+                )
+            }
+            val root = JSONObject()
+                .put("destLat", route.destLat)
+                .put("destLon", route.destLon)
+                .put("destLabel", route.destLabel)
+                .put("profile", route.profile.name)
+                .put("avoidRoads", route.avoidRoads)
+                .put("totalDist", route.totalDistanceM)
+                .put("totalDur", route.totalDurationSec)
+                .put("provider", route.provider)
+                .put("isFollowTrack", route.isFollowTrack)
+                .put("isReversed", route.isReversed)
+                .put("followTrackStartIndex", route.followTrackStartIndex)
+                .put("points", ptsArr)
+                .put("steps", stepsArr)
+            File(context.filesDir, ACTIVE_ROUTE_FILE).writeText(root.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun restoreRouteFromDisk(context: Context) {
+        scope.launch {
+            runCatching {
+                val f = File(context.filesDir, ACTIVE_ROUTE_FILE)
+                if (!f.exists()) return@launch
+                val root = JSONObject(f.readText(Charsets.UTF_8))
+                val ptsArr = root.getJSONArray("points")
+                val pts = ArrayList<NavRoutePoint>(ptsArr.length())
+                for (i in 0 until ptsArr.length()) {
+                    val pair = ptsArr.getJSONArray(i)
+                    pts.add(NavRoutePoint(pair.getDouble(0), pair.getDouble(1)))
+                }
+                val stepsArr = root.getJSONArray("steps")
+                val steps = ArrayList<NavStep>(stepsArr.length())
+                for (i in 0 until stepsArr.length()) {
+                    val s = stepsArr.getJSONObject(i)
+                    val type = runCatching { NavManeuverType.valueOf(s.getString("type")) }.getOrDefault(NavManeuverType.CONTINUE)
+                    steps.add(NavStep(type, s.optDouble("dist", 0.0), s.optInt("start", 0), s.optInt("end", 0), s.optInt("exit", 0)))
+                }
+                if (pts.size >= 2 && steps.isNotEmpty()) {
+                    val route = NavRoute(
+                        destLat = root.getDouble("destLat"),
+                        destLon = root.getDouble("destLon"),
+                        destLabel = root.optString("destLabel", ""),
+                        profile = ActivityProfile.fromStored(root.optString("profile")),
+                        avoidRoads = root.optBoolean("avoidRoads", true),
+                        points = pts,
+                        steps = steps,
+                        totalDistanceM = root.optDouble("totalDist", 0.0),
+                        totalDurationSec = root.optDouble("totalDur", 0.0),
+                        provider = root.optString("provider", "Valhalla"),
+                        isFollowTrack = root.optBoolean("isFollowTrack", false),
+                        isReversed = root.optBoolean("isReversed", false),
+                        followTrackStartIndex = root.optInt("followTrackStartIndex", 0)
+                    )
+                    val firstStepIdx = if (steps.size > 1 && steps[0].type == NavManeuverType.START) 1 else 0
+                    _state.value = _state.value.copy(
+                        isActive = true,
+                        route = route,
+                        currentStepIndex = firstStepIdx,
+                        remainingDistanceM = route.totalDistanceM,
+                        remainingDurationSec = route.totalDurationSec,
+                        distanceToNextM = route.steps[firstStepIdx].distanceMeters
+                    )
+                }
+            }
+        }
+    }
+
+    private fun deleteRouteFromDisk(context: Context) {
+        runCatching {
+            val f = File(context.filesDir, ACTIVE_ROUTE_FILE)
+            if (f.exists()) f.delete()
+        }
+    }
+}

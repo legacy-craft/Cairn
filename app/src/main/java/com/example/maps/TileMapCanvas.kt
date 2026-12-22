@@ -131,9 +131,15 @@ fun TileMapCanvas(
     onCameraChange: (lat: Double, lon: Double, zoom: Float) -> Unit,
     trackPoints: List<TrackPointEntity> = emptyList(),
     ghostTracks: List<List<TrackPointEntity>> = emptyList(),
+    navRoutePoints: List<com.example.nav.NavRoutePoint> = emptyList(),
+    plannedRoutePoints: List<com.example.nav.NavRoutePoint> = emptyList(),
+    plannerWaypoints: List<com.example.nav.PlannerWaypoint> = emptyList(),
+    avoidPoints: List<com.example.nav.NavRoutePoint> = emptyList(),
     fieldNotes: List<TrackNoteEntity> = emptyList(),
     viewpoints: List<ViewpointEntity> = emptyList(),
     measuredPoint: MeasuredPoint? = null,
+    onMapTap: ((lat: Double, lon: Double) -> Unit)? = null,
+    onAvoidPointClick: ((Int) -> Unit)? = null,
     onMapLongPress: ((lat: Double, lon: Double) -> Unit)? = null,
     onViewpointClick: ((ViewpointEntity) -> Unit)? = null,
     routeColorMode: RouteColorMode = RouteColorMode.SOLID,
@@ -142,16 +148,18 @@ fun TileMapCanvas(
     currentAccuracyM: Float = 0f,
     bearingDeg: Float = 0f,
     isPovMode: Boolean = false,
+    rotateMapByBearing: Boolean = false,
     showDownloadBox: Boolean = false,
     onVisibleBoundsChanged: ((BoundingBox) -> Unit)? = null,
     peakPoint: Pair<Double, Double>? = null,
     modifier: Modifier = Modifier
 ) {
     val tileRevision by tileEngine.tileRevision.collectAsStateWithLifecycle()
+    val shouldRotate = isPovMode || rotateMapByBearing
 
     // Track shortest-arc rotation continuously so 359° -> 1° never spins full-circle
-    var continuousTargetRot by remember { mutableFloatStateOf(if (isPovMode) -bearingDeg else 0f) }
-    val rawTargetRot = if (isPovMode) -bearingDeg else 0f
+    var continuousTargetRot by remember { mutableFloatStateOf(if (shouldRotate) -bearingDeg else 0f) }
+    val rawTargetRot = if (shouldRotate) -bearingDeg else 0f
     LaunchedEffect(rawTargetRot) {
         var delta = (rawTargetRot - (continuousTargetRot % 360f))
         while (delta > 180f) delta -= 360f
@@ -209,7 +217,10 @@ fun TileMapCanvas(
     val curRot by rememberUpdatedState(smoothRotation)
     val curTilt by rememberUpdatedState(smoothTilt)
     val curViewpoints by rememberUpdatedState(viewpoints)
+    val curAvoidPoints by rememberUpdatedState(avoidPoints)
     val curOnCameraChange by rememberUpdatedState(onCameraChange)
+    val curOnMapTap by rememberUpdatedState(onMapTap)
+    val curOnAvoidPointClick by rememberUpdatedState(onAvoidPointClick)
     val curOnLongPress by rememberUpdatedState(onMapLongPress)
     val curOnViewpointClick by rememberUpdatedState(onViewpointClick)
 
@@ -291,6 +302,33 @@ fun TileMapCanvas(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { tapOffset ->
+                        val avoidClick = curOnAvoidPointClick
+                        if (avoidClick != null && curAvoidPoints.isNotEmpty()) {
+                            var bestAvoidIdx = -1
+                            var bestAvoidDist = hitRadiusPx
+                            for (idx in curAvoidPoints.indices) {
+                                val ap = curAvoidPoints[idx]
+                                val sp = latLonToScreenApprox(ap.lat, ap.lon) ?: continue
+                                val d = hypot(tapOffset.x - sp.x, tapOffset.y - sp.y)
+                                if (d <= bestAvoidDist) {
+                                    bestAvoidDist = d
+                                    bestAvoidIdx = idx
+                                }
+                            }
+                            if (bestAvoidIdx >= 0) {
+                                avoidClick(bestAvoidIdx)
+                                return@detectTapGestures
+                            }
+                        }
+
+                        val mapTap = curOnMapTap
+                        if (mapTap != null) {
+                            screenToLatLon(tapOffset)?.let { (la, lo) ->
+                                mapTap(la, lo)
+                            }
+                            return@detectTapGestures
+                        }
+
                         val vpClick = curOnViewpointClick ?: return@detectTapGestures
                         var bestVp: ViewpointEntity? = null
                         var bestDist = hitRadiusPx
@@ -472,6 +510,96 @@ fun TileMapCanvas(
                             style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dash)
                         )
                     }
+                }
+            }
+
+            if (plannedRoutePoints.size >= 2) {
+                val planPath = Path()
+                val firstPl = projectedScreen(plannedRoutePoints.first().lat, plannedRoutePoints.first().lon)
+                planPath.moveTo(firstPl.x, firstPl.y)
+                for (i in 1 until plannedRoutePoints.size) {
+                    val p = projectedScreen(plannedRoutePoints[i].lat, plannedRoutePoints[i].lon)
+                    planPath.lineTo(p.x, p.y)
+                }
+                drawPath(
+                    path = planPath,
+                    color = Color(0xCC061621),
+                    style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = planPath,
+                    color = Color(0xFFA78BFA),
+                    style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            if (navRoutePoints.size >= 2) {
+                val navPath = Path()
+                val firstNav = projectedScreen(navRoutePoints.first().lat, navRoutePoints.first().lon)
+                navPath.moveTo(firstNav.x, firstNav.y)
+                for (i in 1 until navRoutePoints.size) {
+                    val p = projectedScreen(navRoutePoints[i].lat, navRoutePoints[i].lon)
+                    navPath.lineTo(p.x, p.y)
+                }
+                drawPath(
+                    path = navPath,
+                    color = Color(0xCC061621),
+                    style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = navPath,
+                    color = Color(0xFF38BDF8),
+                    style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                val destPt = projectedScreen(navRoutePoints.last().lat, navRoutePoints.last().lon)
+                drawCircle(color = Color(0x4438BDF8), radius = 26f, center = destPt)
+                drawCircle(color = Color(0xFF061621), radius = 14f, center = destPt)
+                drawCircle(color = Color.White, radius = 11.5f, center = destPt)
+                drawCircle(color = Color(0xFF38BDF8), radius = 7.5f, center = destPt)
+            }
+
+            // Planner waypoint pins (Start green, intermediates numbered purple/blue, End orange)
+            if (plannerWaypoints.isNotEmpty()) {
+                vpLabelPaint.textSize = labelTextSizePx * 0.95f
+                plannerWaypoints.forEachIndexed { idx, wp ->
+                    val sp = projectedScreen(wp.lat, wp.lon)
+                    val pinColor = when {
+                        idx == 0 -> GlacierTeal
+                        idx == plannerWaypoints.lastIndex && plannerWaypoints.size >= 2 -> AlpineOrange
+                        else -> Color(0xFFA78BFA)
+                    }
+                    drawCircle(color = Color(0xFF0B110E), radius = 15f, center = sp)
+                    drawCircle(color = pinColor, radius = 12f, center = sp)
+                    val txt = when {
+                        idx == 0 -> "S"
+                        idx == plannerWaypoints.lastIndex && plannerWaypoints.size >= 2 -> "F"
+                        else -> idx.toString()
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawText(
+                            txt,
+                            sp.x,
+                            sp.y + labelTextSizePx * 0.34f,
+                            vpLabelPaint
+                        )
+                    }
+                }
+            }
+
+            // OsmAnd-style "Evita strada" roadblock pins (tap to remove)
+            if (avoidPoints.isNotEmpty()) {
+                avoidPoints.forEach { ap ->
+                    val sp = projectedScreen(ap.lat, ap.lon)
+                    drawCircle(color = Color(0x55FF3B5C), radius = 20f, center = sp)
+                    drawCircle(color = Color.White, radius = 12f, center = sp)
+                    drawCircle(color = Color(0xFFDC2626), radius = 9.5f, center = sp)
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(sp.x - 5.5f, sp.y),
+                        end = Offset(sp.x + 5.5f, sp.y),
+                        strokeWidth = 3.2f,
+                        cap = StrokeCap.Round
+                    )
                 }
             }
 
