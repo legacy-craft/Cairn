@@ -16,6 +16,7 @@ import com.example.data.SourceType
 import com.example.data.TileCacheDao
 import com.example.data.TileCacheEntryEntity
 import com.example.data.TileMode
+import com.example.data.TrackPointEntity
 import com.example.data.WmsCapabilitiesResult
 import com.example.data.WmsLayerInfo
 import com.example.data.WmsVersion
@@ -57,7 +58,7 @@ class LocalTileEngine(
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadSemaphore = Semaphore(4) // Max 4 concurrent requests
-    private val osmHostSemaphore = Semaphore(2) // Polite concurrency for OSM / OpenTopoMap tile servers
+    private val osmHostSemaphore = Semaphore(2) // Polite concurrency for OSM / CyclOSM tile servers
     private val inFlightKeys = mutableSetOf<String>()
     private val failedCooldownUntilMs = ConcurrentHashMap<String, Long>()
     private val tileRevisionCounter = AtomicLong(0L)
@@ -191,8 +192,8 @@ class LocalTileEngine(
                 if (mode != TileMode.AUTO || !isNetworkAvailable()) return@launch
                 if (z > source.maxZoom || z < source.minZoom) return@launch
 
-                val useOsmLimit = source.urlTemplate.contains("opentopomap.org", ignoreCase = true) ||
-                    source.urlTemplate.contains("openstreetmap.org", ignoreCase = true)
+                val useOsmLimit = source.urlTemplate.contains("openstreetmap.org", ignoreCase = true) ||
+                    source.urlTemplate.contains("openstreetmap.fr", ignoreCase = true)
                 val sem = if (useOsmLimit) osmHostSemaphore else downloadSemaphore
                 sem.withPermit {
                     val bytes = fetchTileBytes(source, z, x, y)
@@ -363,6 +364,7 @@ class LocalTileEngine(
         bbox: BoundingBox,
         zoom: Int,
         allowNetwork: Boolean,
+        trackPoints: List<TrackPointEntity> = emptyList(),
         onProgress: (Int, Int) -> Unit
     ): Map<String, Bitmap> = withContext(Dispatchers.IO) {
         // Expand bbox by 35% margin so diagonal POV rotation and overview frames stay covered
@@ -414,6 +416,35 @@ class LocalTileEngine(
         }
         coords.addAll(targetCoords)
 
+        // 3. Preload crisp higher-zoom corridor tiles right along the route for sharp follow-camera rendering
+        if (trackPoints.size >= 2) {
+            val desiredFollowZ = (targetZ + 2).coerceAtMost(min(16, source.maxZoom))
+            for (fz in desiredFollowZ downTo (targetZ + 1)) {
+                val nTiles = 1 shl fz
+                val corridorSet = LinkedHashSet<Triple<Int, Int, Int>>()
+                val stride = (trackPoints.size / 140).coerceAtLeast(1)
+                var idx = 0
+                while (idx < trackPoints.size) {
+                    val pt = trackPoints[idx]
+                    val (tx, ty) = GeoUtils.latLonToTileXY(pt.lat, pt.lon, fz)
+                    for (dx in -1..1) {
+                        for (dy in -1..1) {
+                            val nx = (tx + dx).coerceIn(0, nTiles - 1)
+                            val ny = (ty + dy).coerceIn(0, nTiles - 1)
+                            corridorSet.add(Triple(fz, nx, ny))
+                        }
+                    }
+                    if (corridorSet.size > 96) break
+                    if (idx == trackPoints.lastIndex) break
+                    idx = (idx + stride).coerceAtMost(trackPoints.lastIndex)
+                }
+                if (corridorSet.size <= 96) {
+                    coords.addAll(corridorSet)
+                    break
+                }
+            }
+        }
+
         val uniqueCoords = coords.distinct()
         val result = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
         val done = AtomicInteger(0)
@@ -447,17 +478,34 @@ class LocalTileEngine(
         return if (preservedParams.isEmpty()) hostAndPath else "$hostAndPath?${preservedParams.joinToString("&")}"
     }
 
+    companion object {
+        private const val THUNDERFOREST_PLACEHOLDER = "THUNDERFOREST_API_KEY_DEFAULT_VALUE"
+
+        fun hasThunderforestApiKey(): Boolean {
+            val k = com.example.BuildConfig.THUNDERFOREST_API_KEY.trim()
+            return k.isNotEmpty() && k != THUNDERFOREST_PLACEHOLDER
+        }
+    }
+
     /** Builds either an XYZ tile URL or a standard WMS GetMap URL with correct axis ordering */
     fun buildTileUrl(source: MapSourceEntity, z: Int, x: Int, y: Int): String {
         return when (source.sourceType) {
             SourceType.XYZ -> {
                 val subs = source.subdomains.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 val sub = if (subs.isNotEmpty()) subs[(x + y) % subs.size] else ""
-                source.urlTemplate
+                var url = source.urlTemplate
                     .replace("{s}", sub)
                     .replace("{z}", z.toString())
                     .replace("{x}", x.toString())
                     .replace("{y}", y.toString())
+                if (url.contains("thunderforest.com", ignoreCase = true) &&
+                    !url.contains("apikey=", ignoreCase = true) &&
+                    hasThunderforestApiKey()
+                ) {
+                    val sep = if (url.contains("?")) "&" else "?"
+                    url += "${sep}apikey=${com.example.BuildConfig.THUNDERFOREST_API_KEY.trim()}"
+                }
+                url
             }
             SourceType.WMS -> {
                 val base = sanitizeWmsBaseUrl(source.urlTemplate)
@@ -609,6 +657,11 @@ class LocalTileEngine(
 
     private fun fetchTileBytes(source: MapSourceEntity, z: Int, x: Int, y: Int): ByteArray? {
         val url = buildTileUrl(source, z, x, y)
+        if (url.contains("thunderforest.com", ignoreCase = true) &&
+            !url.contains("apikey=", ignoreCase = true)
+        ) {
+            return null
+        }
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "CairnAndroid/1.0 (local-gps-app)")

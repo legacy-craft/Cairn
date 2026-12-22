@@ -220,7 +220,7 @@ fun MapLongPressDialog(
                         .heightIn(min = 48.dp)
                         .testTag("longpress_measure_beeline_button")
                 ) {
-                    Icon(CairnIcons.AltRoute, contentDescription = null, tint = SummitGold, modifier = Modifier.size(18.dp))
+                    Icon(CairnIcons.Straighten, contentDescription = null, tint = SummitGold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.beeline_measure_btn), color = SummitGold)
                 }
@@ -420,19 +420,27 @@ fun ViewpointDetailDialog(
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.nav_go_btn), fontWeight = FontWeight.Bold)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onMeasureBeeline,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(stringResource(R.string.beeline_measure_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onCenter,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(stringResource(R.string.vp_center_btn))
-                    }
+                OutlinedButton(
+                    onClick = onMeasureBeeline,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("viewpoint_measure_beeline_button")
+                ) {
+                    Icon(CairnIcons.Straighten, contentDescription = null, tint = SummitGold, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.beeline_measure_btn), color = SummitGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onCenter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("viewpoint_center_button")
+                ) {
+                    Icon(CairnIcons.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.vp_center_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         },

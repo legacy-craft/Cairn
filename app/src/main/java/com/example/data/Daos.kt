@@ -26,6 +26,9 @@ interface MapSourceDao {
 
     @Query("DELETE FROM map_sources WHERE id = :id AND isPreset = 0")
     suspend fun deleteCustom(id: String)
+
+    @Query("DELETE FROM map_sources WHERE id = :id")
+    suspend fun deleteById(id: String)
 }
 
 @Dao

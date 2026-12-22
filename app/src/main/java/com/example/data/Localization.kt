@@ -90,6 +90,12 @@ object L10n {
     }
 
     @StringRes
+    fun videoResolutionLabelRes(res: VideoResolution): Int = when (res) {
+        VideoResolution.SD_480 -> R.string.video_res_480
+        VideoResolution.HD_720 -> R.string.video_res_720
+    }
+
+    @StringRes
     fun soundtrackLabelRes(soundtrack: VideoSoundtrack): Int = when (soundtrack) {
         VideoSoundtrack.NONE -> R.string.sound_none
         VideoSoundtrack.CAIRN_DRUMS -> R.string.sound_cairn_drums

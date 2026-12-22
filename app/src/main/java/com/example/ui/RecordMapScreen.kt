@@ -511,7 +511,7 @@ fun RecordMapScreen(
                     modifier = Modifier.testTag("ghost_tracks_toggle")
                 ) {
                     Icon(
-                        imageVector = CairnIcons.Route,
+                        imageVector = CairnIcons.AltRoute,
                         contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
                         tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -596,6 +596,7 @@ fun RecordMapScreen(
                     onToggleDirectMode = { viewModel.togglePlannerDirectMode() },
                     onUndo = { viewModel.undoPlannerWaypoint() },
                     onClearAvoids = { viewModel.clearAvoidPoints() },
+                    onSearchWaypoint = { showNavSearchDialog = true },
                     onSaveGpx = { viewModel.savePlannedRouteAsGpx() },
                     onNavigate = { viewModel.launchPlannedRoute() },
                     onClose = { viewModel.stopRoutePlanner() }
@@ -645,7 +646,7 @@ fun RecordMapScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = CairnIcons.AltRoute,
+                            imageVector = CairnIcons.Straighten,
                             contentDescription = null,
                             tint = SummitGold,
                             modifier = Modifier.size(16.dp)
@@ -1169,7 +1170,7 @@ fun RecordMapScreen(
                 if (navState.isPlanning) {
                     viewModel.addPlannerWaypoint(res.lat, res.lon, res.name)
                 } else {
-                    viewModel.startNavigationTo(res.lat, res.lon, res.name)
+                    viewModel.previewNavigationTo(res.lat, res.lon, res.name)
                 }
             },
             onDismiss = {
@@ -1191,7 +1192,7 @@ fun RecordMapScreen(
             },
             onNavigate = {
                 pendingLongPressLatLon = null
-                viewModel.startNavigationTo(
+                viewModel.previewNavigationTo(
                     pLat,
                     pLon,
                     String.format(Locale.US, "%.4f, %.4f", pLat, pLon)
@@ -1245,7 +1246,7 @@ fun RecordMapScreen(
             },
             onNavigate = {
                 selectedViewpoint = null
-                viewModel.startNavigationTo(vp.lat, vp.lon, vp.name)
+                viewModel.previewNavigationTo(vp.lat, vp.lon, vp.name)
             },
             onCenter = {
                 viewModel.focusViewpoint(vp)

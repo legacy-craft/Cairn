@@ -12,17 +12,6 @@ import kotlinx.coroutines.launch
 object PresetMapSources {
     val all = listOf(
         MapSourceEntity(
-            id = "opentopomap",
-            name = "OpenTopoMap",
-            type = SourceType.XYZ.name,
-            urlTemplate = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
-            attribution = "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)",
-            subdomains = "a,b,c",
-            minZoom = 1,
-            maxZoom = 17,
-            isPreset = true
-        ),
-        MapSourceEntity(
             id = "osm_standard",
             name = "OpenStreetMap Standard",
             type = SourceType.XYZ.name,
@@ -31,6 +20,17 @@ object PresetMapSources {
             subdomains = "",
             minZoom = 1,
             maxZoom = 19,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "thunderforest_outdoors",
+            name = "Thunderforest Outdoors",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://{s}.tile.thunderforest.com/outdoors/{z}/{x}/{y}.png",
+            attribution = "Maps © Thunderforest, Data © OpenStreetMap contributors",
+            subdomains = "a,b,c",
+            minZoom = 1,
+            maxZoom = 18,
             isPreset = true
         ),
         MapSourceEntity(
@@ -134,6 +134,7 @@ abstract class SentieroDatabase : RoomDatabase() {
                             super.onCreate(db)
                             INSTANCE?.let { database ->
                                 CoroutineScope(Dispatchers.IO).launch {
+                                    database.mapSourceDao().deleteById("opentopomap")
                                     database.mapSourceDao().insertAllIgnore(PresetMapSources.all)
                                 }
                             }
@@ -142,8 +143,9 @@ abstract class SentieroDatabase : RoomDatabase() {
                     .build()
                     .also { db ->
                         INSTANCE = db
-                        // Guarantee presets exist even after edge-case migrations
+                        // Guarantee presets stay synced and remove retired OpenTopoMap preset
                         CoroutineScope(Dispatchers.IO).launch {
+                            db.mapSourceDao().deleteById("opentopomap")
                             db.mapSourceDao().insertAllIgnore(PresetMapSources.all)
                         }
                     }

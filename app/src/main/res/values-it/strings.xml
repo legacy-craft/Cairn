@@ -219,7 +219,9 @@
     <string name="video_export_section">Esportazione social MP4 (30 fps)</string>
     <string name="video_speed_label">Velocità riproduzione: %1$.2fx</string>
     <string name="video_duration_label">Durata video: %1$d s</string>
-    <string name="video_bitrate_label">Bitrate target: %1$d Mbps (H.264)</string>
+    <string name="video_res_480">480p Leggero</string>
+    <string name="video_res_720">720p HD</string>
+    <string name="video_bitrate_label">Qualità: %1$.1f Mbps • ~%2$.1f MB stimati</string>
     <string name="video_slowmo_switch">Rallenta su foto e vetta</string>
     <string name="video_summary_switch">Scheda riepilogativa finale</string>
     <string name="video_soundtrack_section">Sottofondo musicale (0 KB)</string>
@@ -428,6 +430,8 @@
     <string name="planner_start_label">Partenza</string>
     <string name="planner_tap_hint">Tocca mappa per tappe (%1$d)</string>
     <string name="planner_subtitle">Tocca la mappa per aggiungere tappe (tocca pin = modifica)</string>
+    <string name="planner_preview_subtitle">Tocca mappa o cerca per aggiungere tappe intermedie</string>
+    <string name="planner_search_cd">Cerca tappa intermedia</string>
     <string name="planner_undo_btn">Annulla</string>
     <string name="planner_direct_btn">Linea d’aria</string>
     <string name="planner_direct_leg_cd">Alterna sentiero OSM o linea d’aria</string>
@@ -439,7 +443,7 @@
     <string name="planner_wp_end">Arrivo</string>
     <string name="planner_wp_stop">Tappa %1$d</string>
     <string name="planner_save_gpx_btn">Salva GPX</string>
-    <string name="planner_go_btn">Naviga</string>
+    <string name="planner_go_btn">Avvia nav.</string>
     <string name="planner_default_title">Pianificato %1$s</string>
     <string name="planner_saved_gpx">Salvato come GPX (%1$s)</string>
     <string name="orient_dialog_title">Orientamento della mappa</string>
@@ -471,4 +475,5 @@
     <string name="follow_badge_reversed">Invertita</string>
     <string name="follow_badge_approach">Trasferimento</string>
     <string name="nav_tts_joined_track">Sei sulla traccia, segui il percorso</string>
+    <string name="msg_thunderforest_key_missing">Imposta THUNDERFOREST_API_KEY nei Secrets di AI Studio per usare Thunderforest Outdoors</string>
 </resources>

@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.map
 private val Context.sentieroPrefs by preferencesDataStore(name = "sentiero_settings")
 
 data class UserMapPreferences(
-    val baseSourceId: String = "opentopomap",
+    val baseSourceId: String = "osm_standard",
     val overlaySourceId: String = "esri_imagery",
     val overlayOpacity: Float = 0.0f,
     val tileMode: TileMode = TileMode.AUTO,
@@ -60,12 +60,13 @@ class PreferencesStore(private val context: Context) {
         val NAV_VOICE_ENABLED = booleanPreferencesKey("nav_voice_enabled")
         val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
+        val MIGRATED_DEFAULT_OSM_V1 = booleanPreferencesKey("migrated_default_osm_v1")
     }
 
     val prefsFlow: Flow<UserMapPreferences> = context.sentieroPrefs.data.map { p ->
         UserMapPreferences(
-            baseSourceId = p[Keys.BASE_SOURCE_ID] ?: "opentopomap",
-            overlaySourceId = p[Keys.OVERLAY_SOURCE_ID] ?: "esri_imagery",
+            baseSourceId = p[Keys.BASE_SOURCE_ID]?.takeUnless { it == "opentopomap" } ?: "osm_standard",
+            overlaySourceId = p[Keys.OVERLAY_SOURCE_ID]?.takeUnless { it == "opentopomap" } ?: "esri_imagery",
             overlayOpacity = (p[Keys.OVERLAY_OPACITY] ?: 0.0f).coerceIn(0f, 1f),
             tileMode = runCatching {
                 TileMode.valueOf(p[Keys.TILE_MODE] ?: TileMode.AUTO.name)
@@ -93,6 +94,18 @@ class PreferencesStore(private val context: Context) {
             backupTreeUri = p[Keys.BACKUP_TREE_URI]?.takeIf { it.isNotBlank() },
             lastBackupMs = p[Keys.LAST_BACKUP_MS] ?: 0L
         )
+    }
+
+    suspend fun migrateDefaultBaseToOsm() {
+        context.sentieroPrefs.edit { p ->
+            if (p[Keys.MIGRATED_DEFAULT_OSM_V1] != true) {
+                val cur = p[Keys.BASE_SOURCE_ID]
+                if (cur == null || cur == "opentopomap") {
+                    p[Keys.BASE_SOURCE_ID] = "osm_standard"
+                }
+                p[Keys.MIGRATED_DEFAULT_OSM_V1] = true
+            }
+        }
     }
 
     suspend fun setBaseSourceId(id: String) {

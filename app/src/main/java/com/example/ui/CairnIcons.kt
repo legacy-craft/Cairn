@@ -1145,6 +1145,49 @@ object CairnIcons {
             return _stop!!
         }
 
+    private var _straighten: ImageVector? = null
+    val Straighten: ImageVector
+        get() {
+            _straighten?.let { return it }
+            _straighten = materialIcon(name = "Outlined.Straighten") {
+                materialPath {
+                    moveTo(21.0f, 6.0f)
+                    horizontalLineTo(3.0f)
+                    curveTo(1.9f, 6.0f, 1.0f, 6.9f, 1.0f, 8.0f)
+                    verticalLineToRelative(8.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    horizontalLineToRelative(18.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    verticalLineTo(8.0f)
+                    curveTo(23.0f, 6.9f, 22.1f, 6.0f, 21.0f, 6.0f)
+                    close()
+                    moveTo(21.0f, 16.0f)
+                    horizontalLineTo(3.0f)
+                    verticalLineTo(8.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(8.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(8.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(8.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(8.0f)
+                    horizontalLineToRelative(2.0f)
+                    verticalLineTo(16.0f)
+                    close()
+                }
+            }
+            return _straighten!!
+        }
+
     private var _terrain: ImageVector? = null
     val Terrain: ImageVector
         get() {

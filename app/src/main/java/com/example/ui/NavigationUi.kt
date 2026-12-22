@@ -666,6 +666,7 @@ fun RoutePlannerBar(
     onToggleDirectMode: () -> Unit,
     onUndo: () -> Unit,
     onClearAvoids: () -> Unit,
+    onSearchWaypoint: () -> Unit,
     onSaveGpx: () -> Unit,
     onNavigate: () -> Unit,
     onClose: () -> Unit,
@@ -720,7 +721,18 @@ fun RoutePlannerBar(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                    } else if (navState.plannerInsertBeforeFinish) {
+                        Text(
+                            text = stringResource(R.string.planner_preview_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
+                }
+                IconButton(onClick = onSearchWaypoint, modifier = Modifier.testTag("planner_search_button")) {
+                    Icon(Icons.Outlined.Search, contentDescription = stringResource(R.string.planner_search_cd), modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = onClose, modifier = Modifier.testTag("planner_close_button")) {
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close), modifier = Modifier.size(18.dp))

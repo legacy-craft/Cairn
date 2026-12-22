@@ -219,7 +219,9 @@
     <string name="video_export_section">Export social MP4 (30 fps)</string>
     <string name="video_speed_label">Vitesse de lecture : %1$.2fx</string>
     <string name="video_duration_label">Durée vidéo : %1$d s</string>
-    <string name="video_bitrate_label">Débit cible : %1$d Mbps (H.264)</string>
+    <string name="video_res_480">480p Léger</string>
+    <string name="video_res_720">720p HD</string>
+    <string name="video_bitrate_label">Qualité : %1$.1f Mbps • ~%2$.1f Mo est.</string>
     <string name="video_slowmo_switch">Ralentir sur photos et sommet</string>
     <string name="video_summary_switch">Carte récapitulative finale</string>
     <string name="video_soundtrack_section">Ambiance musicale (0 Ko)</string>
@@ -428,6 +430,8 @@
     <string name="planner_start_label">Départ</string>
     <string name="planner_tap_hint">Touchez la carte (%1$d)</string>
     <string name="planner_subtitle">Touchez la carte pour ajouter des étapes (pin = éditer)</string>
+    <string name="planner_preview_subtitle">Touchez la carte ou cherchez des étapes intermédiaires</string>
+    <string name="planner_search_cd">Chercher une étape intermédiaire</string>
     <string name="planner_undo_btn">Annuler</string>
     <string name="planner_direct_btn">Ligne droite</string>
     <string name="planner_direct_leg_cd">Alterner sentier OSM ou ligne droite</string>
@@ -439,7 +443,7 @@
     <string name="planner_wp_end">Arrivée</string>
     <string name="planner_wp_stop">Étape %1$d</string>
     <string name="planner_save_gpx_btn">Sauver GPX</string>
-    <string name="planner_go_btn">Aller</string>
+    <string name="planner_go_btn">Démarrer</string>
     <string name="planner_default_title">Planifié %1$s</string>
     <string name="planner_saved_gpx">Enregistré en GPX (%1$s)</string>
     <string name="orient_dialog_title">Orientation de la carte</string>
@@ -471,4 +475,5 @@
     <string name="follow_badge_reversed">Inversée</string>
     <string name="follow_badge_approach">Approche</string>
     <string name="nav_tts_joined_track">Vous êtes sur la trace, suivez le parcours</string>
+    <string name="msg_thunderforest_key_missing">Définissez THUNDERFOREST_API_KEY dans les Secrets d’AI Studio pour Thunderforest Outdoors</string>
 </resources>

@@ -73,15 +73,15 @@ object ReliveVideoExporter {
             val bbox = GeoUtils.computeBoundingBox(trimmedPoints) ?: error("Bounding box non valido")
             val stats = GeoUtils.computeStats(trimmedPoints)
             val cumDist = GeoUtils.cumulativeDistances(trimmedPoints)
-            val width = config.format.width
-            val height = config.format.height
-            val baseZoom = ReliveFrameRenderer.chooseBestZoom(bbox, width, height)
+            val width = config.exportWidth
+            val height = config.exportHeight
+            val baseZoom = ReliveFrameRenderer.chooseBestZoom(bbox, config.format.width, config.format.height)
             val tileZoom = (baseZoom + config.mapZoomOffset.toInt()).coerceIn(8, 16)
             val allowNet = tileMode == TileMode.AUTO
 
             // Step 1: Pre-load bounding box tiles before encoding starts
             onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, 0, 0), 0.05f))
-            val baseTiles = tileEngine.preloadTrackTiles(baseSource, bbox, tileZoom, allowNet) { d, t ->
+            val baseTiles = tileEngine.preloadTrackTiles(baseSource, bbox, tileZoom, allowNet, trackPoints = trimmedPoints) { d, t ->
                 val f = if (t > 0) d.toFloat() / t else 1f
                 onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, d, t), 0.05f + f * 0.22f))
             }
@@ -108,7 +108,7 @@ object ReliveVideoExporter {
             val fps = config.fps.coerceIn(24, 30)
             val durationSec = config.durationSeconds.coerceIn(10, 120)
             val totalFrames = durationSec * fps
-            val bitrateBps = config.bitrateMbps.coerceIn(6, 12) * 1_000_000
+            val bitrateBps = config.bitrateKbps.coerceIn(700, 6000) * 1_000
 
             val encodedAudio = if (config.soundtrack != VideoSoundtrack.NONE) {
                 onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))

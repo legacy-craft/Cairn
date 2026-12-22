@@ -221,6 +221,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
+            prefsStore.migrateDefaultBaseToOsm()
+            if (db.tileCacheDao().getAllPathsForSource("opentopomap").isNotEmpty()) {
+                tileEngine.clearSourceCache("opentopomap", tier = null)
+            }
             val initialPrefs = prefsStore.prefsFlow.first()
             tileEngine.autoCacheLimitMb = initialPrefs.autoCacheLimitMb
             com.example.nav.NavigationController.init(app, initialPrefs.navAvoidRoads, initialPrefs.navVoiceEnabled)
@@ -543,6 +547,30 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun previewNavigationTo(destLat: Double, destLon: Double, destLabel: String) {
+        val snap = recordingState.value
+        val startLat = snap.lastLat ?: _cameraLat.value
+        val startLon = snap.lastLon ?: _cameraLon.value
+        if (snap.lastLat == null || snap.lastLon == null) {
+            _toastMessage.value = app.getString(R.string.nav_using_map_center)
+        }
+        val startWp = com.example.nav.PlannerWaypoint(
+            lat = startLat,
+            lon = startLon,
+            label = app.getString(R.string.planner_start_label)
+        )
+        val destWp = com.example.nav.PlannerWaypoint(
+            lat = destLat,
+            lon = destLon,
+            label = destLabel.ifBlank { app.getString(R.string.nav_dest_fallback) }
+        )
+        com.example.nav.NavigationController.openRoutePreview(
+            start = startWp,
+            destination = destWp,
+            profile = prefs.value.activityProfile
+        )
+    }
+
     // --- Multi-waypoint Route Planner ("calcolo a tavolino") ---
     fun startRoutePlanner(useCurrentGpsAsStart: Boolean = false) {
         val snap = recordingState.value
@@ -777,11 +805,21 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setBaseSource(id: String) {
-        viewModelScope.launch { prefsStore.setBaseSourceId(id) }
+        viewModelScope.launch {
+            prefsStore.setBaseSourceId(id)
+            if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
+                _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
+            }
+        }
     }
 
     fun setOverlaySource(id: String) {
-        viewModelScope.launch { prefsStore.setOverlaySourceId(id) }
+        viewModelScope.launch {
+            prefsStore.setOverlaySourceId(id)
+            if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
+                _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
+            }
+        }
     }
 
     fun setOverlayOpacity(opacity: Float) {
@@ -966,7 +1004,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             tileEngine.clearSourceCache(id, tier = null)
             db.mapSourceDao().deleteCustom(id)
-            if (prefs.value.baseSourceId == id) prefsStore.setBaseSourceId("opentopomap")
+            if (prefs.value.baseSourceId == id) prefsStore.setBaseSourceId("osm_standard")
             if (prefs.value.overlaySourceId == id) prefsStore.setOverlaySourceId("esri_imagery")
             _toastMessage.value = app.getString(R.string.msg_source_removed)
             scheduleAutoBackup()
@@ -1321,6 +1359,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun selectVideoBaseSource(id: String) {
         _videoBaseSourceId.value = id
+        if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
+            _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
+        }
         preloadPreviewTiles()
     }
 
@@ -1360,7 +1401,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 withContext(Dispatchers.IO) { db.mapSourceDao().getAll() }
             }
             val base = sources.find { it.id == desiredBaseId } ?: sources.firstOrNull() ?: return@launch
-            _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet) { _, _ -> }
+            _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet, trackPoints = pts) { _, _ -> }
             _previewOverlayTiles.value = emptyMap()
         }
     }

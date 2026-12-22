@@ -22,6 +22,7 @@ import com.example.data.VideoLabels
 import com.example.maps.Map3DCamera
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -472,7 +473,7 @@ object ReliveFrameRenderer {
         val smoothPeakZoom = 0.24f * sample.peakBump
         val camZoom = (baseZoomF + followZoomBoost + overviewZoomFit + smoothPeakZoom + userZoomOffset).coerceIn(6f, 18.5f)
         val scaleFactor = 2.0.pow((camZoom - tileZoom).toDouble()).toFloat()
-        val tileSizePx = 256f * scaleFactor
+        val tileSizePx = 256f * scaleFactor * scale
         val numTiles = 1 shl tileZoom
         val worldPx = numTiles * tileSizePx
 
@@ -517,8 +518,15 @@ object ReliveFrameRenderer {
         val isTransformed = abs(rotDeg) > 0.15f || abs(tiltDeg) > 0.15f
         val perspValues = FloatArray(9).also { perspMatrix.getValues(it) }
 
-        val eleSpan = max(stats.maxAltitudeM - stats.minAltitudeM, 15.0)
-        val maxLiftPx = (if (isPov) 128f else 88f) * scale * (0.65f + 0.35f * (1f - closingOverviewWeight))
+        // Crisp dynamic tile zoom selection: use finer corridor tiles when zoomed in,
+        // seamlessly falling back to overview tileZoom where only base coverage exists.
+        val renderTileZoom = camZoom.roundToInt().coerceIn(tileZoom, (tileZoom + 2).coerceAtMost(16))
+        val renderScaleFactor = 2.0.pow((camZoom - renderTileZoom).toDouble()).toFloat()
+        val renderTileSizePx = 256f * renderScaleFactor * scale
+        val renderNumTiles = 1 shl renderTileZoom
+        val renderWorldPx = renderNumTiles * renderTileSizePx
+        val renderLeftWorldPx = (cWx * renderWorldPx).toFloat() - pivotX
+        val renderTopWorldPx = (cWy * renderWorldPx).toFloat() - pivotY
 
         fun isValidCoord(lat: Double, lon: Double): Boolean {
             return lat.isFinite() && lon.isFinite() &&
@@ -536,18 +544,11 @@ object ReliveFrameRenderer {
             }
         }
 
-        fun liftFor(ele: Double, screenY: Float): Float {
-            val depthScale = ((screenY / height.toFloat()).coerceIn(0.22f, 1.30f)) * 0.45f + 0.62f
-            return (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx * depthScale
-        }
-
-        fun projectElevatedOrNull(lat: Double, lon: Double, ele: Double): Pair<Float, Float>? {
+        fun projectGroundOrNull(lat: Double, lon: Double): Pair<Float, Float>? {
             if (!isValidCoord(lat, lon)) return null
             val h = projectGroundH(lat, lon)
             if (!h.isInFront) return null
-            val gx = h.x / h.w
-            val gy = h.y / h.w
-            return gx to (gy - liftFor(ele, gy))
+            return (h.x / h.w) to (h.y / h.w)
         }
 
         fun depthPinScale(screenY: Float): Float {
@@ -557,11 +558,9 @@ object ReliveFrameRenderer {
 
         fun drawClippedRoutePath(
             endIdx: Int,
-            elevated: Boolean,
             paint: Paint,
             tipLatOpt: Double? = null,
-            tipLonOpt: Double? = null,
-            tipEleOpt: Double? = null
+            tipLonOpt: Double? = null
         ) {
             if (endIdx <= 0) return
             val path = Path()
@@ -581,8 +580,8 @@ object ReliveFrameRenderer {
                 val h1 = projectGroundH(p1.lat, p1.lon)
                 val clipped = Map3DCamera.clipSegmentByW(h0, h1)
                 if (clipped != null) {
-                    val y0 = if (elevated) clipped.first.second - liftFor(p0.ele, clipped.first.second) else clipped.first.second
-                    val y1 = if (elevated) clipped.second.second - liftFor(p1.ele, clipped.second.second) else clipped.second.second
+                    val y0 = clipped.first.second
+                    val y1 = clipped.second.second
                     if (!hasOpen || !h0.isInFront) {
                         path.moveTo(clipped.first.first, y0)
                     }
@@ -601,10 +600,8 @@ object ReliveFrameRenderer {
                     val h1 = projectGroundH(tipLatOpt, tipLonOpt)
                     val clipped = Map3DCamera.clipSegmentByW(h0, h1)
                     if (clipped != null) {
-                        val y0 = if (elevated) clipped.first.second - liftFor(pLast.ele, clipped.first.second) else clipped.first.second
-                        val y1 = if (elevated && tipEleOpt != null) clipped.second.second - liftFor(tipEleOpt, clipped.second.second) else clipped.second.second
-                        if (!hasOpen || !h0.isInFront) path.moveTo(clipped.first.first, y0)
-                        path.lineTo(clipped.second.first, y1)
+                        if (!hasOpen || !h0.isInFront) path.moveTo(clipped.first.first, clipped.first.second)
+                        path.lineTo(clipped.second.first, clipped.second.second)
                     }
                 }
             }
@@ -617,9 +614,22 @@ object ReliveFrameRenderer {
         // 1. BASE raster map layer in true 3D drone perspective
         canvas.save()
         if (isTransformed) canvas.concat(perspMatrix)
-        drawGrid(canvas, width, height, leftWorldPx, topWorldPx, tileSizePx, drawRadius)
+        drawGrid(canvas, width, height, renderLeftWorldPx, renderTopWorldPx, renderTileSizePx, drawRadius)
         val baseTilePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { alpha = 255 }
-        drawTilesWithFallback(canvas, width, height, tileZoom, leftWorldPx, topWorldPx, tileSizePx, baseTiles, drawRadius, pivotX, pivotY, baseTilePaint)
+        drawTilesWithFallback(
+            canvas,
+            width,
+            height,
+            renderTileZoom,
+            renderLeftWorldPx,
+            renderTopWorldPx,
+            renderTileSizePx,
+            baseTiles,
+            drawRadius,
+            pivotX,
+            pivotY,
+            baseTilePaint
+        )
         canvas.restore()
 
         // Atmospheric horizon sky haze matching 3D drone perspective
@@ -639,95 +649,59 @@ object ReliveFrameRenderer {
         canvas.drawRect(0f, 0f, width.toFloat(), horizonH, cardBgPaint)
         cardBgPaint.shader = null
 
-        // 2. Faint planned route guide on ground
+        // 2. Crisp planned route guide flush on the flat map plane
+        val ghostCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 7.5f * scale
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb(110, 10, 16, 14)
+        }
         val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 5f * scale
+            strokeWidth = 3.6f * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = Color.argb(95, 241, 245, 242)
+            color = Color.argb(175, 245, 249, 246)
         }
-        drawClippedRoutePath(points.lastIndex, elevated = true, paint = ghostPaint)
+        drawClippedRoutePath(points.lastIndex, paint = ghostCasingPaint)
+        drawClippedRoutePath(points.lastIndex, paint = ghostPaint)
 
-        // 3. Solid 3D elevation curtain wall + dark ground shadow (split across gaps/behind-camera points)
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // 3. Map-hugging animated route (zero floating height or curtain shadow on a flat map!)
+        val outerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 12f * scale
+            strokeWidth = 22f * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = Color.argb((125 * tiltFrac).roundToInt(), 4, 8, 7)
-        }
-        drawClippedRoutePath(curIdx, elevated = false, paint = shadowPaint, tipLatOpt = tipLat, tipLonOpt = tipLon)
-
-        val curtainFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb((68 * tiltFrac).roundToInt(), 255, 175, 42)
-        }
-        if (curIdx > 0) {
-            val stride = (points.size / 110).coerceAtLeast(1)
-            val chunkGround = mutableListOf<Pair<Float, Float>>()
-            val chunkElev = mutableListOf<Pair<Float, Float>>()
-
-            fun flushCurtain() {
-                if (chunkGround.size >= 2) {
-                    val cp = Path()
-                    cp.moveTo(chunkGround.first().first, chunkGround.first().second)
-                    for (e in chunkElev) cp.lineTo(e.first, e.second)
-                    for (g in chunkGround.asReversed()) cp.lineTo(g.first, g.second)
-                    cp.close()
-                    canvas.drawPath(cp, curtainFillPaint)
-                }
-                chunkGround.clear()
-                chunkElev.clear()
+            color = if (config.routeColorMode == RouteColorMode.SOLID) {
+                Color.argb(58, 255, 107, 44)
+            } else {
+                Color.argb(65, 6, 10, 9)
             }
-
-            var prevPt: TrackPointEntity? = null
-            var k = 0
-            while (k <= curIdx) {
-                val p = points[k]
-                val validJump = prevPt == null || (
-                    prevPt.segmentIndex == p.segmentIndex &&
-                        GeoUtils.haversineMeters(prevPt.lat, prevPt.lon, p.lat, p.lon) <= 2500.0
-                    )
-                if (!validJump) flushCurtain()
-                val h = if (isValidCoord(p.lat, p.lon)) projectGroundH(p.lat, p.lon) else null
-                if (h != null && h.isInFront) {
-                    val gx = h.x / h.w
-                    val gy = h.y / h.w
-                    chunkGround.add(gx to gy)
-                    chunkElev.add(gx to (gy - liftFor(p.ele, gy)))
-                } else {
-                    flushCurtain()
-                }
-                prevPt = p
-                if (k == curIdx) break
-                k = (k + stride).coerceAtMost(curIdx)
-            }
-            if (isValidCoord(tipLat, tipLon)) {
-                val th = projectGroundH(tipLat, tipLon)
-                if (th.isInFront) {
-                    val gx = th.x / th.w
-                    val gy = th.y / th.w
-                    chunkGround.add(gx to gy)
-                    chunkElev.add(gx to (gy - liftFor(curEle, gy)))
-                }
-            }
-            flushCurtain()
         }
+        drawClippedRoutePath(curIdx, paint = outerGlowPaint, tipLatOpt = tipLat, tipLonOpt = tipLon)
 
-        // 4. Glowing 3D elevated animated route
-        lineDarkCasing.strokeWidth = 17f * scale
-        drawClippedRoutePath(curIdx, elevated = true, paint = lineDarkCasing, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
+        lineDarkCasing.strokeWidth = 15.5f * scale
+        lineDarkCasing.color = Color.argb(232, 10, 17, 14)
+        drawClippedRoutePath(curIdx, paint = lineDarkCasing, tipLatOpt = tipLat, tipLonOpt = tipLon)
+
         if (config.routeColorMode == RouteColorMode.SOLID) {
-            lineHaloPaint.strokeWidth = 24f * scale
-            lineMainPaint.strokeWidth = 10f * scale
-            drawClippedRoutePath(curIdx, elevated = true, paint = lineHaloPaint, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
-            drawClippedRoutePath(curIdx, elevated = true, paint = lineMainPaint, tipLatOpt = tipLat, tipLonOpt = tipLon, tipEleOpt = curEle)
+            lineHaloPaint.strokeWidth = 11f * scale
+            lineMainPaint.strokeWidth = 9.5f * scale
+            drawClippedRoutePath(curIdx, paint = lineMainPaint, tipLatOpt = tipLat, tipLonOpt = tipLon)
+            val specularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.8f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = Color.argb(115, 255, 234, 200)
+            }
+            drawClippedRoutePath(curIdx, paint = specularPaint, tipLatOpt = tipLat, tipLonOpt = tipLon)
         } else {
             val segPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
-                strokeWidth = 11f * scale
+                strokeWidth = 9.5f * scale
             }
             for (i in 1..curIdx) {
                 val p0 = points[i - 1]
@@ -736,10 +710,8 @@ object ReliveFrameRenderer {
                 if (!isValidCoord(p0.lat, p0.lon) || !isValidCoord(p1.lat, p1.lon)) continue
                 if (GeoUtils.haversineMeters(p0.lat, p0.lon, p1.lat, p1.lon) > 2500.0) continue
                 val clipped = Map3DCamera.clipSegmentByW(projectGroundH(p0.lat, p0.lon), projectGroundH(p1.lat, p1.lon)) ?: continue
-                val y0 = clipped.first.second - liftFor(p0.ele, clipped.first.second)
-                val y1 = clipped.second.second - liftFor(p1.ele, clipped.second.second)
                 segPaint.color = GeoUtils.metricColorArgb(metricData.values[i], config.routeColorMode)
-                canvas.drawLine(clipped.first.first, y0, clipped.second.first, y1, segPaint)
+                canvas.drawLine(clipped.first.first, clipped.first.second, clipped.second.first, clipped.second.second, segPaint)
             }
             if (curIdx < points.size && isValidCoord(tipLat, tipLon)) {
                 val pLast = points[curIdx]
@@ -748,28 +720,48 @@ object ReliveFrameRenderer {
                 ) {
                     val clipped = Map3DCamera.clipSegmentByW(projectGroundH(pLast.lat, pLast.lon), projectGroundH(tipLat, tipLon))
                     if (clipped != null) {
-                        val y0 = clipped.first.second - liftFor(pLast.ele, clipped.first.second)
-                        val y1 = clipped.second.second - liftFor(curEle, clipped.second.second)
                         segPaint.color = GeoUtils.metricColorArgb(metricData.values[curIdx], config.routeColorMode)
-                        canvas.drawLine(clipped.first.first, y0, clipped.second.first, y1, segPaint)
+                        canvas.drawLine(clipped.first.first, clipped.first.second, clipped.second.first, clipped.second.second, segPaint)
                     }
                 }
             }
         }
 
-        // 5. Leading Comet / 3D Navigator Cursor
-        val tipElev = projectElevatedOrNull(tipLat, tipLon, curEle)
-        if (tipElev != null) {
-            val tipX = tipElev.first
-            val tipY = tipElev.second
-            if (isPov && closingOverviewWeight < 0.7f) {
-                cardBgPaint.color = Color.argb(85, 255, 107, 44)
-                canvas.drawCircle(tipX, tipY, 32f * scale, cardBgPaint)
+        // 4. Leading Grounded Navigator Cursor
+        val tipGround = projectGroundOrNull(tipLat, tipLon)
+        if (tipGround != null) {
+            val tipX = tipGround.first
+            val tipY = tipGround.second
+            if (closingOverviewWeight < 0.7f) {
+                val aheadIdx = (curIdx + 3).coerceAtMost(points.lastIndex)
+                val backIdx = (curIdx - 2).coerceAtLeast(0)
+                val aheadPt = points[aheadIdx]
+                val backPt = points[backIdx]
+                val aheadProj = projectGroundOrNull(aheadPt.lat, aheadPt.lon)
+                val backProj = projectGroundOrNull(backPt.lat, backPt.lon)
+                val dirDx: Float
+                val dirDy: Float
+                if (aheadProj != null && hypot((aheadProj.first - tipX).toDouble(), (aheadProj.second - tipY).toDouble()) > 2.5) {
+                    dirDx = aheadProj.first - tipX
+                    dirDy = aheadProj.second - tipY
+                } else if (backProj != null && hypot((tipX - backProj.first).toDouble(), (tipY - backProj.second).toDouble()) > 2.5) {
+                    dirDx = tipX - backProj.first
+                    dirDy = tipY - backProj.second
+                } else {
+                    dirDx = 0f
+                    dirDy = -1f
+                }
+                val chevronAngleDeg = (Math.toDegrees(atan2(dirDy.toDouble(), dirDx.toDouble())) + 90.0).toFloat()
+
+                cardBgPaint.color = Color.argb(95, 255, 107, 44)
+                canvas.drawCircle(tipX, tipY, 30f * scale, cardBgPaint)
+                canvas.save()
+                canvas.rotate(chevronAngleDeg, tipX, tipY)
                 val chev = Path().apply {
-                    moveTo(tipX, tipY - 26f * scale)
-                    lineTo(tipX + 19f * scale, tipY + 17f * scale)
-                    lineTo(tipX, tipY + 6f * scale)
-                    lineTo(tipX - 19f * scale, tipY + 17f * scale)
+                    moveTo(tipX, tipY - 24f * scale)
+                    lineTo(tipX + 18f * scale, tipY + 15f * scale)
+                    lineTo(tipX, tipY + 5f * scale)
+                    lineTo(tipX - 18f * scale, tipY + 15f * scale)
                     close()
                 }
                 val chevStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -781,8 +773,9 @@ object ReliveFrameRenderer {
                 cardBgPaint.color = Color.parseColor("#FF6B2C")
                 canvas.drawPath(chev, chevStroke)
                 canvas.drawPath(chev, cardBgPaint)
+                canvas.restore()
             } else {
-                cardBgPaint.color = Color.argb(90, 255, 107, 44)
+                cardBgPaint.color = Color.argb(95, 255, 107, 44)
                 canvas.drawCircle(tipX, tipY, 24f * scale, cardBgPaint)
                 canvas.drawCircle(tipX, tipY, 13f * scale, whitePaint)
                 cardBgPaint.color = Color.parseColor("#FF6B2C")
@@ -790,7 +783,7 @@ object ReliveFrameRenderer {
             }
         }
 
-        // 6. 3D Standing Lollipop Billboard Pins with collision avoidance & active pin drawn on top
+        // 5. Map-Anchored Lollipop Billboard Pins with collision avoidance & active pin drawn on top
         val occupiedLabelRects = mutableListOf<RectF>()
         val pinMargin = 90f * scale
 
@@ -799,7 +792,7 @@ object ReliveFrameRenderer {
         }
 
         val startPt = points[0]
-        projectElevatedOrNull(startPt.lat, startPt.lon, startPt.ele)?.let { (startX, startY) ->
+        projectGroundOrNull(startPt.lat, startPt.lon)?.let { (startX, startY) ->
             if (isPinOnScreen(startX, startY)) {
                 val startDS = depthPinScale(startY)
                 drawStartBannerPin(
@@ -830,7 +823,7 @@ object ReliveFrameRenderer {
 
         val queuedPins = mutableListOf<QueuedPin>()
         if (stats.peakIndex >= 0) {
-            projectElevatedOrNull(stats.peakLat, stats.peakLon, stats.maxAltitudeM)?.let { (px, py) ->
+            projectGroundOrNull(stats.peakLat, stats.peakLon)?.let { (px, py) ->
                 if (isPinOnScreen(px, py)) {
                     val ds = depthPinScale(py)
                     val peakVisited = sample.routeProgress >= peakProgress - 0.02f || closingOverviewWeight > 0.25f
@@ -852,7 +845,7 @@ object ReliveFrameRenderer {
         if (stats.maxSpeedKmh >= 15.0) {
             val spdIdx = (maxSpeedProgress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val spdPt = points[spdIdx]
-            projectElevatedOrNull(spdPt.lat, spdPt.lon, spdPt.ele)?.let { (sx, sy) ->
+            projectGroundOrNull(spdPt.lat, spdPt.lon)?.let { (sx, sy) ->
                 if (isPinOnScreen(sx, sy)) {
                     val ds = depthPinScale(sy)
                     val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || closingOverviewWeight > 0.25f
@@ -874,7 +867,7 @@ object ReliveFrameRenderer {
         for (pin in photoPins) {
             val pinIdx = (pin.progress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val pinPt = points[pinIdx]
-            projectElevatedOrNull(pinPt.lat, pinPt.lon, pinPt.ele)?.let { (phX, phY) ->
+            projectGroundOrNull(pinPt.lat, pinPt.lon)?.let { (phX, phY) ->
                 if (isPinOnScreen(phX, phY)) {
                     val ds = depthPinScale(phY)
                     val isVisited = sample.routeProgress >= pin.progress - 0.015f || closingOverviewWeight > 0.25f
@@ -1130,18 +1123,27 @@ object ReliveFrameRenderer {
             cardBgPaint
         )
 
-        // Vertical stem
+        // Upright circular badge — nudge upward cleanly if intersecting existing banners/pins (e.g. PARTENZA)
+        val badgeScale = if (isActive) 1.32f else 1.0f
+        val r = radius * badgeScale
+        var by = cy - stemH - r * 0.15f
+        for (attempt in 0..3) {
+            val badgeRect = RectF(cx - r, by - r, cx + r, by + r)
+            val hit = occupiedRects.firstOrNull { RectF.intersects(it, badgeRect) } ?: break
+            val shifted = hit.top - r - 8f * scale
+            if (shifted < 24f * scale) break
+            by = shifted
+        }
+
+        // Vertical stem from map anchor up to badge
         val stemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeWidth = (if (isActive) 4.2f else 3f) * scale
             strokeCap = Paint.Cap.ROUND
             color = if (isVisited) Color.parseColor("#FFDD00") else Color.argb(215, 240, 245, 242)
         }
-        canvas.drawLine(cx, cy, cx, cy - stemH, stemPaint)
-
-        // Upright circular badge
-        val badgeScale = if (isActive) 1.32f else 1.0f
-        val r = radius * badgeScale
-        val by = cy - stemH - r * 0.15f
+        canvas.drawLine(cx, cy, cx, by, stemPaint)
+        canvas.drawCircle(cx, cy, 4.5f * scale, whitePaint)
+        occupiedRects.add(RectF(cx - r - 4f * scale, by - r - 4f * scale, cx + r + 4f * scale, by + r + 4f * scale))
 
         // Active outer halo
         if (isActive) {

@@ -88,6 +88,7 @@ import com.example.data.PhotoAddMode
 import com.example.data.PhotoPlacementFilter
 import com.example.data.RouteColorMode
 import com.example.data.VideoAspectFormat
+import com.example.data.VideoResolution
 import com.example.data.VideoSoundtrack
 import com.example.video.ReliveFrameRenderer
 import androidx.compose.runtime.withFrameNanos
@@ -1003,6 +1004,29 @@ fun VideoEditorScreen(
                         }
                     }
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VideoResolution.entries.forEach { res ->
+                            FilterChip(
+                                selected = config.resolution == res,
+                                onClick = {
+                                    viewModel.updateVideoConfig {
+                                        it.copy(
+                                            resolution = res,
+                                            bitrateKbps = res.recommendedBitrateKbps,
+                                            bitrateMbps = (res.recommendedBitrateKbps / 1000).coerceAtLeast(1)
+                                        )
+                                    }
+                                },
+                                label = { Text(stringResource(L10n.videoResolutionLabelRes(res))) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier.testTag("video_res_${res.shortPx}")
+                            )
+                        }
+                    }
+
                     Text(
                         stringResource(R.string.video_speed_label, config.playbackSpeed),
                         style = MaterialTheme.typography.bodySmall,
@@ -1048,12 +1072,28 @@ fun VideoEditorScreen(
                         modifier = Modifier.testTag("video_duration_slider")
                     )
 
-                    Text(stringResource(R.string.video_bitrate_label, config.bitrateMbps), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(
+                            R.string.video_bitrate_label,
+                            config.bitrateKbps / 1000f,
+                            config.estimatedSizeMb
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     Slider(
-                        value = config.bitrateMbps.toFloat(),
-                        onValueChange = { v -> viewModel.updateVideoConfig { it.copy(bitrateMbps = v.roundToInt()) } },
-                        valueRange = 8f..10f,
-                        steps = 1
+                        value = config.bitrateKbps.toFloat().coerceIn(
+                            config.resolution.minBitrateKbps.toFloat(),
+                            config.resolution.maxBitrateKbps.toFloat()
+                        ),
+                        onValueChange = { v ->
+                            val roundedKbps = ((v / 100f).roundToInt() * 100)
+                                .coerceIn(config.resolution.minBitrateKbps, config.resolution.maxBitrateKbps)
+                            viewModel.updateVideoConfig {
+                                it.copy(bitrateKbps = roundedKbps, bitrateMbps = (roundedKbps / 1000).coerceAtLeast(1))
+                            }
+                        },
+                        valueRange = config.resolution.minBitrateKbps.toFloat()..config.resolution.maxBitrateKbps.toFloat(),
+                        modifier = Modifier.testTag("video_bitrate_slider")
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1112,7 +1152,7 @@ fun VideoEditorScreen(
                             Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                stringResource(R.string.video_export_btn, config.format.width, config.format.height),
+                                stringResource(R.string.video_export_btn, config.exportWidth, config.exportHeight),
                                 fontWeight = FontWeight.Bold
                             )
                         }

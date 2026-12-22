@@ -77,6 +77,7 @@ data class NavState(
     val avoidPoints: List<NavRoutePoint> = emptyList(),
     val isPlanning: Boolean = false,
     val plannerWaypoints: List<PlannerWaypoint> = emptyList(),
+    val plannerInsertBeforeFinish: Boolean = false,
     val selectedPlannerIndex: Int? = null,
     val plannerDirectMode: Boolean = false,
     val lastPlannerRouteFailed: Boolean = false,

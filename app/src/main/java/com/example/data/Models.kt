@@ -103,6 +103,21 @@ enum class VideoAspectFormat(
     SQUARE_1_1("1:1 Quadrato", 1080, 1080)
 }
 
+enum class VideoResolution(
+    val shortPx: Int,
+    val height916: Int,
+    val recommendedBitrateKbps: Int,
+    val minBitrateKbps: Int,
+    val maxBitrateKbps: Int
+) {
+    SD_480(shortPx = 480, height916 = 848, recommendedBitrateKbps = 1200, minBitrateKbps = 800, maxBitrateKbps = 2200),
+    HD_720(shortPx = 720, height916 = 1280, recommendedBitrateKbps = 2500, minBitrateKbps = 1500, maxBitrateKbps = 4500);
+
+    fun widthFor(format: VideoAspectFormat): Int = shortPx
+    fun heightFor(format: VideoAspectFormat): Int =
+        if (format == VideoAspectFormat.VERTICAL_9_16) height916 else shortPx
+}
+
 enum class VideoSoundtrack {
     NONE,
     CAIRN_DRUMS,
@@ -150,10 +165,12 @@ data class PhotoPinItem(
 
 data class VideoExportConfig(
     val format: VideoAspectFormat = VideoAspectFormat.VERTICAL_9_16,
+    val resolution: VideoResolution = VideoResolution.HD_720,
     val baseDurationSeconds: Int = 28,
     val playbackSpeed: Float = 1.0f,
     val durationSeconds: Int = 28,
-    val bitrateMbps: Int = 9,
+    val bitrateMbps: Int = 3,
+    val bitrateKbps: Int = VideoResolution.HD_720.recommendedBitrateKbps,
     val fps: Int = 30,
     val trimMeters: Float = 0f,
     val cameraMode: CameraOrientationMode = CameraOrientationMode.NORTH_UP,
@@ -168,7 +185,16 @@ data class VideoExportConfig(
     val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
     val soundtrackVolume: Float = 0.65f,
     val mapZoomOffset: Float = 0f
-)
+) {
+    val exportWidth: Int get() = resolution.widthFor(format)
+    val exportHeight: Int get() = resolution.heightFor(format)
+    val estimatedSizeMb: Double
+        get() {
+            val videoMb = (bitrateKbps.toDouble() / 8.0) * durationSeconds / 1000.0
+            val audioMb = if (soundtrack != VideoSoundtrack.NONE) (96.0 / 8.0) * durationSeconds / 1000.0 else 0.0
+            return videoMb + audioMb
+        }
+}
 
 data class VideoLabels(
     val peakFmt: String = "PEAK %d m",

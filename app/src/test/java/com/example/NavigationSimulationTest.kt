@@ -484,6 +484,89 @@ class NavigationSimulationTest {
         assertEquals(NavManeuverType.ARRIVE, route.steps.last().type)
     }
 
+    @Test
+    fun `route preview inserts intermediate waypoints before destination`() {
+        NavigationController.init(context, avoidRoads = true, voiceEnabled = false)
+        NavigationController.openRoutePreview(
+            start = PlannerWaypoint(43.9300, 10.9100, "Partenza"),
+            destination = PlannerWaypoint(43.9500, 10.9300, "Destinazione"),
+            profile = ActivityProfile.HIKE
+        )
+        assertTrue(NavigationController.state.value.isPlanning)
+        assertTrue(NavigationController.state.value.plannerInsertBeforeFinish)
+        assertEquals(listOf("Partenza", "Destinazione"), NavigationController.state.value.plannerWaypoints.map { it.label })
+
+        // Adding stops in preview mode must insert right before Destinazione
+        NavigationController.addPlannerWaypoint(43.9400, 10.9200, "Tappa 1", ActivityProfile.HIKE)
+        assertEquals(
+            listOf("Partenza", "Tappa 1", "Destinazione"),
+            NavigationController.state.value.plannerWaypoints.map { it.label }
+        )
+
+        NavigationController.togglePlannerDirectMode()
+        NavigationController.addPlannerWaypoint(43.9450, 10.9250, "Tappa 2", ActivityProfile.HIKE)
+        val wps = NavigationController.state.value.plannerWaypoints
+        assertEquals(listOf("Partenza", "Tappa 1", "Tappa 2", "Destinazione"), wps.map { it.label })
+        assertTrue("Previous leg should be marked directToNext in straight-line mode", wps[1].directToNext)
+        assertFalse("Final destination never has directToNext", wps.last().directToNext)
+    }
+
+    @Test
+    fun `preset map sources exclude OpenTopoMap and include Thunderforest Outdoors`() {
+        val ids = com.example.data.PresetMapSources.all.map { it.id }
+        assertFalse("OpenTopoMap must be removed from presets", ids.contains("opentopomap"))
+        val tf = com.example.data.PresetMapSources.all.find { it.id == "thunderforest_outdoors" }
+        assertNotNull("Thunderforest Outdoors must be present in presets", tf)
+        assertTrue(tf!!.urlTemplate.contains("thunderforest.com/outdoors"))
+        assertEquals("osm_standard", ids.first())
+    }
+
+    @Test
+    fun `video export resolution defaults to 720p under 12MB and renders grounded track cleanly`() {
+        val cfg720 = com.example.data.VideoExportConfig()
+        assertEquals(720, cfg720.exportWidth)
+        assertEquals(1280, cfg720.exportHeight)
+        assertTrue("720p default size estimate should be ~9 MB, got ${cfg720.estimatedSizeMb}", cfg720.estimatedSizeMb in 6.0..12.0)
+
+        val cfg480 = cfg720.copy(
+            resolution = com.example.data.VideoResolution.SD_480,
+            bitrateKbps = com.example.data.VideoResolution.SD_480.recommendedBitrateKbps
+        )
+        assertEquals(480, cfg480.exportWidth)
+        assertEquals(848, cfg480.exportHeight)
+        assertTrue("480p size estimate should be ~4-5 MB, got ${cfg480.estimatedSizeMb}", cfg480.estimatedSizeMb in 3.0..6.5)
+
+        val pts = buildSegment(43.918, 10.918, 43.928, 10.928, 40)
+        val bbox = GeoUtils.computeBoundingBox(pts)!!
+        val stats = GeoUtils.computeStats(pts)
+        val cumDist = GeoUtils.cumulativeDistances(pts)
+        val zoom = com.example.video.ReliveFrameRenderer.chooseBestZoom(bbox, cfg720.format.width, cfg720.format.height)
+
+        for (rawT in listOf(0.0f, 0.35f, 0.80f, 0.96f)) {
+            val bmp = android.graphics.Bitmap.createBitmap(720, 1280, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            com.example.video.ReliveFrameRenderer.renderFrame(
+                canvas = canvas,
+                width = 720,
+                height = 1280,
+                rawT = rawT,
+                title = "Casale - Prato",
+                activityProfile = "Trekking",
+                points = pts,
+                stats = stats,
+                cumDistances = cumDist,
+                bbox = bbox,
+                tileZoom = zoom,
+                baseTiles = emptyMap(),
+                overlayTiles = emptyMap(),
+                photoPins = emptyList(),
+                photoBitmaps = emptyMap(),
+                config = cfg720
+            )
+            bmp.recycle()
+        }
+    }
+
     private fun buildSegment(
         lat0: Double,
         lon0: Double,

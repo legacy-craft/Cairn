@@ -169,10 +169,39 @@ object NavigationController {
         _state.value = _state.value.copy(
             isPlanning = true,
             plannerWaypoints = list,
+            plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
             errorMessage = null
         )
+    }
+
+    fun openRoutePreview(
+        start: PlannerWaypoint,
+        destination: PlannerWaypoint,
+        profile: ActivityProfile
+    ) {
+        routeJob?.cancel()
+        planJob?.cancel()
+        resetAnnouncementState()
+        appContext?.let { ctx -> deleteRouteFromDisk(ctx) }
+        _state.value = _state.value.copy(
+            isActive = false,
+            isRerouting = false,
+            route = null,
+            isOffRoute = false,
+            isOnApproach = false,
+            hasArrived = false,
+            isPlanning = true,
+            plannerWaypoints = listOf(start, destination),
+            plannerInsertBeforeFinish = true,
+            selectedPlannerIndex = null,
+            plannerDirectMode = false,
+            lastPlannerRouteFailed = false,
+            plannedRoute = null,
+            errorMessage = null
+        )
+        recalculatePlannedRoute(profile)
     }
 
     fun stopPlanner() {
@@ -181,6 +210,7 @@ object NavigationController {
             isPlanning = false,
             isLoading = false,
             plannerWaypoints = emptyList(),
+            plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             plannerDirectMode = false,
             lastPlannerRouteFailed = false,
@@ -204,14 +234,24 @@ object NavigationController {
 
     fun addPlannerWaypoint(lat: Double, lon: Double, label: String, profile: ActivityProfile) {
         val snap = _state.value
-        val updatedCur = if (snap.plannerDirectMode && snap.plannerWaypoints.isNotEmpty()) {
+        val next = if (snap.plannerInsertBeforeFinish && snap.plannerWaypoints.size >= 2) {
             val mutable = snap.plannerWaypoints.toMutableList()
-            mutable[mutable.lastIndex] = mutable.last().copy(directToNext = true)
+            val insertAt = mutable.lastIndex
+            if (snap.plannerDirectMode && insertAt > 0) {
+                mutable[insertAt - 1] = mutable[insertAt - 1].copy(directToNext = true)
+            }
+            mutable.add(insertAt, PlannerWaypoint(lat, lon, label, directToNext = false))
             mutable
         } else {
-            snap.plannerWaypoints
+            val updatedCur = if (snap.plannerDirectMode && snap.plannerWaypoints.isNotEmpty()) {
+                val mutable = snap.plannerWaypoints.toMutableList()
+                mutable[mutable.lastIndex] = mutable.last().copy(directToNext = true)
+                mutable
+            } else {
+                snap.plannerWaypoints
+            }
+            updatedCur + PlannerWaypoint(lat, lon, label, directToNext = false)
         }
-        val next = updatedCur + PlannerWaypoint(lat, lon, label, directToNext = false)
         _state.value = snap.copy(
             plannerWaypoints = next,
             selectedPlannerIndex = null,
@@ -257,6 +297,7 @@ object NavigationController {
         }
         _state.value = _state.value.copy(
             plannerWaypoints = mutable,
+            plannerInsertBeforeFinish = if (mutable.size < 2) false else _state.value.plannerInsertBeforeFinish,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
             plannedRoute = if (mutable.size < 2) null else _state.value.plannedRoute,
@@ -306,6 +347,7 @@ object NavigationController {
         planJob?.cancel()
         _state.value = _state.value.copy(
             plannerWaypoints = emptyList(),
+            plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
             plannedRoute = null,
@@ -356,6 +398,7 @@ object NavigationController {
         _state.value = _state.value.copy(
             isPlanning = false,
             plannerWaypoints = emptyList(),
+            plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             plannerDirectMode = false,
             lastPlannerRouteFailed = false,
@@ -559,6 +602,7 @@ object NavigationController {
         _state.value = _state.value.copy(
             isPlanning = false,
             plannerWaypoints = emptyList(),
+            plannerInsertBeforeFinish = false,
             plannedRoute = null,
             isActive = true,
             isLoading = false,
