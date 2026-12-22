@@ -7,7 +7,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.LruCache
-import android.util.Xml
 import com.example.data.BoundingBox
 import com.example.data.CacheTier
 import com.example.data.DownloadAreaProgress
@@ -39,7 +38,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.xmlpull.v1.XmlPullParser
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -484,6 +482,23 @@ class LocalTileEngine(
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
             isValidating = false
+            isExpandEntityReferences = false
+            try {
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            } catch (_: Exception) {
+            }
+            try {
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+            } catch (_: Exception) {
+            }
+            try {
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            } catch (_: Exception) {
+            }
+            try {
+                setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            } catch (_: Exception) {
+            }
         }
         val builder = factory.newDocumentBuilder()
         val doc = builder.parse(ByteArrayInputStream(xmlBytes))

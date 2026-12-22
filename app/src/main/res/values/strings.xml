@@ -308,6 +308,14 @@
     <string name="wms_deselect_all">Deselect all</string>
     <string name="wms_zoom_range_label">Zoom levels: %1$d – %2$d</string>
     <string name="wms_no_layers_selected">No layer selected (tap SELECT)</string>
+    <string name="wms_selected_count">%1$d selected</string>
+    <string name="wms_params_header">PARAMETERS</string>
+    <string name="wms_format_label">Format</string>
+    <string name="wms_search_clear">Clear search</string>
+    <string name="video_map_zoom">Map zoom</string>
+    <string name="video_zoom_in">Zoom in</string>
+    <string name="video_zoom_out">Zoom out</string>
+    <string name="video_zoom_reset">Reset zoom</string>
 
     <!-- Backup & Restore (Uninstall-Proof) -->
     <string name="backup_title">Backup &amp; Restore</string>

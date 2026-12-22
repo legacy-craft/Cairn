@@ -154,7 +154,8 @@ data class VideoExportConfig(
     val pauseAtPeak: Boolean = true,
     val showSummaryCard: Boolean = true,
     val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
-    val soundtrackVolume: Float = 0.65f
+    val soundtrackVolume: Float = 0.65f,
+    val mapZoomOffset: Float = 0f
 )
 
 data class VideoLabels(

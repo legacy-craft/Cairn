@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
@@ -89,7 +90,7 @@ import com.example.data.RouteColorMode
 import com.example.data.VideoAspectFormat
 import com.example.data.VideoSoundtrack
 import com.example.video.ReliveFrameRenderer
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,10 +149,19 @@ fun VideoEditorScreen(
     }
 
     LaunchedEffect(isPlaying, track?.id, config.durationSeconds) {
+        if (!isPlaying || track == null) return@LaunchedEffect
+        var lastFrameNs = 0L
         while (isPlaying && track != null) {
-            delay(33L)
-            playheadT += (0.033f / config.durationSeconds.coerceIn(10, 120).toFloat())
-            if (playheadT > 1f) playheadT = 0f
+            withFrameNanos { nowNs ->
+                if (lastFrameNs != 0L) {
+                    val dtSec = ((nowNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    val dur = config.durationSeconds.coerceIn(10, 120).toFloat()
+                    var nextT = playheadT + (dtSec / dur)
+                    if (nextT > 1f) nextT = 0f
+                    playheadT = nextT
+                }
+                lastFrameNs = nowNs
+            }
         }
     }
 
@@ -164,8 +174,9 @@ fun VideoEditorScreen(
         GeoUtils.computeRouteMetrics(trimmedPoints, config.routeColorMode)
     }
     val bbox = remember(trimmedPoints) { GeoUtils.computeBoundingBox(trimmedPoints) }
-    val tileZoom = remember(bbox, config.format) {
-        bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
+    val tileZoom = remember(bbox, config.format, config.mapZoomOffset) {
+        val base = bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
+        (base + config.mapZoomOffset.toInt()).coerceIn(8, 16)
     }
 
     LazyColumn(
@@ -173,21 +184,33 @@ fun VideoEditorScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(
-            top = topPadding.calculateTopPadding() + 14.dp,
-            bottom = 28.dp,
-            start = 16.dp,
-            end = 16.dp
+            top = topPadding.calculateTopPadding() + 8.dp,
+            bottom = 18.dp,
+            start = 12.dp,
+            end = 12.dp
         ),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Column {
-                Text(stringResource(R.string.video_title), style = MaterialTheme.typography.headlineLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    stringResource(R.string.video_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    stringResource(R.string.video_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f)
                 )
+                if (track != null) {
+                    Text(
+                        track!!.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -287,11 +310,11 @@ fun VideoEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = Color(0xFF0A0F0D),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
-                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 245.dp else 300.dp)
+                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 220.dp else 268.dp)
                             .fillMaxWidth()
                             .aspectRatio(aspect)
                     ) {
@@ -312,7 +335,7 @@ fun VideoEditorScreen(
                                         bbox = bbox,
                                         tileZoom = tileZoom,
                                         baseTiles = baseTiles,
-                                        overlayTiles = overlayTiles,
+                                        overlayTiles = emptyMap(),
                                         photoPins = photoPins,
                                         photoBitmaps = previewPhotos,
                                         config = config,
@@ -388,8 +411,8 @@ fun VideoEditorScreen(
                                 Canvas(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(64.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(bgFill)
                                         .pointerInput(Unit) {
                                             detectTapGestures { offset ->
@@ -472,10 +495,14 @@ fun VideoEditorScreen(
                 }
             }
 
-            // 2. Camera Orientation Mode: North up vs 3D POV Navigator
+            // 2. Compact Camera Mode + Interactive Map Zoom
             item {
                 EditorSectionCard(stringResource(R.string.video_camera_section)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         CameraOrientationMode.entries.forEach { mode ->
                             val selected = config.cameraMode == mode
                             FilterChip(
@@ -498,13 +525,53 @@ fun VideoEditorScreen(
                             )
                         }
                     }
-                    Text(
-                        text = stringResource(
-                            if (config.cameraMode == CameraOrientationMode.POV) R.string.video_camera_desc_pov
-                            else R.string.video_camera_desc_north
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${stringResource(R.string.video_map_zoom)}: z$tileZoom",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(Modifier.weight(1f))
+                        IconButton(
+                            onClick = {
+                                val next = (config.mapZoomOffset - 0.5f).coerceIn(-2f, 3f)
+                                viewModel.updateVideoConfig { it.copy(mapZoomOffset = next) }
+                                viewModel.preloadPreviewTiles()
+                            },
+                            modifier = Modifier.testTag("video_zoom_out_button")
+                        ) {
+                            Icon(CairnIcons.Remove, contentDescription = stringResource(R.string.video_zoom_out))
+                        }
+                        IconButton(
+                            onClick = {
+                                viewModel.updateVideoConfig { it.copy(mapZoomOffset = 0f) }
+                                viewModel.preloadPreviewTiles()
+                            },
+                            modifier = Modifier.testTag("video_zoom_reset_button")
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.video_zoom_reset), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = (config.mapZoomOffset + 0.5f).coerceIn(-2f, 3f)
+                                viewModel.updateVideoConfig { it.copy(mapZoomOffset = next) }
+                                viewModel.preloadPreviewTiles()
+                            },
+                            modifier = Modifier.testTag("video_zoom_in_button")
+                        ) {
+                            Icon(Icons.Outlined.Add, contentDescription = stringResource(R.string.video_zoom_in))
+                        }
+                    }
+                    Slider(
+                        value = config.mapZoomOffset,
+                        onValueChange = { zOff -> viewModel.updateVideoConfig { it.copy(mapZoomOffset = zOff) } },
+                        onValueChangeFinished = { viewModel.preloadPreviewTiles() },
+                        valueRange = -2.0f..3.0f,
+                        modifier = Modifier.testTag("video_zoom_slider")
                     )
                 }
             }
@@ -593,12 +660,10 @@ fun VideoEditorScreen(
                 }
             }
 
-            // 4. Base & Overlay Layer + Cross-Fade / Curtain Animation
+            // 4. Base Map Source (broken layer transparency/fade removed)
             item {
                 val activeBaseId = videoBaseId ?: prefs.baseSourceId
-                val activeOverlayId = videoOverlayId ?: prefs.overlaySourceId
-                EditorSectionCard(stringResource(R.string.video_layers_section)) {
-                    Text(stringResource(R.string.video_base_layer), style = MaterialTheme.typography.labelLarge)
+                EditorSectionCard(stringResource(R.string.video_base_layer)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(sources, key = { "vb_${it.id}" }) { s ->
                             FilterChip(
@@ -607,47 +672,6 @@ fun VideoEditorScreen(
                                 label = { Text(s.name, maxLines = 1) }
                             )
                         }
-                    }
-                    Text(stringResource(R.string.video_overlay_layer), style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(sources, key = { "vo_${it.id}" }) { s ->
-                            FilterChip(
-                                selected = s.id == activeOverlayId,
-                                onClick = { viewModel.selectVideoOverlaySource(s.id) },
-                                label = { Text(s.name, maxLines = 1) }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(stringResource(R.string.video_fade_animate), style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = config.animateOverlayOpacity,
-                            onCheckedChange = { checked ->
-                                viewModel.updateVideoConfig { it.copy(animateOverlayOpacity = checked) }
-                            }
-                        )
-                    }
-                    if (config.animateOverlayOpacity) {
-                        Text(stringResource(R.string.video_fade_start, (config.overlayOpacityStart * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                        Slider(
-                            value = config.overlayOpacityStart,
-                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityStart = v) } }
-                        )
-                        Text(stringResource(R.string.video_fade_end, (config.overlayOpacityEnd * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                        Slider(
-                            value = config.overlayOpacityEnd,
-                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(overlayOpacityEnd = v) } }
-                        )
-                    } else {
-                        Text(stringResource(R.string.video_fade_static, (config.staticOverlayOpacity * 100).roundToInt()), style = MaterialTheme.typography.bodySmall)
-                        Slider(
-                            value = config.staticOverlayOpacity,
-                            onValueChange = { v -> viewModel.updateVideoConfig { it.copy(staticOverlayOpacity = v) } }
-                        )
                     }
                 }
             }
@@ -1142,20 +1166,20 @@ private fun EditorSectionCard(
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (icon != null) {
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
                 }
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             content()
         }

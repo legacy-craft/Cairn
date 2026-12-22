@@ -80,7 +80,8 @@ object Map3DCamera {
         tiltDeg: Float,
         viewW: Float,
         viewH: Float,
-        zoomBoost: Float = 1.0f
+        zoomBoost: Float = 1.0f,
+        depthFactor: Float = 1.18f
     ): Matrix {
         val mat = Matrix()
         if (abs(tiltDeg) < 0.2f && abs(rotationDeg) < 0.2f && abs(zoomBoost - 1f) < 0.005f) {
@@ -88,8 +89,8 @@ object Map3DCamera {
         }
         val cam = Camera()
         cam.save()
-        val camDist = -(maxOf(viewW, viewH) / 72f) * 1.18f
-        cam.setLocation(0f, 0f, camDist.coerceAtMost(-10f))
+        val camDist = -(maxOf(viewW, viewH) / 72f) * depthFactor.coerceIn(0.62f, 2.0f)
+        cam.setLocation(0f, 0f, camDist.coerceAtMost(-8f))
         if (abs(tiltDeg) >= 0.2f) {
             cam.rotateX(tiltDeg)
         }
@@ -419,18 +420,23 @@ fun TileMapCanvas(
                 nc.restore()
             }
 
-            // 2. OVERLAY raster layer: smooth Cross-Fade opacity
-            if (hasOverlay && overlaySource != null && overlayOpacity > 0.01f) {
+            // 2. OVERLAY raster layer: single-pass alpha composite to prevent tile-edge seam flicker
+            if (hasOverlay && overlaySource != null && overlayOpacity > 0.005f) {
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
-                    nc.save()
+                    val alphaVal = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+                    val outerSave = if (alphaVal < 254) {
+                        nc.saveLayerAlpha(0f, 0f, size.width, size.height, alphaVal)
+                    } else {
+                        nc.save()
+                    }
                     if (isTransformed) nc.concat(perspMatrix)
-                    overlayPaint.alpha = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt()
+                    overlayPaint.alpha = 255
                     drawRasterLayerNative(
                         nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
                         leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint
                     )
-                    nc.restore()
+                    nc.restoreToCount(outerSave)
                 }
             }
 

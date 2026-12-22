@@ -85,16 +85,150 @@ object ReliveFrameRenderer {
     }
     private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
+    private class SmoothedTrackCurve(
+        val key: Int,
+        val camLats: DoubleArray,
+        val camLons: DoubleArray,
+        val unwrappedBearingsDeg: FloatArray
+    )
+
+    @Volatile
+    private var cachedCurve: SmoothedTrackCurve? = null
+
+    private fun getOrBuildCurve(
+        points: List<TrackPointEntity>,
+        cumDistances: DoubleArray
+    ): SmoothedTrackCurve {
+        val key = points.size * 31 +
+            (points.first().lat * 1e5).toInt() * 17 +
+            (points.last().lon * 1e5).toInt()
+        val existing = cachedCurve
+        if (existing != null && existing.key == key && existing.camLats.size == points.size) {
+            return existing
+        }
+
+        val n = points.size
+        val dists = if (cumDistances.size == n) cumDistances else DoubleArray(n).also { arr ->
+            for (i in 1 until n) {
+                arr[i] = arr[i - 1] + GeoUtils.haversineMeters(
+                    points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon
+                )
+            }
+        }
+        val totalDist = dists.lastOrNull()?.coerceAtLeast(1.0) ?: 1.0
+
+        // 1. Gaussian-smoothed camera target coordinates (eliminates GPS micro-jitter)
+        val posSigma = (totalDist * 0.022).coerceIn(18.0, 140.0)
+        val camLats = DoubleArray(n)
+        val camLons = DoubleArray(n)
+        for (i in 0 until n) {
+            val di = dists[i]
+            var wSum = 0.0
+            var latSum = 0.0
+            var lonSum = 0.0
+            // Walk outward within 3 sigma
+            var j = i
+            while (j >= 0 && di - dists[j] <= posSigma * 3.0) {
+                val u = (di - dists[j]) / posSigma
+                val w = kotlin.math.exp(-0.5 * u * u)
+                latSum += points[j].lat * w
+                lonSum += points[j].lon * w
+                wSum += w
+                j--
+            }
+            j = i + 1
+            while (j < n && dists[j] - di <= posSigma * 3.0) {
+                val u = (dists[j] - di) / posSigma
+                val w = kotlin.math.exp(-0.5 * u * u)
+                latSum += points[j].lat * w
+                lonSum += points[j].lon * w
+                wSum += w
+                j++
+            }
+            camLats[i] = if (wSum > 0.0) latSum / wSum else points[i].lat
+            camLons[i] = if (wSum > 0.0) lonSum / wSum else points[i].lon
+        }
+
+        // 2. Smooth look-ahead bearings computed from the smoothed curve, then unwrapped
+        val lookAheadDist = (totalDist * 0.045).coerceIn(60.0, 260.0)
+        val rawBrg = FloatArray(n)
+        var aheadIdx = 0
+        for (i in 0 until n) {
+            if (aheadIdx < i) aheadIdx = i
+            val targetD = (dists[i] + lookAheadDist).coerceAtMost(totalDist)
+            while (aheadIdx < n - 1 && dists[aheadIdx] < targetD) {
+                aheadIdx++
+            }
+            val backTarget = (dists[i] - lookAheadDist * 0.35).coerceAtLeast(0.0)
+            var backIdx = i
+            while (backIdx > 0 && dists[backIdx] > backTarget) {
+                backIdx--
+            }
+            rawBrg[i] = if (aheadIdx > backIdx &&
+                GeoUtils.haversineMeters(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx]) >= 2.0
+            ) {
+                GeoUtils.bearingDegrees(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx])
+            } else if (i > 0) rawBrg[i - 1] else 0f
+        }
+
+        val unwrapped = FloatArray(n)
+        unwrapped[0] = rawBrg[0]
+        for (i in 1 until n) {
+            var delta = (rawBrg[i] - rawBrg[i - 1]) % 360f
+            if (delta > 180f) delta -= 360f
+            if (delta < -180f) delta += 360f
+            unwrapped[i] = unwrapped[i - 1] + delta
+        }
+
+        // 3. Wide physical-distance Gaussian smoothing over unwrapped bearing (silky gimbal drone)
+        val brgSigma = (totalDist * 0.055).coerceIn(95.0, 420.0)
+        val smoothBrg = FloatArray(n)
+        for (i in 0 until n) {
+            val di = dists[i]
+            var wSum = 0.0
+            var bSum = 0.0
+            var j = i
+            while (j >= 0 && di - dists[j] <= brgSigma * 3.0) {
+                val u = (di - dists[j]) / brgSigma
+                val w = kotlin.math.exp(-0.5 * u * u)
+                bSum += unwrapped[j] * w
+                wSum += w
+                j--
+            }
+            j = i + 1
+            while (j < n && dists[j] - di <= brgSigma * 3.0) {
+                val u = (dists[j] - di) / brgSigma
+                val w = kotlin.math.exp(-0.5 * u * u)
+                bSum += unwrapped[j] * w
+                wSum += w
+                j++
+            }
+            smoothBrg[i] = if (wSum > 0.0) (bSum / wSum).toFloat() else unwrapped[i]
+        }
+
+        val built = SmoothedTrackCurve(key, camLats, camLons, smoothBrg)
+        cachedCurve = built
+        return built
+    }
+
+    private fun smoothStep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0).coerceAtLeast(1e-5f)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     data class FrameSample(
         val routeProgress: Float, // 0..1 along trimmed points
         val activePhoto: PhotoPinItem?,
         val activePhotoAlpha: Float,
         val isAtPeak: Boolean,
+        val peakBump: Float,
         val isAtMaxSpeed: Boolean,
         val peakMilestoneAlpha: Float,
         val maxSpeedMilestoneAlpha: Float,
         val openingTitleAlpha: Float,
         val topBarAlpha: Float,
+        val overviewWeight: Float,
+        val overviewRibbonAlpha: Float,
         val summaryAlpha: Float,
         val overlayOpacity: Float
     )
@@ -107,40 +241,57 @@ object ReliveFrameRenderer {
         config: VideoExportConfig
     ): FrameSample {
         val t = rawT.coerceIn(0f, 1f)
-        val summaryStart = if (config.showSummaryCard) 0.84f else 1.0f
-        val routeEnd = if (config.showSummaryCard) 0.83f else 0.96f
+        // Dedicated unobstructed full-track 3D zoom-out phase BEFORE summary card appears
+        val routeEnd = if (config.showSummaryCard) 0.72f else 0.80f
+        val overviewEnd = if (config.showSummaryCard) 0.88f else 1.0f
+        val summaryStart = if (config.showSummaryCard) 0.88f else 1.0f
 
         val summaryAlpha = if (!config.showSummaryCard || t < summaryStart) {
             0f
         } else {
-            ((t - summaryStart) / 0.08f).coerceIn(0f, 1f)
+            smoothStep(summaryStart, (summaryStart + 0.055f).coerceAtMost(1f), t)
         }
 
-        // 0:00 - 0:03 Opening title sequence (fade out between 0.05f and 0.08f)
+        val overviewWeight = when {
+            t <= routeEnd -> 0f
+            t >= overviewEnd -> 1f
+            else -> smoothStep(routeEnd, (routeEnd + 0.075f).coerceAtMost(overviewEnd), t)
+        }
+
+        val overviewRibbonAlpha = when {
+            t < routeEnd + 0.015f -> 0f
+            summaryAlpha > 0f -> (1f - summaryAlpha * 1.4f).coerceIn(0f, 1f)
+            else -> smoothStep(routeEnd + 0.015f, routeEnd + 0.06f, t)
+        }
+
+        // 0:00 - 0:03 Opening title sequence (bottom-left hero title + yellow pill)
         val openingTitleAlpha = when {
-            t < 0.05f -> 1f
-            t < 0.08f -> 1f - ((t - 0.05f) / 0.03f).coerceIn(0f, 1f)
+            t < 0.06f -> 1f
+            t < 0.10f -> 1f - smoothStep(0.06f, 0.10f, t)
             else -> 0f
         }
 
-        // Top elevation strip fades in right after title sequence
+        // Compact top-left elevation strip fades in after title, fades out at overview zoom-out
         val topBarAlpha = when {
-            t < 0.05f -> 0f
-            t < 0.08f -> ((t - 0.05f) / 0.03f).coerceIn(0f, 1f)
-            summaryAlpha > 0f -> (1f - summaryAlpha).coerceIn(0f, 1f)
+            t < 0.06f -> 0f
+            t < 0.10f -> smoothStep(0.06f, 0.10f, t)
+            t > routeEnd -> (1f - smoothStep(routeEnd, routeEnd + 0.04f, t)).coerceIn(0f, 1f)
             else -> 1f
         }
 
-        // Smooth animated route progress with gentle slow-motion near photos & summit peak
-        val baseP = (t / routeEnd).coerceIn(0f, 1f)
+        // Smooth route progress from 0 to 1 during [0.04..routeEnd] so opening shows start & closing shows full loop
+        val playStart = 0.04f
+        val baseP = ((t - playStart) / (routeEnd - playStart).coerceAtLeast(0.1f)).coerceIn(0f, 1f)
         var routeP = baseP
 
         if (config.pauseAtPhotos && photoPins.isNotEmpty() && baseP in 0.01f..0.99f) {
             var nudge = 0f
             for (pin in photoPins) {
                 val d = baseP - pin.progress
-                if (abs(d) < 0.055f) {
-                    nudge -= d * 0.35f
+                val w = 0.055f
+                if (abs(d) < w) {
+                    val bell = 0.5f * (1f + cos((d / w) * Math.PI).toFloat())
+                    nudge -= d * 0.34f * bell
                 }
             }
             routeP = (routeP + nudge).coerceIn(0f, 1f)
@@ -150,9 +301,9 @@ object ReliveFrameRenderer {
         var activePhotoAlpha = 0f
         for (pin in photoPins) {
             val d = abs(routeP - pin.progress)
-            if (d < 0.065f && summaryAlpha < 0.2f && openingTitleAlpha < 0.2f) {
-                val a = (1f - d / 0.065f).coerceIn(0f, 1f)
-                val eased = (a * 1.45f).coerceIn(0f, 1f)
+            if (d < 0.068f && overviewWeight < 0.15f && openingTitleAlpha < 0.25f) {
+                val a = (1f - d / 0.068f).coerceIn(0f, 1f)
+                val eased = smoothStep(0f, 0.72f, a)
                 if (eased > activePhotoAlpha) {
                     activePhotoAlpha = eased
                     activePhoto = pin
@@ -160,38 +311,37 @@ object ReliveFrameRenderer {
             }
         }
 
-        val isAtPeak = config.pauseAtPeak && abs(routeP - peakProgress) < 0.05f && summaryAlpha < 0.2f
-        val isAtMaxSpeed = abs(routeP - maxSpeedProgress) < 0.045f && summaryAlpha < 0.2f
+        val peakDist = abs(routeP - peakProgress)
+        val peakBump = if (config.pauseAtPeak && peakDist < 0.075f && overviewWeight < 0.2f) {
+            0.5f * (1f + cos((peakDist / 0.075f) * Math.PI).toFloat())
+        } else 0f
+        val isAtPeak = peakBump > 0.35f
+        val isAtMaxSpeed = abs(routeP - maxSpeedProgress) < 0.045f && overviewWeight < 0.2f
 
-        // Milestone callout pills (pop in from bottom-left for ~0.08 progress window)
-        val peakDiff = routeP - peakProgress
-        val peakMilestoneAlpha = if (abs(peakDiff) < 0.055f && summaryAlpha < 0.2f && openingTitleAlpha < 0.3f) {
-            (1f - abs(peakDiff) / 0.055f).coerceIn(0f, 1f)
+        val peakMilestoneAlpha = if (peakDist < 0.06f && overviewWeight < 0.15f && openingTitleAlpha < 0.3f) {
+            smoothStep(0f, 0.55f, 1f - peakDist / 0.06f)
         } else 0f
 
-        val spdDiff = routeP - maxSpeedProgress
-        val maxSpeedMilestoneAlpha = if (abs(spdDiff) < 0.055f && summaryAlpha < 0.2f && openingTitleAlpha < 0.3f && peakMilestoneAlpha < 0.2f) {
-            (1f - abs(spdDiff) / 0.055f).coerceIn(0f, 1f)
+        val spdDiff = abs(routeP - maxSpeedProgress)
+        val maxSpeedMilestoneAlpha = if (spdDiff < 0.058f && overviewWeight < 0.15f && openingTitleAlpha < 0.3f && peakMilestoneAlpha < 0.2f) {
+            smoothStep(0f, 0.55f, 1f - spdDiff / 0.058f)
         } else 0f
-
-        val overlayOp = if (config.animateOverlayOpacity) {
-            config.overlayOpacityStart + (config.overlayOpacityEnd - config.overlayOpacityStart) * t
-        } else {
-            config.staticOverlayOpacity
-        }.coerceIn(0f, 1f)
 
         return FrameSample(
             routeProgress = routeP,
             activePhoto = activePhoto,
             activePhotoAlpha = activePhotoAlpha,
             isAtPeak = isAtPeak,
+            peakBump = peakBump,
             isAtMaxSpeed = isAtMaxSpeed,
             peakMilestoneAlpha = peakMilestoneAlpha,
             maxSpeedMilestoneAlpha = maxSpeedMilestoneAlpha,
             openingTitleAlpha = openingTitleAlpha,
             topBarAlpha = topBarAlpha,
+            overviewWeight = overviewWeight,
+            overviewRibbonAlpha = overviewRibbonAlpha,
             summaryAlpha = summaryAlpha,
-            overlayOpacity = overlayOp
+            overlayOpacity = 0f
         )
     }
 
@@ -271,70 +421,66 @@ object ReliveFrameRenderer {
             cumDistances[curIdx] + (cumDistances[nextIdx] - cumDistances[curIdx]) * frac
         } else stats.distanceMeters * sample.routeProgress
 
-        // Overview / Closing loop weight
-        val closingOverviewWeight = when {
-            rawT >= 0.83f && sample.summaryAlpha < 0.9f -> ((rawT - 0.83f) / 0.08f).coerceIn(0f, 1f)
-            sample.summaryAlpha >= 0.9f -> 1f
-            else -> 0f
-        }
+        // Precompute/reuse smoothed drone curve for silky camera tracking & zero switchback jitter
+        val curve = getOrBuildCurve(points, cumDistances)
+        val smoothCamLat = curve.camLats[curIdx] + (curve.camLats[nextIdx] - curve.camLats[curIdx]) * frac
+        val smoothCamLon = curve.camLons[curIdx] + (curve.camLons[nextIdx] - curve.camLons[curIdx]) * frac
+        val smoothUnwrappedHeading = curve.unwrappedBearingsDeg[curIdx] +
+            (curve.unwrappedBearingsDeg[nextIdx] - curve.unwrappedBearingsDeg[curIdx]) * frac
 
+        val closingOverviewWeight = sample.overviewWeight
         val isPov = config.cameraMode == CameraOrientationMode.POV
         val bboxCenterLat = (bbox.minLat + bbox.maxLat) / 2.0
         val bboxCenterLon = (bbox.minLon + bbox.maxLon) / 2.0
 
-        // In Relive, the opening camera focuses on the start point; during playback it is 100% centered on cursor;
-        // at the closing overview it pulls back to show the entire completed loop.
-        val camLat = when {
-            rawT < 0.08f -> {
-                val w = (rawT / 0.08f).coerceIn(0f, 1f)
-                points[0].lat + (tipLat - points[0].lat) * w
-            }
-            closingOverviewWeight > 0f -> tipLat + (bboxCenterLat - tipLat) * closingOverviewWeight.toDouble()
-            else -> tipLat
-        }
-        val camLon = when {
-            rawT < 0.08f -> {
-                val w = (rawT / 0.08f).coerceIn(0f, 1f)
-                points[0].lon + (tipLon - points[0].lon) * w
-            }
-            closingOverviewWeight > 0f -> tipLon + (bboxCenterLon - tipLon) * closingOverviewWeight.toDouble()
-            else -> tipLon
-        }
-
-        // Ultra-smooth circular look-ahead heading for POV mode
-        val smoothBearing = if (isPov) {
-            val offsets = floatArrayOf(-0.036f, -0.018f, 0f, 0.018f, 0.036f)
-            val weights = floatArrayOf(0.15f, 0.22f, 0.26f, 0.22f, 0.15f)
-            var sumSin = 0.0
-            var sumCos = 0.0
-            for (k in offsets.indices) {
-                val pSample = (sample.routeProgress + offsets[k]).coerceIn(0f, 1f)
-                val idxSample = pSample * points.lastIndex
-                val deg = GeoUtils.trackHeadingByDistance(points, idxSample, backMeters = 45.0, aheadMeters = 90.0)
-                val rad = Math.toRadians(deg.toDouble())
-                sumSin += sin(rad) * weights[k]
-                sumCos += cos(rad) * weights[k]
-            }
-            val rawHeading = (((Math.toDegrees(kotlin.math.atan2(sumSin, sumCos)) + 360.0) % 360.0)).toFloat()
-            GeoUtils.lerpAngleDegrees(rawHeading, 0f, closingOverviewWeight)
+        // Gentle opening orbit & closing drone overview orbit around the route
+        val openFrac = (1f - (rawT / 0.10f).coerceIn(0f, 1f))
+        val overviewOrbitDeg = if (closingOverviewWeight > 0.01f) {
+            sin(((rawT - 0.72f).coerceAtLeast(0f) / 0.28f) * Math.PI * 1.1).toFloat() * 14f * closingOverviewWeight
         } else 0f
 
+        val camLat = when {
+            closingOverviewWeight > 0f -> smoothCamLat + (bboxCenterLat - smoothCamLat) * closingOverviewWeight.toDouble()
+            else -> smoothCamLat
+        }
+        val camLon = when {
+            closingOverviewWeight > 0f -> smoothCamLon + (bboxCenterLon - smoothCamLon) * closingOverviewWeight.toDouble()
+            else -> smoothCamLon
+        }
+
+        // Silky continuous drone yaw (no discontinuous angle snaps!)
+        val normalizedHeading = ((smoothUnwrappedHeading % 360f) + 360f) % 360f
+        val smoothBearing = if (isPov) {
+            val blended = GeoUtils.lerpAngleDegrees(normalizedHeading, overviewOrbitDeg, closingOverviewWeight)
+            blended + openFrac * -18f
+        } else {
+            // Subtle cinematic 3D drone drift even in North-up mode
+            overviewOrbitDeg + openFrac * -10f
+        }
+
+        val userZoomOffset = config.mapZoomOffset.coerceIn(-2.0f, 3.0f)
         val baseZoomF = tileZoom.toFloat()
-        val povZoomBoost = if (isPov) 0.55f * (1f - closingOverviewWeight) else 0f
-        val camZoom = baseZoomF + (0.65f * (1f - closingOverviewWeight)) + povZoomBoost + (if (sample.isAtPeak) 0.22f else 0f)
+        // Follow camera is closer; full-track overview pulls back cleanly so the entire loop is visible
+        val followZoomBoost = (if (isPov) 1.05f else 0.72f) * (1f - closingOverviewWeight)
+        val overviewZoomFit = -0.22f * closingOverviewWeight
+        val smoothPeakZoom = 0.24f * sample.peakBump
+        val camZoom = (baseZoomF + followZoomBoost + overviewZoomFit + smoothPeakZoom + userZoomOffset).coerceIn(6f, 18.5f)
         val scaleFactor = 2.0.pow((camZoom - tileZoom).toDouble()).toFloat()
         val tileSizePx = 256f * scaleFactor
         val numTiles = 1 shl tileZoom
         val worldPx = numTiles * tileSizePx
 
-        // Because the elevation profile is now housed in the sleek TOP BAR (not covering the bottom),
-        // the cursor is centered vertically in the viewport with generous clear space ahead and behind!
+        // Strong 3D drone tilt in BOTH modes (POV = 58° dramatic flyover, North-Up = 38° cinematic 3D relief)
         val isSquare = width == height
-        val tiltDeg = if (isPov) Map3DCamera.MAX_POV_TILT_DEG * (1f - closingOverviewWeight) else 0f
-        val tiltFrac = (tiltDeg / Map3DCamera.MAX_POV_TILT_DEG).coerceIn(0f, 1f)
+        val targetTiltDeg = if (isPov) 58f else 38f
+        val overviewTiltDeg = if (isPov) 44f else 36f
+        val tiltDeg = targetTiltDeg + (overviewTiltDeg - targetTiltDeg) * closingOverviewWeight
+        val tiltFrac = (tiltDeg / 58f).coerceIn(0f, 1f)
+        val depthFactor = if (isPov) 0.84f else 0.98f
+
         val pivotX = width / 2f
-        val routePivotY = if (isPov) 0.52f else 0.50f
-        val overviewPivotY = if (isSquare) 0.48f else 0.46f
+        val routePivotY = if (isPov) 0.57f else 0.52f
+        val overviewPivotY = if (isSquare) 0.50f else 0.49f
         val pivotY = height * (routePivotY + (overviewPivotY - routePivotY) * closingOverviewWeight)
 
         val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(camLat, camLon)
@@ -359,13 +505,14 @@ object ReliveFrameRenderer {
             tiltDeg = tiltDeg,
             viewW = width.toFloat(),
             viewH = height.toFloat(),
-            zoomBoost = 1f + 0.16f * tiltFrac
+            zoomBoost = 1f + 0.14f * tiltFrac,
+            depthFactor = depthFactor
         )
-        val isTransformed = abs(rotDeg) > 0.2f || abs(tiltDeg) > 0.2f
+        val isTransformed = abs(rotDeg) > 0.15f || abs(tiltDeg) > 0.15f
         val ptBuf = FloatArray(2)
 
         val eleSpan = max(stats.maxAltitudeM - stats.minAltitudeM, 15.0)
-        val maxLiftPx = 110f * scale * tiltFrac
+        val maxLiftPx = (if (isPov) 138f else 92f) * scale * (0.65f + 0.35f * (1f - closingOverviewWeight))
 
         fun projectGround(lat: Double, lon: Double): Pair<Float, Float> {
             ptBuf[0] = toScreenX(lat, lon)
@@ -376,18 +523,20 @@ object ReliveFrameRenderer {
 
         fun projectElevated(lat: Double, lon: Double, ele: Double): Pair<Float, Float> {
             val (gx, gy) = projectGround(lat, lon)
-            val lift = (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx
+            // Subtle perspective scale for elevation height so foreground peaks stand taller
+            val depthScale = ((gy / height.toFloat()).coerceIn(0.18f, 1.35f)) * 0.5f + 0.58f
+            val lift = (((ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)) * maxLiftPx * depthScale
             return gx to (gy - lift)
         }
 
-        val drawRadius = when {
-            tiltFrac > 0.15f -> hypot(width.toDouble(), height.toDouble()).toFloat() * 1.18f
-            abs(rotDeg) > 0.5f -> hypot(width.toDouble(), height.toDouble()).toFloat() * 0.72f
-            else -> 0f
+        fun depthPinScale(screenY: Float): Float {
+            return (0.72f + 0.42f * (screenY / height.toFloat()).coerceIn(0f, 1.1f)) * (0.88f + 0.12f * (1f - closingOverviewWeight))
         }
+
+        val drawRadius = hypot(width.toDouble(), height.toDouble()).toFloat() * (1.35f + 0.3f * tiltFrac)
         val metricData = GeoUtils.computeRouteMetrics(points, config.routeColorMode)
 
-        // 1. BASE raster map layer (2D or 3D perspective in POV)
+        // 1. BASE raster map layer in true 3D drone perspective
         canvas.save()
         if (isTransformed) canvas.concat(perspMatrix)
         drawGrid(canvas, width, height, leftWorldPx, topWorldPx, tileSizePx, drawRadius)
@@ -395,71 +544,76 @@ object ReliveFrameRenderer {
         drawTilesWithFallback(canvas, width, height, tileZoom, leftWorldPx, topWorldPx, tileSizePx, baseTiles, drawRadius, pivotX, pivotY, baseTilePaint)
         canvas.restore()
 
-        // 2. OVERLAY raster map layer
-        if (overlayTiles.isNotEmpty() && sample.overlayOpacity > 0.01f) {
-            canvas.save()
-            if (isTransformed) canvas.concat(perspMatrix)
-            val ovTilePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
-                alpha = (sample.overlayOpacity * 255f).roundToInt().coerceIn(0, 255)
-            }
-            drawTilesWithFallback(canvas, width, height, tileZoom, leftWorldPx, topWorldPx, tileSizePx, overlayTiles, drawRadius, pivotX, pivotY, ovTilePaint)
-            canvas.restore()
-        }
+        // Atmospheric horizon sky haze matching 3D drone perspective
+        val horizonH = height * (0.28f + 0.14f * tiltFrac)
+        val skyGrad = LinearGradient(
+            0f, 0f, 0f, horizonH,
+            intArrayOf(
+                Color.argb((235 * tiltFrac).roundToInt(), 17, 29, 38),
+                Color.argb((140 * tiltFrac).roundToInt(), 29, 49, 58),
+                Color.argb((38 * tiltFrac).roundToInt(), 42, 66, 72),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.38f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        cardBgPaint.shader = skyGrad
+        canvas.drawRect(0f, 0f, width.toFloat(), horizonH, cardBgPaint)
+        cardBgPaint.shader = null
 
-        // Alpine atmospheric sky haze band in 3D POV mode
-        if (tiltFrac > 0.05f) {
-            val skyGrad = LinearGradient(
-                0f, 0f, 0f, height * 0.36f,
-                intArrayOf(
-                    Color.argb((225 * tiltFrac).roundToInt(), 24, 39, 49),
-                    Color.argb((125 * tiltFrac).roundToInt(), 36, 56, 62),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            cardBgPaint.shader = skyGrad
-            canvas.drawRect(0f, 0f, width.toFloat(), height * 0.36f, cardBgPaint)
-            cardBgPaint.shader = null
-        }
-
-        // 3. Faint ghost route & 3D ground shadow curtain
+        // 2. Faint planned route guide on ground
         val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 5f * scale
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = Color.argb(95, 241, 245, 242)
+            color = Color.argb(90, 241, 245, 242)
         }
         drawProjectedPath(canvas, points, points.lastIndex, { p -> projectElevated(p.lat, p.lon, p.ele) }, ghostPaint)
 
-        if (tiltFrac > 0.08f) {
-            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 11f * scale
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = Color.argb((115 * tiltFrac).roundToInt(), 6, 11, 9)
+        // 3. Solid 3D elevation curtain wall + dark ground shadow
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 12f * scale
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb((125 * tiltFrac).roundToInt(), 4, 8, 7)
+        }
+        drawProjectedPath(canvas, points, curIdx, { p -> projectGround(p.lat, p.lon) }, shadowPaint, projectGround(tipLat, tipLon))
+
+        val curtainFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb((68 * tiltFrac).roundToInt(), 255, 175, 42)
+        }
+        val curtainPath = Path()
+        if (curIdx > 0) {
+            val stride = (points.size / 110).coerceAtLeast(1)
+            val sampledIndices = mutableListOf<Int>()
+            var k = 0
+            while (k < curIdx) {
+                sampledIndices.add(k)
+                k += stride
             }
-            val curtainLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 3f * scale
-                color = Color.argb((68 * tiltFrac).roundToInt(), 255, 107, 44)
+            sampledIndices.add(curIdx)
+
+            val gFirst = projectGround(points[sampledIndices.first()].lat, points[sampledIndices.first()].lon)
+            curtainPath.moveTo(gFirst.first, gFirst.second)
+            for (idx in sampledIndices) {
+                val p = points[idx]
+                val e = projectElevated(p.lat, p.lon, p.ele)
+                curtainPath.lineTo(e.first, e.second)
             }
-            drawProjectedPath(canvas, points, curIdx, { p -> projectGround(p.lat, p.lon) }, shadowPaint, projectGround(tipLat, tipLon))
-            val stride = (points.size / 90).coerceAtLeast(1)
-            var i = 0
-            while (i <= curIdx) {
-                val p = points[i]
-                val (gx, gy) = projectGround(p.lat, p.lon)
-                val (ex, ey) = projectElevated(p.lat, p.lon, p.ele)
-                if (config.routeColorMode != RouteColorMode.SOLID) {
-                    val col = GeoUtils.metricColorArgb(metricData.values[i], config.routeColorMode)
-                    curtainLinePaint.color = Color.argb((72 * tiltFrac).roundToInt(), Color.red(col), Color.green(col), Color.blue(col))
-                }
-                canvas.drawLine(gx, gy, ex, ey, curtainLinePaint)
-                i += stride
+            val tipE = projectElevated(tipLat, tipLon, curEle)
+            curtainPath.lineTo(tipE.first, tipE.second)
+            val tipG = projectGround(tipLat, tipLon)
+            curtainPath.lineTo(tipG.first, tipG.second)
+            for (idx in sampledIndices.asReversed()) {
+                val p = points[idx]
+                val g = projectGround(p.lat, p.lon)
+                curtainPath.lineTo(g.first, g.second)
             }
+            curtainPath.close()
+            canvas.drawPath(curtainPath, curtainFillPaint)
         }
 
         // 4. Glowing 3D elevated animated route
@@ -524,79 +678,75 @@ object ReliveFrameRenderer {
             canvas.drawCircle(tipX, tipY, 8.5f * scale, cardBgPaint)
         }
 
-        // 6. 3D Standing Lollipop Billboard Pins on Terrain (Relive signature feature!)
-        // A. Start point billboard pin
+        // 6. 3D Standing Lollipop Billboard Pins with depth scaling + cyan start ribbon
         val startPt = points[0]
         val (startX, startY) = projectElevated(startPt.lat, startPt.lon, startPt.ele)
-        drawLollipopPin(
+        val startDS = depthPinScale(startY)
+        drawStartBannerPin(
             canvas = canvas,
             cx = startX,
             cy = startY,
-            stemH = 46f * scale,
-            radius = 20f * scale,
-            iconType = PinIconType.START,
+            stemH = 54f * scale * startDS,
             label = labels.start,
-            isVisited = true,
-            isActive = sample.openingTitleAlpha > 0.05f,
-            scale = scale
+            scale = scale * startDS
         )
 
-        // B. Summit Peak lollipop pin
         if (stats.peakIndex >= 0) {
             val (px, py) = projectElevated(stats.peakLat, stats.peakLon, stats.maxAltitudeM)
-            val peakVisited = sample.routeProgress >= peakProgress - 0.02f || sample.summaryAlpha > 0f
+            val ds = depthPinScale(py)
+            val peakVisited = sample.routeProgress >= peakProgress - 0.02f || closingOverviewWeight > 0.25f
             drawLollipopPin(
                 canvas = canvas,
                 cx = px,
                 cy = py,
-                stemH = 52f * scale,
-                radius = 22f * scale,
+                stemH = 56f * scale * ds,
+                radius = 22f * scale * ds,
                 iconType = PinIconType.PEAK,
                 label = "${stats.maxAltitudeM.toInt()} m",
                 isVisited = peakVisited,
                 isActive = sample.isAtPeak || sample.peakMilestoneAlpha > 0.2f,
-                scale = scale
+                scale = scale * ds
             )
         }
 
-        // C. Max Speed lollipop pin (if fast enough to be a notable milestone)
         if (stats.maxSpeedKmh >= 15.0) {
             val spdIdx = (maxSpeedProgress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val spdPt = points[spdIdx]
             val (sx, sy) = projectElevated(spdPt.lat, spdPt.lon, spdPt.ele)
-            val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || sample.summaryAlpha > 0f
+            val ds = depthPinScale(sy)
+            val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || closingOverviewWeight > 0.25f
             drawLollipopPin(
                 canvas = canvas,
                 cx = sx,
                 cy = sy,
-                stemH = 46f * scale,
-                radius = 20f * scale,
+                stemH = 48f * scale * ds,
+                radius = 20f * scale * ds,
                 iconType = PinIconType.ROCKET,
                 label = "${stats.maxSpeedKmh.roundToInt()} km/h",
                 isVisited = spdVisited,
                 isActive = sample.isAtMaxSpeed || sample.maxSpeedMilestoneAlpha > 0.2f,
-                scale = scale
+                scale = scale * ds
             )
         }
 
-        // D. Photo pins along route
         for (pin in photoPins) {
             val pinIdx = (pin.progress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
             val pinPt = points[pinIdx]
             val (phX, phY) = projectElevated(pinPt.lat, pinPt.lon, pinPt.ele)
-            val isVisited = sample.routeProgress >= pin.progress - 0.015f || sample.summaryAlpha > 0f
+            val ds = depthPinScale(phY)
+            val isVisited = sample.routeProgress >= pin.progress - 0.015f || closingOverviewWeight > 0.25f
             val isActive = sample.activePhoto == pin
             drawLollipopPin(
                 canvas = canvas,
                 cx = phX,
                 cy = phY,
-                stemH = 48f * scale,
-                radius = 21f * scale,
+                stemH = 48f * scale * ds,
+                radius = 21f * scale * ds,
                 iconType = PinIconType.CAMERA,
                 label = null,
                 isVisited = isVisited,
                 isActive = isActive,
-                scale = scale
+                scale = scale * ds
             )
         }
 
@@ -660,8 +810,8 @@ object ReliveFrameRenderer {
             )
         }
 
-        // 9. Relive Sleek Top-Bar Elevation Strip (Route Playback)
-        if (sample.topBarAlpha > 0.01f && rawT < 0.83f) {
+        // 9. Relive Compact Top-Left Frosted Elevation Silhouette Strip
+        if (sample.topBarAlpha > 0.01f) {
             drawTopElevationStrip(
                 canvas = canvas,
                 width = width,
@@ -677,19 +827,16 @@ object ReliveFrameRenderer {
             )
         }
 
-        // 10. Relive Closing Top Stats Ribbon (0:31 - 0:37 Overview Loop)
-        if (rawT >= 0.83f && sample.summaryAlpha < 0.75f) {
-            val ribbonAlpha = ((rawT - 0.83f) / 0.04f).coerceIn(0f, 1f) * (1f - sample.summaryAlpha)
-            if (ribbonAlpha > 0.02f) {
-                drawTopStatsRibbon(
-                    canvas = canvas,
-                    width = width,
-                    scale = scale,
-                    stats = stats,
-                    alpha = ribbonAlpha,
-                    labels = labels
-                )
-            }
+        // 10. Unobstructed Full-Track 3D Overview Top Stats Ribbon (plays BEFORE summary card!)
+        if (sample.overviewRibbonAlpha > 0.02f) {
+            drawTopStatsRibbon(
+                canvas = canvas,
+                width = width,
+                scale = scale,
+                stats = stats,
+                alpha = sample.overviewRibbonAlpha,
+                labels = labels
+            )
         }
 
         // 11. Relive Milestone Callout Pills (Bottom-Left)
@@ -729,6 +876,55 @@ object ReliveFrameRenderer {
                 labels = labels
             )
         }
+    }
+
+    /**
+     * Standing 3D cyan/teal start ribbon anchored on the terrain (Relive-style opening marker).
+     */
+    private fun drawStartBannerPin(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        stemH: Float,
+        label: String,
+        scale: Float
+    ) {
+        // Ground contact shadow
+        cardBgPaint.color = Color.argb(95, 0, 0, 0)
+        canvas.drawOval(
+            RectF(cx - 18f * scale, cy - 7f * scale, cx + 18f * scale, cy + 7f * scale),
+            cardBgPaint
+        )
+        // Standing pole
+        val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = 4f * scale
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#E6F7FF")
+        }
+        canvas.drawLine(cx, cy, cx, cy - stemH - 28f * scale, polePaint)
+        // Cyan flag banner
+        monoPaint.textSize = 20f * scale
+        monoPaint.textAlign = Paint.Align.LEFT
+        val upper = label.uppercase(Locale.getDefault())
+        val bannerW = monoPaint.measureText(upper) + 34f * scale
+        val bannerH = 34f * scale
+        val top = cy - stemH - 30f * scale
+        val flagPath = Path().apply {
+            moveTo(cx, top)
+            lineTo(cx + bannerW, top)
+            lineTo(cx + bannerW - 10f * scale, top + bannerH * 0.5f)
+            lineTo(cx + bannerW, top + bannerH)
+            lineTo(cx, top + bannerH)
+            close()
+        }
+        cardBgPaint.color = Color.parseColor("#00BCD4")
+        canvas.drawPath(flagPath, cardBgPaint)
+        monoPaint.color = Color.parseColor("#071E24")
+        canvas.drawText(upper, cx + 12f * scale, top + bannerH * 0.69f, monoPaint)
+        // Base anchor dot
+        canvas.drawCircle(cx, cy, 7f * scale, whitePaint)
+        cardBgPaint.color = Color.parseColor("#00BCD4")
+        canvas.drawCircle(cx, cy, 4.5f * scale, cardBgPaint)
     }
 
     /**
@@ -896,7 +1092,7 @@ object ReliveFrameRenderer {
 
     /**
      * Authentic Relive Opening Title Sequence (0:00 - 0:03).
-     * Hero bold uppercase track title centered on screen with yellow subtitle pill.
+     * Bold white uppercase track title positioned bottom-left with a vibrant yellow subtitle pill beneath.
      */
     private fun drawOpeningTitleCard(
         canvas: Canvas,
@@ -909,35 +1105,47 @@ object ReliveFrameRenderer {
         alpha: Float
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        val centerY = height * 0.40f
+        // Bottom gradient scrim for crisp legibility over bright maps
+        val scrim = LinearGradient(
+            0f, height * 0.58f, 0f, height.toFloat(),
+            Color.TRANSPARENT,
+            Color.argb((alpha * 205).roundToInt(), 10, 16, 14),
+            Shader.TileMode.CLAMP
+        )
+        cardBgPaint.shader = scrim
+        canvas.drawRect(0f, height * 0.58f, width.toFloat(), height.toFloat(), cardBgPaint)
+        cardBgPaint.shader = null
 
-        // Drop shadow for hero title
-        textPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = 58f * scale
-        textPaint.color = Color.argb((alpha * 160).roundToInt(), 0, 0, 0)
-        val cleanTitle = if (title.length > 24) title.take(23) + "…" else title
+        val leftX = 52f * scale
+        val slideY = (1f - alpha) * 28f * scale
+        val titleY = height - 156f * scale + slideY
+
+        val cleanTitle = if (title.length > 26) title.take(25) + "…" else title
         val upperTitle = cleanTitle.uppercase(Locale.getDefault())
-        canvas.drawText(upperTitle, width / 2f + 3f * scale, centerY + 4f * scale, textPaint)
+        textPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSize = (if (upperTitle.length > 18) 46f else 54f) * scale
+        textPaint.color = Color.argb((alpha * 175).roundToInt(), 0, 0, 0)
+        canvas.drawText(upperTitle, leftX + 3f * scale, titleY + 4f * scale, textPaint)
 
-        // Main white hero title
         textPaint.color = Color.argb(aInt, 255, 255, 255)
-        canvas.drawText(upperTitle, width / 2f, centerY, textPaint)
+        canvas.drawText(upperTitle, leftX, titleY, textPaint)
 
-        // Yellow subtitle pill (Activity • Distance)
-        monoPaint.textSize = 24f * scale
-        monoPaint.textAlign = Paint.Align.CENTER
-        val subText = "${activityProfile.uppercase(Locale.getDefault())} • ${GeoUtils.formatDistance(stats.distanceMeters)}"
+        // Bright yellow pill directly beneath title (Relive signature!)
+        monoPaint.textSize = 23f * scale
+        monoPaint.textAlign = Paint.Align.LEFT
+        val subText = "${activityProfile.uppercase(Locale.getDefault())}  •  ${GeoUtils.formatDistance(stats.distanceMeters)}"
         val tw = monoPaint.measureText(subText)
-        val pillW = tw + 44f * scale
-        val pillH = 46f * scale
-        val pillRect = RectF(width / 2f - pillW / 2f, centerY + 34f * scale, width / 2f + pillW / 2f, centerY + 34f * scale + pillH)
+        val pillW = tw + 38f * scale
+        val pillH = 44f * scale
+        val pillTop = titleY + 24f * scale
+        val pillRect = RectF(leftX, pillTop, leftX + pillW, pillTop + pillH)
 
-        cardBgPaint.color = Color.argb((alpha * 240).roundToInt(), 255, 221, 0) // Relive yellow
-        canvas.drawRoundRect(pillRect, pillH / 2f, pillH / 2f, cardBgPaint)
+        cardBgPaint.color = Color.argb((alpha * 245).roundToInt(), 255, 221, 0)
+        canvas.drawRoundRect(pillRect, 14f * scale, 14f * scale, cardBgPaint)
 
         monoPaint.color = Color.argb(aInt, 18, 24, 21)
-        canvas.drawText(subText, width / 2f, pillRect.centerY() + 8f * scale, monoPaint)
+        canvas.drawText(subText, pillRect.left + 19f * scale, pillRect.centerY() + 8f * scale, monoPaint)
     }
 
     /**
@@ -1166,26 +1374,31 @@ object ReliveFrameRenderer {
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
 
-        // Cinematic backdrop dim overlay
-        cardBgPaint.color = Color.argb((alpha * 125).roundToInt(), 8, 14, 11)
+        // Cinematic dark letterbox backdrop (Relive-style full-width slide)
+        cardBgPaint.color = Color.argb((alpha * 218).roundToInt(), 8, 12, 11)
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), cardBgPaint)
 
-        val cardW = width * 0.78f
-        val aspect = (bitmap.height.toFloat() / bitmap.width.toFloat()).coerceIn(0.65f, 1.25f)
-        val cardH = cardW * aspect
+        val maxW = width * 0.92f
+        val maxH = height * 0.72f
+        val bmpAspect = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+        var cardW = maxW
+        var cardH = cardW / bmpAspect
+        if (cardH > maxH) {
+            cardH = maxH
+            cardW = cardH * bmpAspect
+        }
         val left = (width - cardW) / 2f
-        val top = (height - cardH) / 2f + (1f - alpha) * 30f * scale
+        val top = (height - cardH) / 2f + (1f - alpha) * 24f * scale
         val imgRect = RectF(left, top, left + cardW, top + cardH)
 
         canvas.save()
-        // Soft drop shadow
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alpha * 110).roundToInt(), 0, 0, 0)
+            color = Color.argb((alpha * 120).roundToInt(), 0, 0, 0)
         }
         val shadowRect = RectF(imgRect.left + 4f * scale, imgRect.top + 8f * scale, imgRect.right + 4f * scale, imgRect.bottom + 12f * scale)
-        canvas.drawRoundRect(shadowRect, 22f * scale, 22f * scale, shadowPaint)
+        canvas.drawRoundRect(shadowRect, 18f * scale, 18f * scale, shadowPaint)
 
-        val clipPath = Path().apply { addRoundRect(imgRect, 20f * scale, 20f * scale, Path.Direction.CW) }
+        val clipPath = Path().apply { addRoundRect(imgRect, 16f * scale, 16f * scale, Path.Direction.CW) }
         canvas.clipPath(clipPath)
         val srcRect = Rect(0, 0, bitmap.width, bitmap.height)
         val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply { this.alpha = aInt }

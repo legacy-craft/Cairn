@@ -1071,17 +1071,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val bbox = GeoUtils.computeBoundingBox(pts) ?: return
         val sources = mapSources.value
         val base = sources.find { it.id == (_videoBaseSourceId.value ?: prefs.value.baseSourceId) } ?: sources.firstOrNull() ?: return
-        val overlay = sources.find { it.id == (_videoOverlaySourceId.value ?: prefs.value.overlaySourceId) }
         val allowNet = prefs.value.tileMode == TileMode.AUTO
-        val z = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
+        val baseZ = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
+        val z = (baseZ + _videoConfig.value.mapZoomOffset.toInt()).coerceIn(8, 16)
 
         viewModelScope.launch {
             _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet) { _, _ -> }
-            if (overlay != null && overlay.id != base.id) {
-                _previewOverlayTiles.value = tileEngine.preloadTrackTiles(overlay, bbox, z, allowNet) { _, _ -> }
-            } else {
-                _previewOverlayTiles.value = emptyMap()
-            }
+            _previewOverlayTiles.value = emptyMap()
         }
     }
 

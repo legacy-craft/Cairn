@@ -75,26 +75,18 @@ object ReliveVideoExporter {
             val cumDist = GeoUtils.cumulativeDistances(trimmedPoints)
             val width = config.format.width
             val height = config.format.height
-            val tileZoom = ReliveFrameRenderer.chooseBestZoom(bbox, width, height)
+            val baseZoom = ReliveFrameRenderer.chooseBestZoom(bbox, width, height)
+            val tileZoom = (baseZoom + config.mapZoomOffset.toInt()).coerceIn(8, 16)
             val allowNet = tileMode == TileMode.AUTO
 
             // Step 1: Pre-load bounding box tiles before encoding starts
             onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, 0, 0), 0.05f))
             val baseTiles = tileEngine.preloadTrackTiles(baseSource, bbox, tileZoom, allowNet) { d, t ->
                 val f = if (t > 0) d.toFloat() / t else 1f
-                onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, d, t), 0.05f + f * 0.14f))
+                onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, d, t), 0.05f + f * 0.22f))
             }
 
-            val needOverlay = overlaySource != null && overlaySource.id != baseSource.id &&
-                (if (config.animateOverlayOpacity) maxOf(config.overlayOpacityStart, config.overlayOpacityEnd) > 0.02f else config.staticOverlayOpacity > 0.02f)
-
-            val overlayTiles = if (needOverlay && overlaySource != null) {
-                onProgress(ExportProgress(true, context.getString(R.string.export_preload_overlay), 0.20f))
-                tileEngine.preloadTrackTiles(overlaySource, bbox, tileZoom, allowNet) { d, t ->
-                    val f = if (t > 0) d.toFloat() / t else 1f
-                    onProgress(ExportProgress(true, context.getString(R.string.export_preload_overlay_prog, d, t), 0.20f + f * 0.12f))
-                }
-            } else emptyMap()
+            val overlayTiles: Map<String, Bitmap> = emptyMap()
 
             // Step 2: Decode picked photos safely downscaled (skip text-only field notes)
             val photoBitmaps = mutableMapOf<String, Bitmap>()

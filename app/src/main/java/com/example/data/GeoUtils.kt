@@ -55,8 +55,6 @@ object GeoUtils {
     }
 
     fun cardinalDirection(bearingDeg: Float): String {
-        val dirs = arrayOf("N", "NE", "E", "SE", "S", "SO", "O", "NO")
-        // Use international E/S/W/N standard
         val intl = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
         val norm = ((bearingDeg % 360f) + 360f) % 360f
         val idx = ((norm + 22.5f) / 45f).toInt() % 8

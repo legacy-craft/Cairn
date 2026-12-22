@@ -308,6 +308,14 @@
     <string name="wms_deselect_all">Tout désélectionner</string>
     <string name="wms_zoom_range_label">Niveaux de zoom : %1$d – %2$d</string>
     <string name="wms_no_layers_selected">Aucune couche sélectionnée (appuyez sur SÉLECTIONNER)</string>
+    <string name="wms_selected_count">%1$d sélectionnés</string>
+    <string name="wms_params_header">PARAMÈTRES</string>
+    <string name="wms_format_label">Format</string>
+    <string name="wms_search_clear">Effacer la recherche</string>
+    <string name="video_map_zoom">Zoom carte</string>
+    <string name="video_zoom_in">Zoom avant</string>
+    <string name="video_zoom_out">Zoom arrière</string>
+    <string name="video_zoom_reset">Réinitialiser le zoom</string>
 
     <!-- Backup & Restore (Uninstall-Proof) -->
     <string name="backup_title">Sauvegarde et Restauration</string>

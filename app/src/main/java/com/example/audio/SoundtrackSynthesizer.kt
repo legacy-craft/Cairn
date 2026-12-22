@@ -122,9 +122,9 @@ object SoundtrackSynthesizer {
 
         // Soft filtered organic shaker on off-beats
         if (step % 2 == 1) {
-            val env = smoothAttack(localT, 0.001) * exp(-localT * 55.0)
-            val accent = if (step % 4 == 2) 0.18 else 0.10
-            mix += env * filteredNoise(localT, 3200.0) * accent
+            val env = smoothAttack(localT, 0.002) * exp(-localT * 48.0)
+            val accent = if (step % 4 == 2) 0.16 else 0.09
+            mix += env * filteredNoise(t, 2800.0) * accent
         }
 
         // Warm sub-bass drone (C2 = 65.41Hz)
@@ -155,8 +155,8 @@ object SoundtrackSynthesizer {
 
         // Gentle organic shaker
         if (step % 4 == 2) {
-            val env = smoothAttack(localT, 0.001) * exp(-localT * 50.0)
-            mix += env * filteredNoise(localT, 4000.0) * 0.14
+            val env = smoothAttack(localT, 0.002) * exp(-localT * 44.0)
+            mix += env * filteredNoise(t, 3400.0) * 0.12
         }
 
         // Warm chord pad (Am - F - C - G)
@@ -204,8 +204,8 @@ object SoundtrackSynthesizer {
 
         // Soft brush
         if (step == 4 || step == 12) {
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 40.0)
-            mix += env * filteredNoise(localT, 2500.0) * 0.09
+            val env = smoothAttack(localT, 0.003) * exp(-localT * 34.0)
+            mix += env * filteredNoise(t, 2200.0) * 0.08
         }
 
         // Warm wooden marimba melody
@@ -233,21 +233,28 @@ object SoundtrackSynthesizer {
         return if (t < attackSec) (t / attackSec).coerceIn(0.0, 1.0) else 1.0
     }
 
-    private fun pseudoNoise(t: Double): Double {
-        val n = (t * SAMPLE_RATE).toLong()
-        var x = (n * 1103515245L + 12345L) and 0x7fffffffL
+    private fun pseudoNoiseAt(sampleIdx: Long): Double {
+        var x = (sampleIdx * 1103515245L + 12345L) and 0x7fffffffL
         x = (x * 1664525L + 1013904223L) and 0x7fffffffL
         return (x.toDouble() / 0x3fffffffL.toDouble()) - 1.0
     }
 
+    /**
+     * Stateless 4-tap moving-average low-pass noise filter so block boundaries
+     * stay seamless while harsh metallic high-frequency fizz is removed.
+     */
     private fun filteredNoise(t: Double, cutoffHz: Double): Double {
-        // Simple one-pole low-pass approximation on pseudo noise for softer organic shakers
-        val raw = pseudoNoise(t)
-        val alpha = (cutoffHz / SAMPLE_RELATED_CUTOFF_DIVISOR).coerceIn(0.01, 0.95)
-        return raw * alpha
+        val n = (t * SAMPLE_RATE).toLong()
+        val avg = (
+            pseudoNoiseAt(n) +
+                pseudoNoiseAt(n - 1) * 1.6 +
+                pseudoNoiseAt(n - 2) * 1.6 +
+                pseudoNoiseAt(n - 3) +
+                pseudoNoiseAt(n - 4) * 0.6
+            ) / 5.8
+        val softScale = (cutoffHz / 4500.0).coerceIn(0.35, 1.0)
+        return avg * softScale
     }
-
-    private const val SAMPLE_RELATED_CUTOFF_DIVISOR = 22050.0
 
     fun encodeToAac(
         track: VideoSoundtrack,
@@ -272,63 +279,77 @@ object SoundtrackSynthesizer {
         val bufferInfo = MediaCodec.BufferInfo()
         val chunkDurationUs = (1024L * 1_000_000L) / SAMPLE_RATE
 
+        var actualOutputFormat: MediaFormat? = null
         var currentSample = 0L
         var inputDone = false
         var outputDone = false
         var presentationUs = 0L
 
-        while (!outputDone) {
-            if (!inputDone) {
-                val inIdx = codec.dequeueInputBuffer(1000L)
-                if (inIdx >= 0) {
-                    val buf = codec.getInputBuffer(inIdx)
-                    if (buf != null) {
-                        buf.clear()
-                        val remainingSamples = totalSamples - currentSample
-                        val toWrite = minOf(remainingSamples, 2048L).toInt()
-                        if (toWrite > 0) {
-                            val pcm = renderPcmBlock(track, currentSample, toWrite, volume, totalSamples)
-                            for (s in pcm) {
-                                buf.putShort(s)
+        try {
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(1000L)
+                    if (inIdx >= 0) {
+                        val buf = codec.getInputBuffer(inIdx)
+                        if (buf != null) {
+                            buf.clear()
+                            val remainingSamples = totalSamples - currentSample
+                            val toWrite = minOf(remainingSamples, 2048L).toInt()
+                            if (toWrite > 0) {
+                                val pcm = renderPcmBlock(track, currentSample, toWrite, volume, totalSamples)
+                                for (s in pcm) {
+                                    buf.putShort(s)
+                                }
+                                codec.queueInputBuffer(inIdx, 0, toWrite * 2, presentationUs, 0)
+                                currentSample += toWrite
+                                presentationUs += (toWrite * 1_000_000L) / SAMPLE_RATE
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, 0, presentationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
                             }
-                            codec.queueInputBuffer(inIdx, 0, toWrite * 2, presentationUs, 0)
-                            currentSample += toWrite
-                            presentationUs += (toWrite * 1_000_000L) / SAMPLE_RATE
-                        } else {
-                            codec.queueInputBuffer(inIdx, 0, 0, presentationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 1000L)
+                when {
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {}
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        actualOutputFormat = codec.outputFormat
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                                val data = ByteArray(bufferInfo.size)
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.get(data)
+                                chunks.add(EncodedAudioChunk(data, bufferInfo.presentationTimeUs, bufferInfo.flags))
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            outputDone = true
                         }
                     }
                 }
             }
-
-            val outIdx = codec.dequeueOutputBuffer(bufferInfo, 1000L)
-            when {
-                outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {}
-                outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {}
-                outIdx >= 0 -> {
-                    val outBuf = codec.getOutputBuffer(outIdx)
-                    if (outBuf != null && bufferInfo.size > 0) {
-                        if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                            val data = ByteArray(bufferInfo.size)
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.get(data)
-                            chunks.add(EncodedAudioChunk(data, bufferInfo.presentationTimeUs, bufferInfo.flags))
-                        }
-                    }
-                    codec.releaseOutputBuffer(outIdx, false)
-                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                        outputDone = true
-                    }
-                }
+            if (actualOutputFormat == null) {
+                actualOutputFormat = codec.outputFormat
+            }
+        } finally {
+            try {
+                codec.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                codec.release()
+            } catch (_: Exception) {
             }
         }
 
-        codec.stop()
-        codec.release()
-
-        val actualOutputFormat = codec.outputFormat
-        return EncodedAudioTrack(actualOutputFormat, chunks)
+        val resolvedFormat = actualOutputFormat ?: return null
+        return EncodedAudioTrack(resolvedFormat, chunks)
     }
 }
 

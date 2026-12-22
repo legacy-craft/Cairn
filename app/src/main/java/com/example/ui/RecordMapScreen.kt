@@ -417,8 +417,8 @@ fun RecordMapScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 12.dp, bottom = 148.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(end = 10.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -471,7 +471,7 @@ fun RecordMapScreen(
                     modifier = Modifier.testTag("ghost_tracks_toggle")
                 ) {
                     Icon(
-                        imageVector = CairnIcons.AltRoute,
+                        imageVector = CairnIcons.Route,
                         contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
                         tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
@@ -640,8 +640,8 @@ fun RecordMapScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             // Discreet return-to-start alert when stationary ~2 min within 65m of start
             AnimatedVisibility(visible = rec.returnToStartAlert && rec.phase != RecordingPhase.IDLE) {
@@ -748,15 +748,15 @@ fun RecordMapScreen(
             // Compact real-time Overlay Fade Opacity bar (hidden while recording panel is minimized for full-map view)
             AnimatedVisibility(visible = showExpandedDeck || showDownloadSheet) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = SlatePineCard.copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, SlatePineOutline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = CairnIcons.Layers,
@@ -1176,7 +1176,7 @@ private fun RecordingControlDeck(
     onCollapse: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(18.dp),
         color = SlatePineCard.copy(alpha = 0.96f),
         border = BorderStroke(
             1.dp,
@@ -1189,8 +1189,8 @@ private fun RecordingControlDeck(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Activity Profile quick row + minimize button during active recording
             Row(
@@ -1262,17 +1262,17 @@ private fun RecordingControlDeck(
                             containerColor = AlpineOrange,
                             contentColor = Color(0xFF190801)
                         ),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(48.dp)
                             .testTag("start_recording_button")
                     ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.record_start_btn),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -1288,16 +1288,16 @@ private fun RecordingControlDeck(
                                 containerColor = if (recPhase == RecordingPhase.RECORDING) SummitGold else GlacierTeal,
                                 contentColor = Color(0xFF0A1411)
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(54.dp)
+                                .height(48.dp)
                                 .testTag("pause_resume_button")
                         ) {
                             Icon(
                                 if (recPhase == RecordingPhase.RECORDING) CairnIcons.Pause else Icons.Outlined.PlayArrow,
                                 contentDescription = null,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
@@ -1311,13 +1311,13 @@ private fun RecordingControlDeck(
                                 containerColor = SignalRed,
                                 contentColor = Color.White
                             ),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(54.dp)
+                                .height(48.dp)
                                 .testTag("stop_recording_button")
                         ) {
-                            Icon(CairnIcons.Stop, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Icon(CairnIcons.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.record_stop_btn), fontWeight = FontWeight.Bold)
                         }
@@ -1343,7 +1343,7 @@ private fun TelemetryCell(
         )
         Text(
             text = value,
-            style = if (big) TelemetryBigStyle.copy(fontSize = 21.sp) else TelemetryMediumStyle.copy(fontSize = 15.sp),
+            style = if (big) TelemetryBigStyle.copy(fontSize = 18.sp) else TelemetryMediumStyle.copy(fontSize = 13.sp),
             color = valueColor,
             fontFamily = JetBrainsMonoFontFamily
         )

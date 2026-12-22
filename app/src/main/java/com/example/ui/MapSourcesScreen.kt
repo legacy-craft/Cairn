@@ -138,10 +138,10 @@ fun MapSourcesScreen(
         items(sources, key = { it.id }) { source ->
             val isBase = source.id == prefs.baseSourceId
             val isOverlay = source.id == prefs.overlaySourceId
-            val stats = usage.find { it.sourceId == source.id }
+            val stats = usage.find { stats -> stats.sourceId == source.id }
 
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(
                     1.dp,
@@ -153,62 +153,87 @@ fun MapSourcesScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = if (source.sourceType == SourceType.WMS) CairnIcons.Layers else CairnIcons.Map,
                             contentDescription = null,
                             tint = if (source.sourceType == SourceType.WMS) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(source.name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = if (source.sourceType == SourceType.WMS) {
-                                    "WMS ${source.wmsVersion} • ${source.wmsCrs} • ${source.wmsLayers}"
-                                } else {
-                                    "XYZ • z${source.minZoom}–z${source.maxZoom}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    source.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (source.sourceType == SourceType.WMS) {
+                                        "WMS • ${source.wmsLayers.take(24)}"
+                                    } else {
+                                        "XYZ • z${source.minZoom}–z${source.maxZoom}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         if (!source.isPreset) {
-                            IconButton(onClick = {
-                                viewModel.clearWmsCapabilitiesState()
-                                editingSource = source
-                                showAddDialog = true
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    viewModel.clearWmsCapabilitiesState()
+                                    editingSource = source
+                                    showAddDialog = true
+                                }
+                            ) {
                                 Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.maps_dialog_edit), modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { viewModel.deleteCustomSource(source.id) }) {
+                            IconButton(
+                                onClick = { viewModel.deleteCustomSource(source.id) }
+                            ) {
                                 Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.action_delete), modifier = Modifier.size(18.dp))
                             }
                         }
                     }
 
-                    Text(
-                        source.attribution,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = isBase,
-                            onClick = { viewModel.setBaseSource(source.id) },
-                            label = { Text(stringResource(R.string.maps_use_base)) }
-                        )
-                        FilterChip(
-                            selected = isOverlay,
-                            onClick = { viewModel.setOverlaySource(source.id) },
-                            label = { Text(stringResource(R.string.maps_use_overlay)) }
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = isBase,
+                                onClick = { viewModel.setBaseSource(source.id) },
+                                label = { Text(stringResource(R.string.maps_use_base), style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = isOverlay,
+                                onClick = { viewModel.setOverlaySource(source.id) },
+                                label = { Text(stringResource(R.string.maps_use_overlay), style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (source.attribution.isNotBlank()) {
+                            Text(
+                                source.attribution,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(130.dp)
+                            )
+                        }
                     }
 
                     // Per-source Cache Breakdown
@@ -229,8 +254,11 @@ fun MapSourcesScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            TextButton(onClick = { viewModel.clearCacheForSource(source.id, null) }) {
-                                Text(stringResource(R.string.action_clear))
+                            TextButton(
+                                onClick = { viewModel.clearCacheForSource(source.id, null) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(stringResource(R.string.action_clear), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -420,7 +448,7 @@ private fun WmsLayerPickerDialog(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Cancella", modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.wms_search_clear), modifier = Modifier.size(18.dp))
                             }
                         }
                     },
@@ -428,27 +456,33 @@ private fun WmsLayerPickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "${selectedLayers.size} selezionati",
+                        text = stringResource(R.string.wms_selected_count, selectedLayers.size),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = { selectedLayers = filteredLayers.map { it.name }.toSet() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { selectedLayers = filteredLayers.map { it.name }.toSet() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                         ) {
-                            Text(stringResource(R.string.wms_select_all), style = MaterialTheme.typography.labelSmall)
+                            Text(stringResource(R.string.wms_select_all), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        TextButton(
-                            onClick = { selectedLayers = emptySet() }
+                        OutlinedButton(
+                            onClick = { selectedLayers = emptySet() },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
                         ) {
-                            Text(stringResource(R.string.wms_deselect_all), style = MaterialTheme.typography.labelSmall)
+                            Text(stringResource(R.string.wms_deselect_all), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -756,7 +790,7 @@ private fun AddEditMapSourceDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                 } else {
-                    Text("PARAMETRI", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.wms_params_header), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
 
                     // Livelli (LAYERS) with SELEZIONA button (Screenshot 3)
                     Row(
@@ -793,7 +827,7 @@ private fun AddEditMapSourceDialog(
                     }
 
                     // Formato (FORMAT)
-                    Text("Formato", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.wms_format_label), style = MaterialTheme.typography.labelMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = wmsFormat == "image/png",
