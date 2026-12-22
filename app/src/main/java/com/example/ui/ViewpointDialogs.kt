@@ -160,7 +160,7 @@ fun MapLongPressDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.vp_longpress_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = String.format(Locale.US, "%.5f°, %.5f°", targetLat, targetLon),
                     style = MaterialTheme.typography.labelMedium,
@@ -187,7 +187,7 @@ fun MapLongPressDialog(
                         text = info,
                         style = MaterialTheme.typography.labelLarge,
                         color = if (gpsLat != null) SummitGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     )
                 }
                 Button(
@@ -195,39 +195,43 @@ fun MapLongPressDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color(0xFF031722)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("longpress_navigate_button")
                 ) {
                     Icon(CairnIcons.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.nav_go_btn), fontWeight = FontWeight.Bold)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = onAvoidRoad,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("longpress_avoid_road_button")
-                    ) {
-                        Text(stringResource(R.string.nav_avoid_road_point_btn), color = SignalRed, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onAddPlannerPoint,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("longpress_add_waypoint_button")
-                    ) {
-                        Text(stringResource(R.string.planner_add_pt_btn), color = Color(0xFFA78BFA), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                OutlinedButton(
+                    onClick = onAddPlannerPoint,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("longpress_add_waypoint_button")
+                ) {
+                    Icon(CairnIcons.Route, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.planner_add_pt_btn), color = Color(0xFFA78BFA), fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
                     onClick = onMeasureBeeline,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("longpress_measure_beeline_button")
                 ) {
                     Icon(CairnIcons.AltRoute, contentDescription = null, tint = SummitGold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.beeline_measure_btn), color = SummitGold)
+                }
+                OutlinedButton(
+                    onClick = onAvoidRoad,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("longpress_avoid_road_button")
+                ) {
+                    Text(stringResource(R.string.nav_avoid_road_point_btn), color = SignalRed)
                 }
             }
         },
@@ -239,12 +243,12 @@ fun MapLongPressDialog(
             ) {
                 Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.cd_add_viewpoint), fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.cd_add_viewpoint), fontWeight = FontWeight.Bold, maxLines = 1)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(stringResource(R.string.action_cancel), maxLines = 1)
             }
         }
     )

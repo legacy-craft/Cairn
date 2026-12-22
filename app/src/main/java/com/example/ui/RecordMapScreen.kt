@@ -1329,7 +1329,7 @@ private fun RecordingControlDeck(
             ) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(ActivityProfile.entries) { profile ->
                         val selected = profile == selectedProfile

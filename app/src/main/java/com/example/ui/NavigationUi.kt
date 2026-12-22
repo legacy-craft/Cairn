@@ -679,22 +679,22 @@ fun RoutePlannerBar(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = SlatePineElevated.copy(alpha = 0.96f),
+        color = SlatePineElevated.copy(alpha = 0.94f),
         border = BorderStroke(1.5.dp, plannerViolet),
         modifier = modifier
             .fillMaxWidth()
             .testTag("route_planner_bar")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (navState.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = plannerViolet, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = plannerViolet, strokeWidth = 2.dp)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     val title = if (planned != null) {
@@ -712,13 +712,15 @@ fun RoutePlannerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = stringResource(R.string.planner_subtitle),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (wps.size < 2) {
+                        Text(
+                            text = stringResource(R.string.planner_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(onClick = onClose, modifier = Modifier.testTag("planner_close_button")) {
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close), modifier = Modifier.size(18.dp))
@@ -748,17 +750,17 @@ fun RoutePlannerBar(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(9.dp))
                                 .clickable { onSelectWaypoint(idx) }
                                 .testTag("planner_wp_chip_$idx")
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (isSelected) chipColor.copy(alpha = 0.28f) else chipColor.copy(alpha = 0.14f),
                                 border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Color.White else chipColor.copy(alpha = 0.55f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -770,7 +772,7 @@ fun RoutePlannerBar(
                                     )
                                     if (wp.label.isNotBlank()) {
                                         Text(
-                                            text = wp.label.take(10),
+                                            text = wp.label.take(9),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
@@ -820,7 +822,7 @@ fun RoutePlannerBar(
                         else -> stringResource(R.string.planner_wp_stop, activeIdx)
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = SlatePineCard,
                         border = BorderStroke(1.dp, SlatePineOutline),
                         modifier = Modifier.fillMaxWidth()
@@ -828,7 +830,7 @@ fun RoutePlannerBar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                .padding(start = 10.dp, end = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -916,7 +918,7 @@ fun RoutePlannerBar(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
@@ -945,13 +947,6 @@ fun RoutePlannerBar(
                         )
                     }
                 }
-                TextButton(
-                    onClick = onUndo,
-                    enabled = wps.isNotEmpty(),
-                    modifier = Modifier.testTag("planner_undo_button")
-                ) {
-                    Text(stringResource(R.string.planner_undo_btn), maxLines = 1)
-                }
                 if (navState.avoidPoints.isNotEmpty()) {
                     TextButton(onClick = onClearAvoids) {
                         Text(stringResource(R.string.nav_clear_avoids_btn, navState.avoidPoints.size), color = SignalRed, maxLines = 1)
@@ -959,28 +954,63 @@ fun RoutePlannerBar(
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
-                    onClick = onSaveGpx,
-                    enabled = planned != null,
-                    modifier = Modifier.testTag("planner_save_gpx_button")
+                    onClick = onUndo,
+                    enabled = wps.isNotEmpty(),
+                    modifier = Modifier.testTag("planner_undo_button")
                 ) {
-                    Text(stringResource(R.string.planner_save_gpx_btn), color = GlacierTeal, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(stringResource(R.string.planner_undo_btn), maxLines = 1)
                 }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (planned != null) NavBlue else SlatePineElevated,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = planned != null) { onNavigate() }
-                        .testTag("planner_go_button")
+            }
+
+            AnimatedVisibility(visible = planned != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(R.string.planner_go_btn),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (planned != null) Color(0xFF031722) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = GlacierTeal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = planned != null) { onSaveGpx() }
+                            .testTag("planner_save_gpx_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)) {
+                            Text(
+                                text = stringResource(R.string.planner_save_gpx_btn),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = GlacierTeal,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = NavBlue,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = planned != null) { onNavigate() }
+                            .testTag("planner_go_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)) {
+                            Text(
+                                text = stringResource(R.string.planner_go_btn),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF031722),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

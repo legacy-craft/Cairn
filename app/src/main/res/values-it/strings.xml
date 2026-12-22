@@ -427,7 +427,7 @@
     <string name="planner_add_pt_btn">Aggiungi tappa</string>
     <string name="planner_start_label">Partenza</string>
     <string name="planner_tap_hint">Tocca mappa per tappe (%1$d)</string>
-    <string name="planner_subtitle">Tocca = tappa • Tocca pin = modifica • Premi a lungo = evita</string>
+    <string name="planner_subtitle">Tocca la mappa per aggiungere tappe (tocca pin = modifica)</string>
     <string name="planner_undo_btn">Annulla</string>
     <string name="planner_direct_btn">Linea d’aria</string>
     <string name="planner_direct_leg_cd">Alterna sentiero OSM o linea d’aria</string>

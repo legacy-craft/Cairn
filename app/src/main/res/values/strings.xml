@@ -427,7 +427,7 @@
     <string name="planner_add_pt_btn">Add stop</string>
     <string name="planner_start_label">Start</string>
     <string name="planner_tap_hint">Tap map to add points (%1$d)</string>
-    <string name="planner_subtitle">Tap = stop • Tap pin = edit • Long-press = avoid road</string>
+    <string name="planner_subtitle">Tap the map to add stops (tap pin to edit)</string>
     <string name="planner_undo_btn">Undo</string>
     <string name="planner_direct_btn">Straight line</string>
     <string name="planner_direct_leg_cd">Toggle OSM trail or straight line</string>

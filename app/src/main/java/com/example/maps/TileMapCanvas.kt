@@ -262,6 +262,7 @@ fun TileMapCanvas(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val hitRadiusPx = with(density) { 36.dp.toPx() }
+    val plannerHitRadiusPx = with(density) { 24.dp.toPx() }
     val labelTextSizePx = with(density) { 11.dp.toPx() }
     val vpLabelPadX = with(density) { 6.dp.toPx() }
     val vpLabelPadY = with(density) { 3.dp.toPx() }
@@ -386,7 +387,7 @@ fun TileMapCanvas(
                         val wpClick = curOnPlannerWaypointClick
                         if (wpClick != null && curPlannerWaypoints.isNotEmpty()) {
                             var bestWpIdx = -1
-                            var bestWpDist = hitRadiusPx
+                            var bestWpDist = plannerHitRadiusPx
                             for (idx in curPlannerWaypoints.indices) {
                                 val wp = curPlannerWaypoints[idx]
                                 val sp = latLonToScreenApprox(wp.lat, wp.lon) ?: continue
@@ -544,29 +545,41 @@ fun TileMapCanvas(
                     basePaint.alpha = 255
                     drawRasterLayerNative(
                         nc, tileEngine, baseSource, zInt, minTileX, maxTileX, minTileY, maxTileY,
-                        leftWorldPx, topWorldPx, tileSizePx, tileMode, basePaint
+                        leftWorldPx, topWorldPx, tileSizePx, tileMode, basePaint, snapToPixels = !isTransformed
                     )
                 }
                 nc.restore()
             }
 
-            // 2. OVERLAY raster layer: single-pass alpha composite to prevent tile-edge seam flicker
+            // 2. OVERLAY raster layer: direct pixel-snapped alpha in 2D (zero saveLayer flicker),
+            //    single-pass saveLayer in 3D/rotated mode so bilinear seams don't double-darken.
             if (overlaySource != null && overlaySource.id != baseSource?.id && overlayOpacity > 0.005f) {
                 drawIntoCanvas { canvas ->
                     val nc = canvas.nativeCanvas
                     val alphaVal = (overlayOpacity.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
-                    val outerSave = if (alphaVal < 254) {
-                        nc.saveLayerAlpha(0f, 0f, size.width, size.height, alphaVal)
-                    } else {
+                    if (!isTransformed) {
                         nc.save()
+                        overlayPaint.alpha = alphaVal
+                        drawRasterLayerNative(
+                            nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
+                            leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint, snapToPixels = true
+                        )
+                        nc.restore()
+                    } else {
+                        val layerSave = if (alphaVal < 254) {
+                            overlayPaint.alpha = alphaVal
+                            nc.saveLayer(0f, 0f, size.width, size.height, overlayPaint)
+                        } else {
+                            nc.save()
+                        }
+                        nc.concat(perspMatrix)
+                        overlayPaint.alpha = 255
+                        drawRasterLayerNative(
+                            nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
+                            leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint, snapToPixels = false
+                        )
+                        nc.restoreToCount(layerSave)
                     }
-                    if (isTransformed) nc.concat(perspMatrix)
-                    overlayPaint.alpha = 255
-                    drawRasterLayerNative(
-                        nc, tileEngine, overlaySource, zInt, minTileX, maxTileX, minTileY, maxTileY,
-                        leftWorldPx, topWorldPx, tileSizePx, tileMode, overlayPaint
-                    )
-                    nc.restoreToCount(outerSave)
                 }
             }
 
@@ -1146,21 +1159,42 @@ private fun drawRasterLayerNative(
     topWorldPx: Float,
     tileSizePx: Float,
     tileMode: TileMode,
-    paint: Paint
+    paint: Paint,
+    snapToPixels: Boolean
 ) {
     val dst = RectF()
     val src = Rect()
-    for (tx in minTileX..maxTileX) {
-        for (ty in minTileY..maxTileY) {
-            val left = tx * tileSizePx - leftWorldPx
-            val top = ty * tileSizePx - topWorldPx
-            dst.set(left - 0.6f, top - 0.6f, left + tileSizePx + 1.5f, top + tileSizePx + 1.5f)
+    val layerZ = if (zInt > source.maxZoom) source.maxZoom.coerceAtLeast(1) else zInt
+    val zoomDiff = (zInt - layerZ).coerceAtLeast(0)
+    val effTileSizePx = if (zoomDiff > 0) tileSizePx * (1 shl zoomDiff) else tileSizePx
+    val layerMaxTile = (1 shl layerZ) - 1
+    val effMinX = (minTileX shr zoomDiff).coerceIn(0, layerMaxTile)
+    val effMaxX = (maxTileX shr zoomDiff).coerceIn(0, layerMaxTile)
+    val effMinY = (minTileY shr zoomDiff).coerceIn(0, layerMaxTile)
+    val effMaxY = (maxTileY shr zoomDiff).coerceIn(0, layerMaxTile)
 
-            val exact = tileEngine.getMemoryTile(source.id, zInt, tx, ty)
+    for (tx in effMinX..effMaxX) {
+        for (ty in effMinY..effMaxY) {
+            val left = tx * effTileSizePx - leftWorldPx
+            val top = ty * effTileSizePx - topWorldPx
+            val right = (tx + 1) * effTileSizePx - leftWorldPx
+            val bottom = (ty + 1) * effTileSizePx - topWorldPx
+            if (snapToPixels) {
+                dst.set(
+                    floor(left.toDouble()).toFloat(),
+                    floor(top.toDouble()).toFloat(),
+                    floor(right.toDouble()).toFloat(),
+                    floor(bottom.toDouble()).toFloat()
+                )
+            } else {
+                dst.set(left - 0.6f, top - 0.6f, right + 1.2f, bottom + 1.2f)
+            }
+
+            val exact = tileEngine.getMemoryTile(source.id, layerZ, tx, ty)
             if (exact != null && !exact.isRecycled) {
                 nc.drawBitmap(exact, null, dst, paint)
             } else {
-                val ancestor = tileEngine.findCachedAncestor(source.id, zInt, tx, ty, maxLevelsUp = 4)
+                val ancestor = tileEngine.findCachedAncestor(source.id, layerZ, tx, ty, maxLevelsUp = 4)
                 if (ancestor != null) {
                     val (bmp, levelsUp) = ancestor
                     val divisor = 1 shl levelsUp
@@ -1171,7 +1205,7 @@ private fun drawRasterLayerNative(
                     src.set(subX, subY, subX + subW, subY + subH)
                     nc.drawBitmap(bmp, src, dst, paint)
                 }
-                tileEngine.requestTileAsync(source, zInt, tx, ty, tileMode)
+                tileEngine.requestTileAsync(source, layerZ, tx, ty, tileMode)
             }
         }
     }

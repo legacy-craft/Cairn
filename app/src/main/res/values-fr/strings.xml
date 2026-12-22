@@ -427,7 +427,7 @@
     <string name="planner_add_pt_btn">Étape</string>
     <string name="planner_start_label">Départ</string>
     <string name="planner_tap_hint">Touchez la carte (%1$d)</string>
-    <string name="planner_subtitle">Touchez = étape • Pin = modifier • Appui long = éviter</string>
+    <string name="planner_subtitle">Touchez la carte pour ajouter des étapes (pin = éditer)</string>
     <string name="planner_undo_btn">Annuler</string>
     <string name="planner_direct_btn">Ligne droite</string>
     <string name="planner_direct_leg_cd">Alterner sentier OSM ou ligne droite</string>

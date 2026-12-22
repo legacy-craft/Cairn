@@ -40,6 +40,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -56,7 +57,10 @@ class LocalTileEngine(
 ) {
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val downloadSemaphore = Semaphore(4) // Max 4 concurrent requests
+    private val osmHostSemaphore = Semaphore(2) // Polite concurrency for OSM / OpenTopoMap tile servers
     private val inFlightKeys = mutableSetOf<String>()
+    private val failedCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    private val tileRevisionCounter = AtomicLong(0L)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -65,9 +69,9 @@ class LocalTileEngine(
         .followRedirects(true)
         .build()
 
-    // In-memory Bitmap LRU cache (~36 MB max) for crisp 60fps pan/zoom & video frames
-    private val maxMemBytes = (Runtime.getRuntime().maxMemory() / 8L)
-        .coerceIn(16L * 1024L * 1024L, 36L * 1024L * 1024L).toInt()
+    // In-memory Bitmap LRU cache (~24-64 MB) so base + overlay + ancestor zoom tiles don't thrash
+    private val maxMemBytes = (Runtime.getRuntime().maxMemory() / 6L)
+        .coerceIn(24L * 1024L * 1024L, 64L * 1024L * 1024L).toInt()
     private val memoryCache = object : LruCache<String, Bitmap>(maxMemBytes) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
@@ -141,6 +145,8 @@ class LocalTileEngine(
         if (z < 0 || x < 0 || y < 0 || x >= n || y >= n) return
         val keyStr = "${source.id}/$z/$x/$y"
         if (memoryCache.get(keyStr) != null) return
+        val now = System.currentTimeMillis()
+        if (now < (failedCooldownUntilMs[keyStr] ?: 0L)) return
 
         synchronized(inFlightKeys) {
             if (!inFlightKeys.add(keyStr)) return
@@ -162,9 +168,22 @@ class LocalTileEngine(
                 if (autoFile.exists() && autoFile.length() > 0L) {
                     val bytes = autoFile.readBytes()
                     decodeAndPut(keyStr, bytes)?.let {
-                        tileCacheDao.touch(cacheKey(CacheTier.AUTO, source.id, z, x, y), System.currentTimeMillis())
                         notifyTileUpdated()
+                        tileCacheDao.touch(cacheKey(CacheTier.AUTO, source.id, z, x, y), System.currentTimeMillis())
                         return@launch
+                    }
+                }
+
+                // 2b. If zoomed/panned cold, warm immediate parent tile from disk so overzoom fills in cleanly
+                if (z - 1 >= source.minZoom && findCachedAncestor(source.id, z, x, y, maxLevelsUp = 2) == null) {
+                    val pz = z - 1
+                    val px = x / 2
+                    val py = y / 2
+                    val pKey = "${source.id}/$pz/$px/$py"
+                    val pFile = tileFile(CacheTier.MANUAL, source.id, pz, px, py).takeIf { it.exists() && it.length() > 0L }
+                        ?: tileFile(CacheTier.AUTO, source.id, pz, px, py).takeIf { it.exists() && it.length() > 0L }
+                    if (pFile != null && memoryCache.get(pKey) == null) {
+                        decodeAndPut(pKey, pFile.readBytes())?.let { notifyTileUpdated() }
                     }
                 }
 
@@ -172,10 +191,17 @@ class LocalTileEngine(
                 if (mode != TileMode.AUTO || !isNetworkAvailable()) return@launch
                 if (z > source.maxZoom || z < source.minZoom) return@launch
 
-                downloadSemaphore.withPermit {
-                    val bytes = fetchTileBytes(source, z, x, y) ?: return@withPermit
+                val useOsmLimit = source.urlTemplate.contains("opentopomap.org", ignoreCase = true) ||
+                    source.urlTemplate.contains("openstreetmap.org", ignoreCase = true)
+                val sem = if (useOsmLimit) osmHostSemaphore else downloadSemaphore
+                sem.withPermit {
+                    val bytes = fetchTileBytes(source, z, x, y)
+                    if (bytes == null) {
+                        failedCooldownUntilMs[keyStr] = System.currentTimeMillis() + 45_000L
+                        return@withPermit
+                    }
+                    failedCooldownUntilMs.remove(keyStr)
                     val bmp = decodeAndPut(keyStr, bytes) ?: return@withPermit
-                    // Save into separate AUTO cache
                     saveBytesToTier(CacheTier.AUTO, source.id, z, x, y, bytes)
                     notifyTileUpdated()
                     if (!bmp.isRecycled) {
@@ -183,7 +209,7 @@ class LocalTileEngine(
                     }
                 }
             } catch (_: Exception) {
-                // Intentionally silent: hybrid offline mode never shows error popups on tile miss
+                failedCooldownUntilMs[keyStr] = System.currentTimeMillis() + 20_000L
             } finally {
                 synchronized(inFlightKeys) {
                     inFlightKeys.remove(keyStr)
@@ -279,7 +305,6 @@ class LocalTileEngine(
                                 if (bytes != null) {
                                     saveBytesToTier(CacheTier.MANUAL, source.id, z, x, y, bytes)
                                     totalBytes.addAndGet(bytes.size.toLong())
-                                    decodeAndPut("${source.id}/$z/$x/$y", bytes)
                                 } else {
                                     failed.incrementAndGet()
                                 }
@@ -723,6 +748,6 @@ class LocalTileEngine(
         "${tier.name}/$sourceId/$z/$x/$y"
 
     private fun notifyTileUpdated() {
-        _tileRevision.value = _tileRevision.value + 1L
+        _tileRevision.value = tileRevisionCounter.incrementAndGet()
     }
 }
