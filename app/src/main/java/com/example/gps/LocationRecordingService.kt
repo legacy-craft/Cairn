@@ -65,6 +65,7 @@ data class RecordingSnapshot(
     val lastAccuracyM: Float = 0f,
     val lastFixTimeMs: Long = 0L,
     val bearingDeg: Float = 0f,
+    val lastSpeedMs: Float = 0f,
     val hasGpsLock: Boolean = false,
     val returnToStartAlert: Boolean = false,
     val distanceFromStartM: Double = 0.0,
@@ -361,7 +362,14 @@ class LocationRecordingService : Service() {
         val acc = if (location.hasAccuracy()) location.accuracy else 0f
         val ele = if (location.hasAltitude()) location.altitude else snap.currentAltitudeM
         val fixTime = if (location.time > 0) location.time else System.currentTimeMillis()
-        com.example.nav.NavigationController.onLocationUpdate(location.latitude, location.longitude)
+        val rawSpeedMs = if (location.hasSpeed()) location.speed else 0f
+        val navBearing = if (location.hasBearing() && rawSpeedMs >= 1.5f) location.bearing else smoothBearing
+        com.example.nav.NavigationController.onLocationUpdate(
+            lat = location.latitude,
+            lon = location.longitude,
+            bearingDeg = navBearing,
+            speedMs = rawSpeedMs
+        )
 
         // Warm standby (not recording): just keep live puck & notification warm without saving a track
         if (snap.phase == RecordingPhase.IDLE) {
@@ -372,6 +380,7 @@ class LocationRecordingService : Service() {
                 currentAltitudeM = ele,
                 lastFixTimeMs = fixTime,
                 bearingDeg = smoothBearing,
+                lastSpeedMs = rawSpeedMs,
                 hasGpsLock = true
             )
             if (snap.isWarmStandby) {
@@ -387,8 +396,13 @@ class LocationRecordingService : Service() {
 
         if (snap.phase != RecordingPhase.RECORDING) return
 
-        // Always update live puck for responsive UI even before fine accuracy lock
-        val maxRecordAcc = if (lastPoint == null) 140f else 85f
+        // Tighter GPS accuracy filter so tracks hug roads cleanly (relaxes to 65 m only after 15 s without a fix)
+        val staleMs = lastPoint?.let { fixTime - it.timeMs } ?: 0L
+        val maxRecordAcc = when {
+            lastPoint == null -> 50f
+            staleMs >= 15_000L -> 65f
+            else -> 30f
+        }
         if (location.hasAccuracy() && location.accuracy > maxRecordAcc) {
             _state.value = snap.copy(
                 lastLat = location.latitude,
@@ -397,6 +411,7 @@ class LocationRecordingService : Service() {
                 currentAltitudeM = ele,
                 lastFixTimeMs = fixTime,
                 bearingDeg = smoothBearing,
+                lastSpeedMs = rawSpeedMs,
                 hasGpsLock = true
             )
             return
@@ -493,6 +508,7 @@ class LocationRecordingService : Service() {
             lastAccuracyM = pt.accuracyM,
             lastFixTimeMs = pt.timeMs,
             bearingDeg = smoothBearing,
+            lastSpeedMs = rawSpeedMs,
             distanceFromStartM = distFromStart,
             returnToStartAlert = showReturnAlert,
             hasGpsLock = true
@@ -637,7 +653,14 @@ class LocationRecordingService : Service() {
             val snap = _state.value
             if (snap.phase != RecordingPhase.IDLE || snap.isWarmStandby) return
             val smoothBearing = computeSmoothedBearing(location, snap.lastLat, snap.lastLon, snap.bearingDeg)
-            com.example.nav.NavigationController.onLocationUpdate(location.latitude, location.longitude)
+            val previewSpeedMs = if (location.hasSpeed()) location.speed else 0f
+            val navBearing = if (location.hasBearing() && previewSpeedMs >= 1.5f) location.bearing else smoothBearing
+            com.example.nav.NavigationController.onLocationUpdate(
+                lat = location.latitude,
+                lon = location.longitude,
+                bearingDeg = navBearing,
+                speedMs = previewSpeedMs
+            )
             _state.value = snap.copy(
                 lastLat = location.latitude,
                 lastLon = location.longitude,
@@ -645,6 +668,7 @@ class LocationRecordingService : Service() {
                 currentAltitudeM = if (location.hasAltitude()) location.altitude else snap.currentAltitudeM,
                 lastFixTimeMs = if (location.time > 0) location.time else System.currentTimeMillis(),
                 bearingDeg = smoothBearing,
+                lastSpeedMs = previewSpeedMs,
                 hasGpsLock = true,
                 isSearchingGps = true
             )

@@ -1357,4 +1357,41 @@ object CairnIcons {
             return _wifi!!
         }
 
+    private var _photoCamera: ImageVector? = null
+    val PhotoCamera: ImageVector
+        get() {
+            _photoCamera?.let { return it }
+            _photoCamera = materialIcon(name = "Outlined.PhotoCamera") {
+                materialPath {
+                    moveTo(9.0f, 2.0f)
+                    lineTo(7.17f, 4.0f)
+                    horizontalLineTo(4.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    verticalLineToRelative(12.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    horizontalLineToRelative(16.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    verticalLineTo(6.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    horizontalLineToRelative(-3.17f)
+                    lineTo(15.0f, 2.0f)
+                    horizontalLineTo(9.0f)
+                    close()
+                    moveTo(12.0f, 17.0f)
+                    curveToRelative(-2.76f, 0.0f, -5.0f, -2.24f, -5.0f, -5.0f)
+                    reflectiveCurveToRelative(2.24f, -5.0f, 5.0f, -5.0f)
+                    reflectiveCurveToRelative(5.0f, 2.24f, 5.0f, 5.0f)
+                    reflectiveCurveToRelative(-2.24f, 5.0f, -5.0f, 5.0f)
+                    close()
+                    moveTo(12.0f, 9.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
+                    reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
+                    reflectiveCurveToRelative(3.0f, -1.34f, 3.0f, -3.0f)
+                    reflectiveCurveToRelative(-1.34f, -3.0f, -3.0f, -3.0f)
+                    close()
+                }
+            }
+            return _photoCamera!!
+        }
+
 }

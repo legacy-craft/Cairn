@@ -233,22 +233,28 @@ fun MapLongPressDialog(
                 ) {
                     Text(stringResource(R.string.nav_avoid_road_point_btn), color = SignalRed)
                 }
+                Button(
+                    onClick = onSaveViewpoint,
+                    colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("longpress_save_viewpoint_button")
+                ) {
+                    Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.cd_add_viewpoint), fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = onSaveViewpoint,
-                colors = ButtonDefaults.buttonColors(containerColor = GlacierTeal, contentColor = Color(0xFF021A15)),
-                modifier = Modifier.testTag("longpress_save_viewpoint_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Outlined.Place, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.cd_add_viewpoint), fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel), maxLines = 1)
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.action_cancel), maxLines = 1)
+                }
             }
         }
     )

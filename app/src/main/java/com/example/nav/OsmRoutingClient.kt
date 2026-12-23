@@ -1,5 +1,7 @@
 package com.example.nav
 
+import android.content.Context
+import android.location.Geocoder
 import com.example.data.ActivityProfile
 import com.example.data.GeoUtils
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +43,8 @@ class OsmRoutingClient {
         destLabel: String,
         profile: ActivityProfile,
         avoidRoads: Boolean,
-        avoidPoints: List<NavRoutePoint> = emptyList()
+        avoidPoints: List<NavRoutePoint> = emptyList(),
+        startHeadingDeg: Float? = null
     ): Result<NavRoute> = fetchMultiWaypointRoute(
         waypoints = listOf(
             NavRoutePoint(startLat, startLon),
@@ -50,7 +53,8 @@ class OsmRoutingClient {
         destLabel = destLabel,
         profile = profile,
         avoidRoads = avoidRoads,
-        avoidPoints = avoidPoints
+        avoidPoints = avoidPoints,
+        startHeadingDeg = startHeadingDeg
     )
 
     suspend fun fetchMultiWaypointRoute(
@@ -58,13 +62,14 @@ class OsmRoutingClient {
         destLabel: String,
         profile: ActivityProfile,
         avoidRoads: Boolean,
-        avoidPoints: List<NavRoutePoint> = emptyList()
+        avoidPoints: List<NavRoutePoint> = emptyList(),
+        startHeadingDeg: Float? = null
     ): Result<NavRoute> = withContext(Dispatchers.IO) {
         if (waypoints.size < 2) {
             return@withContext Result.failure(IllegalArgumentException("Need at least 2 points"))
         }
         val valhallaResult = runCatching {
-            fetchValhalla(waypoints, destLabel, profile, avoidRoads, avoidPoints)
+            fetchValhalla(waypoints, destLabel, profile, avoidRoads, avoidPoints, startHeadingDeg)
         }
         if (valhallaResult.isSuccess) {
             return@withContext valhallaResult
@@ -74,7 +79,7 @@ class OsmRoutingClient {
             return@withContext valhallaResult
         }
         runCatching {
-            fetchOsrm(waypoints, destLabel, profile, avoidRoads)
+            fetchOsrm(waypoints, destLabel, profile, avoidRoads, startHeadingDeg)
         }.recoverCatching { osrmErr ->
             val vErr = valhallaResult.exceptionOrNull()?.message
             throw IllegalStateException(vErr ?: osrmErr.message ?: "Routing error")
@@ -255,7 +260,8 @@ class OsmRoutingClient {
         destLabel: String,
         profile: ActivityProfile,
         avoidRoads: Boolean,
-        avoidPoints: List<NavRoutePoint>
+        avoidPoints: List<NavRoutePoint>,
+        startHeadingDeg: Float? = null
     ): NavRoute {
         val costing = when (profile) {
             ActivityProfile.BIKE -> "bicycle"
@@ -312,6 +318,11 @@ class OsmRoutingClient {
                 .put("lat", wp.lat)
                 .put("lon", wp.lon)
                 .put("type", if (i == 0 || i == waypoints.lastIndex) "break" else "through")
+            if (i == 0 && startHeadingDeg != null && startHeadingDeg.isFinite()) {
+                val h = (((startHeadingDeg % 360f) + 360f) % 360f).roundToInt().coerceIn(0, 359)
+                obj.put("heading", h)
+                obj.put("heading_tolerance", 55)
+            }
             locArray.put(obj)
         }
 
@@ -418,7 +429,8 @@ class OsmRoutingClient {
         waypoints: List<NavRoutePoint>,
         destLabel: String,
         profile: ActivityProfile,
-        avoidRoads: Boolean
+        avoidRoads: Boolean,
+        startHeadingDeg: Float? = null
     ): NavRoute {
         val osrmProfile = when (profile) {
             ActivityProfile.BIKE -> "cycling"
@@ -428,11 +440,19 @@ class OsmRoutingClient {
         val coords = waypoints.joinToString(";") {
             String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat)
         }
-        val url = "https://router.project-osrm.org/route/v1/$osrmProfile/$coords".toHttpUrl().newBuilder()
+        val urlBuilder = "https://router.project-osrm.org/route/v1/$osrmProfile/$coords".toHttpUrl().newBuilder()
             .addQueryParameter("overview", "full")
             .addQueryParameter("geometries", "polyline6")
             .addQueryParameter("steps", "true")
-            .build()
+        if (startHeadingDeg != null && startHeadingDeg.isFinite()) {
+            val h = (((startHeadingDeg % 360f) + 360f) % 360f).roundToInt().coerceIn(0, 359)
+            val bearingsParam = buildString {
+                append(h).append(",55")
+                repeat(waypoints.size - 1) { append(';') }
+            }
+            urlBuilder.addQueryParameter("bearings", bearingsParam)
+        }
+        val url = urlBuilder.build()
 
         val request = Request.Builder()
             .url(url)
@@ -503,7 +523,8 @@ class OsmRoutingClient {
     suspend fun searchPlaces(
         query: String,
         biasLat: Double?,
-        biasLon: Double?
+        biasLon: Double?,
+        context: Context? = null
     ): Result<List<PlaceSearchResult>> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.length < 2) return@withContext Result.success(emptyList())
@@ -512,47 +533,153 @@ class OsmRoutingClient {
             if (it in setOf("it", "fr", "en", "de")) it else "en"
         }
 
-        runCatching {
-            val builder = "https://photon.komoot.io/api/".toHttpUrl().newBuilder()
-                .addQueryParameter("q", clean)
-                .addQueryParameter("limit", "6")
-                .addQueryParameter("lang", lang)
-            if (biasLat != null && biasLon != null) {
-                builder.addQueryParameter("lat", String.format(Locale.US, "%.4f", biasLat))
-                builder.addQueryParameter("lon", String.format(Locale.US, "%.4f", biasLon))
-            }
-            val request = Request.Builder()
-                .url(builder.build())
-                .header("User-Agent", userAgent)
-                .header("Accept", "application/json")
-                .get()
-                .build()
+        // 1. Photon (Komoot)
+        val photonRes = runCatching { searchPhoton(clean, biasLat, biasLon, lang) }
+        if (photonRes.isSuccess && !photonRes.getOrNull().isNullOrEmpty()) {
+            return@withContext photonRes
+        }
 
-            client.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("Search HTTP ${resp.code}")
-                val root = JSONObject(resp.body?.string().orEmpty())
-                val features = root.optJSONArray("features") ?: JSONArray()
-                val out = ArrayList<PlaceSearchResult>(features.length())
-                for (i in 0 until features.length()) {
-                    val f = features.getJSONObject(i)
-                    val coords = f.getJSONObject("geometry").getJSONArray("coordinates")
-                    val lon = coords.getDouble(0)
-                    val lat = coords.getDouble(1)
-                    val props = f.getJSONObject("properties")
-                    val name = props.optString("name").ifBlank {
-                        props.optString("street").ifBlank { props.optString("city") }
-                    }
-                    if (name.isBlank()) continue
-                    val subtitle = listOfNotNull(
-                        props.optString("city").takeIf { it.isNotBlank() && it != name },
-                        props.optString("county").takeIf { it.isNotBlank() && it != name },
-                        props.optString("state").takeIf { it.isNotBlank() },
-                        props.optString("country").takeIf { it.isNotBlank() }
-                    ).distinct().take(2).joinToString(", ")
-                    out.add(PlaceSearchResult(name = name, subtitle = subtitle, lat = lat, lon = lon))
-                }
-                out
+        // 2. Nominatim (OpenStreetMap) fallback — reliable when Photon is throttled or blocked
+        val nominatimRes = runCatching { searchNominatim(clean, biasLat, biasLon, lang) }
+        if (nominatimRes.isSuccess && !nominatimRes.getOrNull().isNullOrEmpty()) {
+            return@withContext nominatimRes
+        }
+
+        // 3. Android system Geocoder fallback (uses Play Services / device geocoder)
+        if (context != null) {
+            val geoRes = runCatching { searchSystemGeocoder(context, clean) }
+            if (geoRes.isSuccess && !geoRes.getOrNull().isNullOrEmpty()) {
+                return@withContext geoRes
             }
+        }
+
+        // If at least one remote call succeeded with 0 results, return empty list cleanly (not "offline")
+        if (photonRes.isSuccess || nominatimRes.isSuccess) {
+            return@withContext Result.success(emptyList())
+        }
+        val err = photonRes.exceptionOrNull() ?: nominatimRes.exceptionOrNull() ?: IllegalStateException("Search failed")
+        Result.failure(err)
+    }
+
+    private fun searchPhoton(
+        clean: String,
+        biasLat: Double?,
+        biasLon: Double?,
+        lang: String
+    ): List<PlaceSearchResult> {
+        val builder = "https://photon.komoot.io/api/".toHttpUrl().newBuilder()
+            .addQueryParameter("q", clean)
+            .addQueryParameter("limit", "6")
+            .addQueryParameter("lang", lang)
+        if (biasLat != null && biasLon != null) {
+            builder.addQueryParameter("lat", String.format(Locale.US, "%.4f", biasLat))
+            builder.addQueryParameter("lon", String.format(Locale.US, "%.4f", biasLon))
+        }
+        val request = Request.Builder()
+            .url(builder.build())
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Photon HTTP ${resp.code}")
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val features = root.optJSONArray("features") ?: JSONArray()
+            val out = ArrayList<PlaceSearchResult>(features.length())
+            for (i in 0 until features.length()) {
+                val f = features.getJSONObject(i)
+                val coords = f.getJSONObject("geometry").getJSONArray("coordinates")
+                val lon = coords.getDouble(0)
+                val lat = coords.getDouble(1)
+                val props = f.getJSONObject("properties")
+                val name = props.optString("name").ifBlank {
+                    props.optString("street").ifBlank { props.optString("city") }
+                }
+                if (name.isBlank()) continue
+                val subtitle = listOfNotNull(
+                    props.optString("city").takeIf { it.isNotBlank() && it != name },
+                    props.optString("county").takeIf { it.isNotBlank() && it != name },
+                    props.optString("state").takeIf { it.isNotBlank() },
+                    props.optString("country").takeIf { it.isNotBlank() }
+                ).distinct().take(2).joinToString(", ")
+                out.add(PlaceSearchResult(name = name, subtitle = subtitle, lat = lat, lon = lon))
+            }
+            return out
+        }
+    }
+
+    private fun searchNominatim(
+        clean: String,
+        biasLat: Double?,
+        biasLon: Double?,
+        lang: String
+    ): List<PlaceSearchResult> {
+        val builder = "https://nominatim.openstreetmap.org/search".toHttpUrl().newBuilder()
+            .addQueryParameter("q", clean)
+            .addQueryParameter("format", "jsonv2")
+            .addQueryParameter("addressdetails", "1")
+            .addQueryParameter("limit", "6")
+            .addQueryParameter("accept-language", lang)
+        if (biasLat != null && biasLon != null) {
+            val viewBox = String.format(
+                Locale.US,
+                "%.3f,%.3f,%.3f,%.3f",
+                biasLon - 0.6, biasLat + 0.6, biasLon + 0.6, biasLat - 0.6
+            )
+            builder.addQueryParameter("viewbox", viewBox)
+        }
+        val request = Request.Builder()
+            .url(builder.build())
+            .header("User-Agent", userAgent)
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("Nominatim HTTP ${resp.code}")
+            val arr = JSONArray(resp.body?.string().orEmpty())
+            val out = ArrayList<PlaceSearchResult>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val displayName = obj.optString("display_name")
+                val addr = obj.optJSONObject("address")
+                val name = obj.optString("name").ifBlank {
+                    displayName.substringBefore(",").trim()
+                }
+                if (name.isBlank()) continue
+                val subtitle = listOfNotNull(
+                    addr?.optString("city")?.takeIf { it.isNotBlank() && it != name },
+                    addr?.optString("town")?.takeIf { it.isNotBlank() && it != name },
+                    addr?.optString("village")?.takeIf { it.isNotBlank() && it != name },
+                    addr?.optString("county")?.takeIf { it.isNotBlank() && it != name },
+                    addr?.optString("state")?.takeIf { it.isNotBlank() }
+                ).distinct().take(2).joinToString(", ")
+                    .ifBlank { displayName.substringAfter(",", "").trim().take(60) }
+                out.add(PlaceSearchResult(name = name, subtitle = subtitle, lat = lat, lon = lon))
+            }
+            return out
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun searchSystemGeocoder(context: Context, clean: String): List<PlaceSearchResult> {
+        if (!Geocoder.isPresent()) return emptyList()
+        val geocoder = Geocoder(context, Locale.getDefault())
+        val list = geocoder.getFromLocationName(clean, 6) ?: return emptyList()
+        return list.mapNotNull { addr ->
+            val name = addr.featureName?.takeIf { it.isNotBlank() }
+                ?: addr.locality?.takeIf { it.isNotBlank() }
+                ?: addr.getAddressLine(0)?.substringBefore(",")?.trim()
+                ?: return@mapNotNull null
+            val subtitle = listOfNotNull(
+                addr.locality?.takeIf { it.isNotBlank() && it != name },
+                addr.subAdminArea?.takeIf { it.isNotBlank() && it != name },
+                addr.adminArea?.takeIf { it.isNotBlank() }
+            ).distinct().take(2).joinToString(", ")
+            PlaceSearchResult(name = name, subtitle = subtitle, lat = addr.latitude, lon = addr.longitude)
         }
     }
 

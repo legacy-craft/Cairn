@@ -444,6 +444,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     // --- Lightweight Online OSM Navigation + Offline TTS Voice ---
     fun searchPlaces(query: String) {
+        com.example.nav.NavigationController.init(app, prefs.value.navAvoidRoads, prefs.value.navVoiceEnabled)
         val snap = recordingState.value
         com.example.nav.NavigationController.searchPlaces(
             query = query,
@@ -483,6 +484,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val avoidRoads = prefs.value.navAvoidRoads
         val voiceEnabled = prefs.value.navVoiceEnabled
         _isFollowingGps.value = true
+        val startHeading = if (snap.lastSpeedMs >= 1.5f) snap.bearingDeg else null
         com.example.nav.NavigationController.startNavigation(
             context = app,
             startLat = startLat,
@@ -493,6 +495,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             profile = profile,
             avoidRoads = avoidRoads,
             voiceEnabled = voiceEnabled,
+            startHeadingDeg = startHeading,
             onReady = {
                 if (hasLocationPermission() &&
                     recordingState.value.phase == RecordingPhase.IDLE &&

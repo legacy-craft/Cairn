@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -150,6 +152,28 @@ fun RecordMapScreen(
         }
     }
     var showWarmStandbyDialog by remember { mutableStateOf(false) }
+    var pendingQuickCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val quickCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val captured = pendingQuickCameraUri
+        pendingQuickCameraUri = null
+        if (success && captured != null) {
+            viewModel.saveFieldNote("", captured)
+        }
+    }
+    fun launchQuickCamera() {
+        runCatching {
+            val dir = File(context.filesDir, "field_photos").apply { mkdirs() }
+            val photoFile = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+            pendingQuickCameraUri = uri
+            quickCameraLauncher.launch(uri)
+        }.onFailure {
+            pendingQuickCameraUri = null
+            Toast.makeText(context, context.getString(R.string.msg_camera_unavailable), Toast.LENGTH_SHORT).show()
+        }
+    }
     var showViewpointsList by remember { mutableStateOf(false) }
     var showNavSearchDialog by remember { mutableStateOf(false) }
     var showOrientationDialog by remember { mutableStateOf(false) }
@@ -535,25 +559,6 @@ fun RecordMapScreen(
                     )
                 }
             }
-            if (rec.phase != RecordingPhase.IDLE) {
-                Surface(
-                    shape = CircleShape,
-                    color = SummitGold.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, SummitGold)
-                ) {
-                    IconButton(
-                        onClick = { showFieldNoteDialog = true },
-                        modifier = Modifier.testTag("quick_field_note_button")
-                    ) {
-                        Icon(
-                            imageVector = CairnIcons.AddComment,
-                            contentDescription = stringResource(R.string.cd_quick_note),
-                            tint = Color(0xFF1A1302),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
             Surface(
                 shape = CircleShape,
                 color = if (isFollowingGps) GlacierTeal.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
@@ -902,6 +907,8 @@ fun RecordMapScreen(
                     onPause = { viewModel.pauseRecording() },
                     onResume = { viewModel.resumeRecording() },
                     onRequestStop = { showStopConfirm = true },
+                    onAddNote = { showFieldNoteDialog = true },
+                    onTakePhoto = { launchQuickCamera() },
                     onCollapse = { isDeckMinimized = true }
                 )
             }
@@ -947,12 +954,24 @@ fun RecordMapScreen(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Icon(
-                                imageVector = CairnIcons.ArrowUpward,
-                                contentDescription = stringResource(R.string.cd_expand_rec_panel),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = SlatePineCard,
+                                shadowElevation = 4.dp,
+                                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f))
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(30.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = CairnIcons.ArrowUpward,
+                                        contentDescription = stringResource(R.string.cd_expand_rec_panel),
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1061,9 +1080,16 @@ fun RecordMapScreen(
     if (showFieldNoteDialog) {
         var noteText by remember { mutableStateOf("") }
         var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
-        val notePhotoPicker = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickVisualMedia()
-        ) { uri -> pickedPhotoUri = uri }
+        var pendingNotePhotoUri by remember { mutableStateOf<Uri?>(null) }
+        val noteCameraLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.TakePicture()
+        ) { success ->
+            val captured = pendingNotePhotoUri
+            pendingNotePhotoUri = null
+            if (success && captured != null) {
+                pickedPhotoUri = captured
+            }
+        }
 
         AlertDialog(
             onDismissRequest = { showFieldNoteDialog = false },
@@ -1086,15 +1112,24 @@ fun RecordMapScreen(
                     )
                     OutlinedButton(
                         onClick = {
-                            notePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            runCatching {
+                                val dir = File(context.filesDir, "field_photos").apply { mkdirs() }
+                                val photoFile = File(dir, "cam_note_${System.currentTimeMillis()}.jpg")
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
+                                pendingNotePhotoUri = uri
+                                noteCameraLauncher.launch(uri)
+                            }.onFailure {
+                                pendingNotePhotoUri = null
+                                Toast.makeText(context, context.getString(R.string.msg_camera_unavailable), Toast.LENGTH_SHORT).show()
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("field_note_pick_photo_button")
                     ) {
-                        Icon(CairnIcons.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(CairnIcons.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(stringResource(if (pickedPhotoUri != null) R.string.dialog_note_change_photo else R.string.dialog_note_pick_photo))
+                        Text(stringResource(if (pickedPhotoUri != null) R.string.dialog_note_change_photo else R.string.dialog_note_take_photo))
                     }
                 }
             },
@@ -1303,6 +1338,8 @@ private fun RecordingControlDeck(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onRequestStop: () -> Unit,
+    onAddNote: () -> Unit,
+    onTakePhoto: () -> Unit,
     onCollapse: () -> Unit
 ) {
     Surface(
@@ -1353,12 +1390,24 @@ private fun RecordingControlDeck(
                         onClick = onCollapse,
                         modifier = Modifier.testTag("collapse_recording_panel_button")
                     ) {
-                        Icon(
-                            imageVector = CairnIcons.ArrowDownward,
-                            contentDescription = stringResource(R.string.cd_collapse_rec_panel),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = SlatePineElevated,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.5.dp, AlpineOrange.copy(alpha = 0.85f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(36.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = CairnIcons.ArrowDownward,
+                                    contentDescription = stringResource(R.string.cd_collapse_rec_panel),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1408,6 +1457,57 @@ private fun RecordingControlDeck(
                     }
                 }
                 RecordingPhase.RECORDING, RecordingPhase.PAUSED -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onTakePhoto,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("rec_take_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = CairnIcons.PhotoCamera,
+                                contentDescription = null,
+                                tint = GlacierTeal,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.rec_btn_camera),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onAddNote,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, SummitGold.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("quick_field_note_button")
+                        ) {
+                            Icon(
+                                imageVector = CairnIcons.AddComment,
+                                contentDescription = null,
+                                tint = SummitGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.rec_btn_note),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

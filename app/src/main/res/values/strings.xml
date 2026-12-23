@@ -130,7 +130,11 @@
     <string name="dialog_note_desc">Tagged with current GPS coordinates (%1$d m) and reusable in video even without EXIF.</string>
     <string name="dialog_note_label">Short note (e.g. Junction, Spring, View)</string>
     <string name="dialog_note_pick_photo">Attach photo (zero permissions)</string>
-    <string name="dialog_note_change_photo">Photo selected (change)</string>
+    <string name="dialog_note_take_photo">Take photo with camera</string>
+    <string name="dialog_note_change_photo">Photo attached (retake)</string>
+    <string name="rec_btn_note">Note</string>
+    <string name="rec_btn_camera">Photo</string>
+    <string name="msg_camera_unavailable">Camera unavailable on this device</string>
     <string name="dialog_note_save">Save to track</string>
     <string name="dialog_warm_title">GPS &amp; Warm Standby</string>
     <string name="dialog_warm_desc">Cairn locates you even when idle. Enable Warm Standby to keep GPS ready when the screen turns off, without starting and deleting dummy tracks.</string>

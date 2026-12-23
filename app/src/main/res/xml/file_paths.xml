@@ -2,5 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="gpx_exports" path="gpx/" />
     <files-path name="video_exports" path="videos/" />
+    <files-path name="field_photos" path="field_photos/" />
     <cache-path name="shared_cache" path="share/" />
 </paths>

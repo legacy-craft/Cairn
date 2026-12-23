@@ -37,10 +37,15 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
         val engine = tts ?: return
         val locale = Locale.getDefault()
         val langRes = engine.setLanguage(locale)
-        if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+        val targetLocale = if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
             engine.setLanguage(Locale.ITALIAN)
+            Locale.ITALIAN
+        } else {
+            locale
         }
-        engine.setSpeechRate(1.02f)
+        selectBestInstalledVoice(engine, targetLocale)
+        engine.setSpeechRate(0.96f)
+        engine.setPitch(0.98f)
         engine.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -64,6 +69,32 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
         pendingSpeech?.let {
             pendingSpeech = null
             speak(it)
+        }
+    }
+
+    private fun selectBestInstalledVoice(engine: TextToSpeech, targetLocale: Locale) {
+        runCatching {
+            val candidates = engine.voices.orEmpty().filter { voice ->
+                voice.locale?.language.equals(targetLocale.language, ignoreCase = true) &&
+                    !voice.isNetworkConnectionRequired &&
+                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            }
+            val best = candidates.maxByOrNull { voice ->
+                var score = voice.quality
+                if (voice.locale?.country.equals(targetLocale.country, ignoreCase = true)) {
+                    score += 1000
+                }
+                val lowerName = voice.name.lowercase(Locale.ROOT)
+                if (lowerName.contains("wavenet") || lowerName.contains("neural") || lowerName.contains("hd")) {
+                    score += 200
+                } else if (lowerName.contains("local")) {
+                    score += 50
+                }
+                score
+            }
+            if (best != null) {
+                engine.voice = best
+            }
         }
     }
 

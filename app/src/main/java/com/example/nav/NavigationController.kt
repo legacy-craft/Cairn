@@ -45,10 +45,16 @@ object NavigationController {
     private val announcedPreSteps = mutableSetOf<Int>()
     private val announcedNowSteps = mutableSetOf<Int>()
     private var consecutiveOffRoute = 0
+    private var consecutiveWrongWay = 0
     private var lastRerouteMs = 0L
     private var offRouteSpoken = false
+    private var wrongWaySpoken = false
     private var joinedTrackSpoken = false
     private var lastMatchedIndex = 0
+    @Volatile
+    private var lastMovingBearingDeg: Float? = null
+    @Volatile
+    private var lastSpeedMs: Float = 0f
 
     fun init(context: Context, avoidRoads: Boolean, voiceEnabled: Boolean) {
         val ctx = context.applicationContext
@@ -91,7 +97,7 @@ object NavigationController {
         }
         searchJob = scope.launch {
             _state.value = _state.value.copy(isSearching = true, errorMessage = null)
-            val res = routingClient.searchPlaces(query, biasLat, biasLon)
+            val res = routingClient.searchPlaces(query, biasLat, biasLon, appContext)
             res.onSuccess { list ->
                 _state.value = _state.value.copy(searchResults = list, isSearching = false)
             }.onFailure {
@@ -689,6 +695,7 @@ object NavigationController {
         profile: ActivityProfile,
         avoidRoads: Boolean,
         voiceEnabled: Boolean,
+        startHeadingDeg: Float? = null,
         onReady: (() -> Unit)? = null
     ) {
         val ctx = context.applicationContext
@@ -706,6 +713,7 @@ object NavigationController {
             voiceEnabled = voiceEnabled
         )
 
+        val effectiveHeading = startHeadingDeg ?: lastMovingBearingDeg?.takeIf { lastSpeedMs >= 1.5f }
         val avoidPts = _state.value.avoidPoints
         routeJob = scope.launch {
             val res = routingClient.fetchRoute(
@@ -716,7 +724,8 @@ object NavigationController {
                 destLabel = destLabel,
                 profile = profile,
                 avoidRoads = avoidRoads,
-                avoidPoints = avoidPts
+                avoidPoints = avoidPts,
+                startHeadingDeg = effectiveHeading
             )
             res.onSuccess { route ->
                 saveRouteToDisk(ctx, route)
@@ -800,7 +809,18 @@ object NavigationController {
     }
 
     /** Called on every live GPS fix from LocationRecordingService (background-safe). */
-    fun onLocationUpdate(lat: Double, lon: Double) {
+    fun onLocationUpdate(
+        lat: Double,
+        lon: Double,
+        bearingDeg: Float? = null,
+        speedMs: Float? = null
+    ) {
+        if (speedMs != null && speedMs.isFinite()) {
+            lastSpeedMs = speedMs
+        }
+        if (bearingDeg != null && bearingDeg.isFinite() && (speedMs ?: 0f) >= 1.5f) {
+            lastMovingBearingDeg = ((bearingDeg % 360f) + 360f) % 360f
+        }
         val snap = _state.value
         val route = snap.route ?: return
         if (!snap.isActive || snap.hasArrived) return
@@ -924,6 +944,48 @@ object NavigationController {
             return
         }
 
+        // Detect wrong-way travel while moving (heading opposite to matched route tangent >= 130°)
+        val activeSpeed = speedMs ?: 0f
+        val activeBearing = bearingDeg?.takeIf { it.isFinite() && activeSpeed >= 1.8f }
+        var isWrongWayConfirmed = false
+        if (activeBearing != null && bestDistM <= offRouteThreshold && bestIdx < pts.lastIndex) {
+            val aheadIdx = (bestIdx + 2).coerceAtMost(pts.lastIndex)
+            if (aheadIdx > bestIdx) {
+                val segDist = GeoUtils.haversineMeters(pts[bestIdx].lat, pts[bestIdx].lon, pts[aheadIdx].lat, pts[aheadIdx].lon)
+                if (segDist >= 4.0) {
+                    val segBrg = GeoUtils.bearingDegrees(pts[bestIdx].lat, pts[bestIdx].lon, pts[aheadIdx].lat, pts[aheadIdx].lon)
+                    var diff = kotlin.math.abs(activeBearing - segBrg) % 360f
+                    if (diff > 180f) diff = 360f - diff
+                    if (diff >= 130f) {
+                        consecutiveWrongWay++
+                    } else {
+                        consecutiveWrongWay = 0
+                        wrongWaySpoken = false
+                    }
+                    isWrongWayConfirmed = consecutiveWrongWay >= 2
+                }
+            }
+        } else if (activeSpeed < 1.0f) {
+            // Keep count when momentarily stopped at a light
+        } else {
+            consecutiveWrongWay = 0
+            wrongWaySpoken = false
+        }
+
+        if (isWrongWayConfirmed) {
+            if (!route.isFollowTrack) {
+                val now = System.currentTimeMillis()
+                if (!snap.isRerouting && now - lastRerouteMs >= REROUTE_COOLDOWN_MS) {
+                    lastRerouteMs = now
+                    consecutiveWrongWay = 0
+                    triggerAutoReroute(lat, lon, route, force = false, startHeadingDeg = activeBearing)
+                }
+            } else if (!wrongWaySpoken && snap.voiceEnabled) {
+                wrongWaySpoken = true
+                appContext?.getString(R.string.nav_dir_uturn)?.let { voiceEngine?.speak(it) }
+            }
+        }
+
         val isOff = bestDistM > offRouteThreshold
         if (isOff) {
             consecutiveOffRoute++
@@ -943,7 +1005,13 @@ object NavigationController {
                 val now = System.currentTimeMillis()
                 if (!snap.isRerouting && now - lastRerouteMs >= REROUTE_COOLDOWN_MS) {
                     lastRerouteMs = now
-                    triggerAutoReroute(lat, lon, route, force = false)
+                    triggerAutoReroute(
+                        lat,
+                        lon,
+                        route,
+                        force = false,
+                        startHeadingDeg = activeBearing ?: lastMovingBearingDeg?.takeIf { lastSpeedMs >= 1.5f }
+                    )
                 }
             }
         }
@@ -993,10 +1061,17 @@ object NavigationController {
         }
     }
 
-    private fun triggerAutoReroute(lat: Double, lon: Double, oldRoute: NavRoute, force: Boolean) {
+    private fun triggerAutoReroute(
+        lat: Double,
+        lon: Double,
+        oldRoute: NavRoute,
+        force: Boolean,
+        startHeadingDeg: Float? = null
+    ) {
         val ctx = appContext ?: return
         _state.value = _state.value.copy(isRerouting = true, errorMessage = null)
         routeJob?.cancel()
+        val effectiveHeading = startHeadingDeg ?: lastMovingBearingDeg?.takeIf { lastSpeedMs >= 1.5f }
         val avoidPts = _state.value.avoidPoints
         routeJob = scope.launch {
             val res = routingClient.fetchRoute(
@@ -1007,7 +1082,8 @@ object NavigationController {
                 destLabel = oldRoute.destLabel,
                 profile = oldRoute.profile,
                 avoidRoads = oldRoute.avoidRoads,
-                avoidPoints = avoidPts
+                avoidPoints = avoidPts,
+                startHeadingDeg = effectiveHeading
             )
             res.onSuccess { newRoute ->
                 resetAnnouncementState()
@@ -1090,7 +1166,9 @@ object NavigationController {
         announcedPreSteps.clear()
         announcedNowSteps.clear()
         consecutiveOffRoute = 0
+        consecutiveWrongWay = 0
         offRouteSpoken = false
+        wrongWaySpoken = false
         joinedTrackSpoken = false
         lastMatchedIndex = 0
     }

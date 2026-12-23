@@ -130,7 +130,11 @@
     <string name="dialog_note_desc">Associée aux coordonnées GPS actuelles (%1$d m) et réutilisable dans la vidéo même sans EXIF.</string>
     <string name="dialog_note_label">Note courte (ex. Bifurcation, Source, Vue)</string>
     <string name="dialog_note_pick_photo">Joindre une photo (sans permission)</string>
-    <string name="dialog_note_change_photo">Photo choisie (modifier)</string>
+    <string name="dialog_note_take_photo">Prendre une photo</string>
+    <string name="dialog_note_change_photo">Photo jointe (reprendre)</string>
+    <string name="rec_btn_note">Note</string>
+    <string name="rec_btn_camera">Photo</string>
+    <string name="msg_camera_unavailable">Appareil photo indisponible sur cet appareil</string>
     <string name="dialog_note_save">Sauver sur la trace</string>
     <string name="dialog_warm_title">État GPS et Veille rapide</string>
     <string name="dialog_warm_desc">Cairn vous localise même sans enregistrer. Activez la Veille chaude pour garder le GPS prêt écran éteint, sans créer puis supprimer de fausses traces.</string>

@@ -130,7 +130,11 @@
     <string name="dialog_note_desc">Salvata sulle coordinate GPS correnti (%1$d m) e riutilizzabile nel video anche senza EXIF.</string>
     <string name="dialog_note_label">Nota breve (es. Bivio, Fontana, Panorama)</string>
     <string name="dialog_note_pick_photo">Allega foto (senza permessi)</string>
-    <string name="dialog_note_change_photo">Foto selezionata (cambia)</string>
+    <string name="dialog_note_take_photo">Scatta foto con fotocamera</string>
+    <string name="dialog_note_change_photo">Foto allegata (scatta di nuovo)</string>
+    <string name="rec_btn_note">Nota</string>
+    <string name="rec_btn_camera">Foto</string>
+    <string name="msg_camera_unavailable">Fotocamera non disponibile su questo dispositivo</string>
     <string name="dialog_note_save">Salva sulla traccia</string>
     <string name="dialog_warm_title">Stato GPS e Standby rapido</string>
     <string name="dialog_warm_desc">Cairn rileva sempre la posizione anche senza registrare. Attiva lo Standby caldo per mantenere il GPS pronto anche a schermo spento, senza dover avviare e cestinare tracce finte.</string>
