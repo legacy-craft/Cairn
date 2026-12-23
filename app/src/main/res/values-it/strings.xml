@@ -487,5 +487,5 @@
     <string name="follow_badge_reversed">Invertita</string>
     <string name="follow_badge_approach">Trasferimento</string>
     <string name="nav_tts_joined_track">Sei sulla traccia, segui il percorso</string>
-    <string name="msg_thunderforest_key_missing">Imposta THUNDERFOREST_API_KEY nei Secrets di AI Studio per usare Thunderforest Outdoors</string>
+    <string name="msg_thunderforest_key_missing">Thunderforest Outdoors richiede una chiave API personale nell’URL della mappa (?apikey=...)</string>
 </resources>

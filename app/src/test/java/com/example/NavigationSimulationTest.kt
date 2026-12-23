@@ -518,6 +518,15 @@ class NavigationSimulationTest {
         val tf = com.example.data.PresetMapSources.all.find { it.id == "thunderforest_outdoors" }
         assertNotNull("Thunderforest Outdoors must be present in presets", tf)
         assertTrue(tf!!.urlTemplate.contains("thunderforest.com/outdoors"))
+        val esriTopo = com.example.data.PresetMapSources.all.find { it.id == "esri_topo" }
+        assertNotNull(esriTopo)
+        assertTrue(esriTopo!!.urlTemplate.contains("World_Topo_Map/MapServer/tile/{z}/{y}/{x}"))
+        val carto = com.example.data.PresetMapSources.all.find { it.id == "carto_voyager" }
+        assertNotNull(carto)
+        assertTrue(carto!!.urlTemplate.contains("basemaps.cartocdn.com/rastertiles/voyager"))
+        val waymarked = com.example.data.PresetMapSources.all.find { it.id == "waymarked_hiking" }
+        assertNotNull(waymarked)
+        assertTrue(waymarked!!.urlTemplate.contains("tile.waymarkedtrails.org/hiking"))
         assertEquals("osm_standard", ids.first())
     }
 

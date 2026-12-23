@@ -54,6 +54,39 @@ object PresetMapSources {
             minZoom = 1,
             maxZoom = 18,
             isPreset = true
+        ),
+        MapSourceEntity(
+            id = "esri_topo",
+            name = "Esri World Topo Map",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+            attribution = "Tiles © Esri — Esri, USGS, NOAA, OpenStreetMap contributors",
+            subdomains = "",
+            minZoom = 1,
+            maxZoom = 18,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "carto_voyager",
+            name = "CartoDB Voyager",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
+            attribution = "© OpenStreetMap contributors © CARTO",
+            subdomains = "a,b,c,d",
+            minZoom = 1,
+            maxZoom = 19,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "waymarked_hiking",
+            name = "Waymarked Trails Hiking",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png",
+            attribution = "© OpenStreetMap contributors | Waymarked Trails",
+            subdomains = "",
+            minZoom = 1,
+            maxZoom = 18,
+            isPreset = true
         )
     )
 }

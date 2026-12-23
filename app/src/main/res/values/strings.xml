@@ -487,5 +487,5 @@
     <string name="follow_badge_reversed">Reversed</string>
     <string name="follow_badge_approach">Approach</string>
     <string name="nav_tts_joined_track">You joined the track, follow the route</string>
-    <string name="msg_thunderforest_key_missing">Set THUNDERFOREST_API_KEY in AI Studio Secrets to load Thunderforest Outdoors</string>
+    <string name="msg_thunderforest_key_missing">Thunderforest Outdoors requires a personal API key in the map URL (?apikey=...)</string>
 </resources>

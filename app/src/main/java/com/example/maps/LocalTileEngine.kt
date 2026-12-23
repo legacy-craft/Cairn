@@ -479,12 +479,7 @@ class LocalTileEngine(
     }
 
     companion object {
-        private const val THUNDERFOREST_PLACEHOLDER = "THUNDERFOREST_API_KEY_DEFAULT_VALUE"
-
-        fun hasThunderforestApiKey(): Boolean {
-            val k = com.example.BuildConfig.THUNDERFOREST_API_KEY.trim()
-            return k.isNotEmpty() && k != THUNDERFOREST_PLACEHOLDER
-        }
+        fun hasThunderforestApiKey(): Boolean = false
     }
 
     /** Builds either an XYZ tile URL or a standard WMS GetMap URL with correct axis ordering */
@@ -493,19 +488,11 @@ class LocalTileEngine(
             SourceType.XYZ -> {
                 val subs = source.subdomains.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 val sub = if (subs.isNotEmpty()) subs[(x + y) % subs.size] else ""
-                var url = source.urlTemplate
+                source.urlTemplate
                     .replace("{s}", sub)
                     .replace("{z}", z.toString())
                     .replace("{x}", x.toString())
                     .replace("{y}", y.toString())
-                if (url.contains("thunderforest.com", ignoreCase = true) &&
-                    !url.contains("apikey=", ignoreCase = true) &&
-                    hasThunderforestApiKey()
-                ) {
-                    val sep = if (url.contains("?")) "&" else "?"
-                    url += "${sep}apikey=${com.example.BuildConfig.THUNDERFOREST_API_KEY.trim()}"
-                }
-                url
             }
             SourceType.WMS -> {
                 val base = sanitizeWmsBaseUrl(source.urlTemplate)
