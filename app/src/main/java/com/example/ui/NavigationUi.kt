@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ActivityProfile
 import com.example.data.GeoUtils
+import com.example.data.L10n
 import com.example.nav.NavManeuverType
 import com.example.nav.NavState
 import com.example.nav.NavStep
@@ -277,6 +278,7 @@ private fun stepLabel(step: NavStep): String = when (step.type) {
 fun NavigationSearchDialog(
     navState: NavState,
     activeProfile: ActivityProfile,
+    onSelectProfile: (ActivityProfile) -> Unit,
     onSearch: (String) -> Unit,
     onOpenPlanner: () -> Unit,
     onClearAvoidPoints: () -> Unit,
@@ -344,8 +346,14 @@ fun NavigationSearchDialog(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        RoutingProfileRow(
+                            activeProfile = activeProfile,
+                            accentColor = NavBlue,
+                            onSelectProfile = onSelectProfile,
+                            tagPrefix = "nav_dialog_profile"
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -657,8 +665,62 @@ private fun VoiceGlyph(
 }
 
 @Composable
+private fun RoutingProfileRow(
+    activeProfile: ActivityProfile,
+    accentColor: Color,
+    onSelectProfile: (ActivityProfile) -> Unit,
+    tagPrefix: String
+) {
+    val routingProfiles = remember {
+        listOf(
+            ActivityProfile.HIKE,
+            ActivityProfile.BIKE,
+            ActivityProfile.MOTO,
+            ActivityProfile.DRIVE
+        )
+    }
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items(routingProfiles) { profile ->
+            val selected = profile == activeProfile
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable { onSelectProfile(profile) }
+                    .testTag("${tagPrefix}_${profile.name.lowercase()}")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) accentColor.copy(alpha = 0.24f) else SlatePineCard,
+                    border = BorderStroke(
+                        if (selected) 1.5.dp else 1.dp,
+                        if (selected) accentColor else SlatePineOutline
+                    )
+                ) {
+                    Text(
+                        text = stringResource(L10n.activityShortRes(profile)),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun RoutePlannerBar(
     navState: NavState,
+    activeProfile: ActivityProfile,
+    onSelectProfile: (ActivityProfile) -> Unit,
     onSelectWaypoint: (Int?) -> Unit,
     onMoveWaypoint: (Int, Int) -> Unit,
     onRemoveWaypoint: (Int) -> Unit,
@@ -688,7 +750,7 @@ fun RoutePlannerBar(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -698,11 +760,12 @@ fun RoutePlannerBar(
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = plannerViolet, strokeWidth = 2.dp)
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val profLabel = stringResource(L10n.activityShortRes(planned?.profile ?: activeProfile))
                     val title = if (planned != null) {
                         val etaMin = (planned.totalDurationSec / 60.0).roundToInt().coerceAtLeast(1)
-                        "${GeoUtils.formatDistance(planned.totalDistanceM)} • ${etaMin} min (${wps.size} pt)"
+                        "${GeoUtils.formatDistance(planned.totalDistanceM)} • ${etaMin} min • $profLabel (${wps.size} pt)"
                     } else {
-                        stringResource(R.string.planner_tap_hint, wps.size)
+                        "${stringResource(R.string.planner_tap_hint, wps.size)} • $profLabel"
                     }
                     Text(
                         text = title,
@@ -738,6 +801,13 @@ fun RoutePlannerBar(
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_close), modifier = Modifier.size(18.dp))
                 }
             }
+
+            RoutingProfileRow(
+                activeProfile = activeProfile,
+                accentColor = plannerViolet,
+                onSelectProfile = onSelectProfile,
+                tagPrefix = "planner_profile"
+            )
 
             if (wps.isNotEmpty()) {
                 LazyRow(

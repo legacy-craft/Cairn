@@ -87,6 +87,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     val prefs: StateFlow<UserMapPreferences> = prefsStore.prefsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserMapPreferences())
 
+    private val _selectedProfile = MutableStateFlow(ActivityProfile.HIKE)
+    val selectedProfile: StateFlow<ActivityProfile> = _selectedProfile.asStateFlow()
+    private var hasLocalProfileSelection = false
+
     val mapSources: StateFlow<List<MapSourceEntity>> = db.mapSourceDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -226,6 +230,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 tileEngine.clearSourceCache("opentopomap", tier = null)
             }
             val initialPrefs = prefsStore.prefsFlow.first()
+            if (!hasLocalProfileSelection) {
+                _selectedProfile.value = initialPrefs.activityProfile
+            }
             tileEngine.autoCacheLimitMb = initialPrefs.autoCacheLimitMb
             com.example.nav.NavigationController.init(app, initialPrefs.navAvoidRoads, initialPrefs.navVoiceEnabled)
             if (initialPrefs.hasSavedCamera) {
@@ -250,6 +257,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 .drop(1)
                 .collect { p ->
                     tileEngine.autoCacheLimitMb = p.autoCacheLimitMb
+                    if (!hasLocalProfileSelection) {
+                        _selectedProfile.value = p.activityProfile
+                    }
                     scheduleAutoBackup()
                 }
         }
@@ -316,27 +326,51 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun onForegroundResume() {
         isForegroundActive = true
-        if (prefs.value.mapOrientationMode == MapOrientationMode.COMPASS_UP) {
-            compassClient.start()
-        }
+        LocationRecordingService.setUiVisible(true)
         if (!hasLocationPermission()) {
             LocationRecordingService.setForegroundSearching(false)
+            updateForegroundSensors()
             return
         }
         val snap = recordingState.value
         if (prefs.value.warmGpsStandby && snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
             LocationRecordingService.startWarmStandby(app)
-        } else if (snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
-            LocationRecordingService.setForegroundSearching(true)
-            previewGpsClient.startContinuous(2500L)
         }
+        updateForegroundSensors()
     }
 
     fun onForegroundPause() {
         isForegroundActive = false
+        LocationRecordingService.setUiVisible(false)
         previewGpsClient.stop()
         compassClient.stop()
         LocationRecordingService.setForegroundSearching(false)
+    }
+
+    private fun updateForegroundSensors() {
+        val onMapTab = isForegroundActive && _activeTab.value == AppTab.RECORD
+        if (onMapTab && prefs.value.mapOrientationMode == MapOrientationMode.COMPASS_UP) {
+            compassClient.start()
+        } else {
+            compassClient.stop()
+        }
+
+        val snap = recordingState.value
+        if (!onMapTab || !hasLocationPermission()) {
+            previewGpsClient.stop()
+            if (!isForegroundActive) {
+                LocationRecordingService.setForegroundSearching(false)
+            }
+            return
+        }
+
+        if (snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
+            LocationRecordingService.setForegroundSearching(true)
+            val previewInterval = if (navState.value.isActive) 2500L else 5000L
+            previewGpsClient.startContinuous(previewInterval)
+        } else {
+            previewGpsClient.stop()
+        }
     }
 
     fun refreshForegroundGps(showToastIfDenied: Boolean = false) {
@@ -349,7 +383,8 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val snap = recordingState.value
         if (snap.phase == RecordingPhase.IDLE && !snap.isWarmStandby) {
             LocationRecordingService.setForegroundSearching(true)
-            previewGpsClient.startContinuous(2500L)
+            val previewInterval = if (navState.value.isActive) 2500L else 5000L
+            previewGpsClient.startContinuous(previewInterval)
         } else {
             previewGpsClient.fetchImmediateFix()
         }
@@ -368,9 +403,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 LocationRecordingService.stopWarmStandby(app)
-                if (isForegroundActive && hasLocationPermission() && recordingState.value.phase == RecordingPhase.IDLE) {
+                if (isForegroundActive && _activeTab.value == AppTab.RECORD && hasLocationPermission() && recordingState.value.phase == RecordingPhase.IDLE) {
                     LocationRecordingService.setForegroundSearching(true)
-                    previewGpsClient.startContinuous(2500L)
+                    val previewInterval = if (navState.value.isActive) 2500L else 5000L
+                    previewGpsClient.startContinuous(previewInterval)
                 }
                 _toastMessage.value = app.getString(R.string.msg_warm_off)
             }
@@ -379,6 +415,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
+        updateForegroundSensors()
     }
 
     fun clearToast() {
@@ -460,6 +497,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun toggleNavAvoidRoads(avoid: Boolean? = null) {
         val next = avoid ?: !prefs.value.navAvoidRoads
         com.example.nav.NavigationController.setAvoidRoads(next)
+        val snap = recordingState.value
+        val nSnap = navState.value
+        if (nSnap.isPlanning && nSnap.plannerWaypoints.size >= 2) {
+            com.example.nav.NavigationController.recalculatePlannedRoute(_selectedProfile.value)
+        } else if (nSnap.isActive && nSnap.route != null && !nSnap.hasArrived && !nSnap.route.isFollowTrack) {
+            com.example.nav.NavigationController.onProfileChanged(_selectedProfile.value, snap.lastLat, snap.lastLon)
+        }
         viewModelScope.launch { prefsStore.setNavAvoidRoads(next) }
     }
 
@@ -480,7 +524,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         if (snap.lastLat == null || snap.lastLon == null) {
             _toastMessage.value = app.getString(R.string.nav_using_map_center)
         }
-        val profile = prefs.value.activityProfile
+        val profile = _selectedProfile.value
         val avoidRoads = prefs.value.navAvoidRoads
         val voiceEnabled = prefs.value.navVoiceEnabled
         _isFollowingGps.value = true
@@ -525,7 +569,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             lon = lon,
             currentGpsLat = snap.lastLat,
             currentGpsLon = snap.lastLon,
-            profile = prefs.value.activityProfile
+            profile = _selectedProfile.value
         )
         _toastMessage.value = app.getString(R.string.nav_avoid_point_added)
     }
@@ -536,7 +580,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             index = index,
             currentGpsLat = snap.lastLat,
             currentGpsLon = snap.lastLon,
-            profile = prefs.value.activityProfile
+            profile = _selectedProfile.value
         )
         _toastMessage.value = app.getString(R.string.nav_avoid_point_removed)
     }
@@ -546,7 +590,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         com.example.nav.NavigationController.clearAvoidPoints(
             currentGpsLat = snap.lastLat,
             currentGpsLon = snap.lastLon,
-            profile = prefs.value.activityProfile
+            profile = _selectedProfile.value
         )
     }
 
@@ -570,7 +614,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         com.example.nav.NavigationController.openRoutePreview(
             start = startWp,
             destination = destWp,
-            profile = prefs.value.activityProfile
+            profile = _selectedProfile.value
         )
     }
 
@@ -588,11 +632,11 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addPlannerWaypoint(lat: Double, lon: Double, label: String = "") {
-        com.example.nav.NavigationController.addPlannerWaypoint(lat, lon, label, prefs.value.activityProfile)
+        com.example.nav.NavigationController.addPlannerWaypoint(lat, lon, label, _selectedProfile.value)
     }
 
     fun undoPlannerWaypoint() {
-        com.example.nav.NavigationController.undoPlannerWaypoint(prefs.value.activityProfile)
+        com.example.nav.NavigationController.undoPlannerWaypoint(_selectedProfile.value)
     }
 
     fun selectPlannerWaypoint(index: Int?) {
@@ -600,15 +644,15 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun movePlannerWaypoint(index: Int, delta: Int) {
-        com.example.nav.NavigationController.movePlannerWaypoint(index, delta, prefs.value.activityProfile)
+        com.example.nav.NavigationController.movePlannerWaypoint(index, delta, _selectedProfile.value)
     }
 
     fun removePlannerWaypoint(index: Int) {
-        com.example.nav.NavigationController.removePlannerWaypoint(index, prefs.value.activityProfile)
+        com.example.nav.NavigationController.removePlannerWaypoint(index, _selectedProfile.value)
     }
 
     fun togglePlannerLegDirect(legIndex: Int) {
-        com.example.nav.NavigationController.togglePlannerLegDirect(legIndex, prefs.value.activityProfile)
+        com.example.nav.NavigationController.togglePlannerLegDirect(legIndex, _selectedProfile.value)
     }
 
     fun togglePlannerDirectMode() {
@@ -698,7 +742,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
             val snap = recordingState.value
-            val profile = prefs.value.activityProfile
+            val profile = _selectedProfile.value
             val ordered = if (reverse) pts.reversed() else pts
             val targetPt = if (startFromNearest && snap.lastLat != null && snap.lastLon != null) {
                 ordered.minByOrNull { GeoUtils.haversineMeters(snap.lastLat, snap.lastLon, it.lat, it.lon) } ?: ordered.first()
@@ -856,7 +900,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             _toastMessage.value = app.getString(R.string.orient_compass_unavailable)
             return
         }
-        if (mode == MapOrientationMode.COMPASS_UP && isForegroundActive) {
+        if (mode == MapOrientationMode.COMPASS_UP && isForegroundActive && _activeTab.value == AppTab.RECORD) {
             compassClient.start()
         } else {
             compassClient.stop()
@@ -950,6 +994,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setActivityProfile(profile: ActivityProfile, customInterval: Int? = null, customMinDist: Int? = null) {
+        hasLocalProfileSelection = true
+        _selectedProfile.value = profile
+        val snap = recordingState.value
+        com.example.nav.NavigationController.onProfileChanged(profile, snap.lastLat, snap.lastLon)
         val interval = customInterval ?: profile.defaultIntervalSec
         val minDist = customMinDist ?: profile.defaultMinDistanceM
         viewModelScope.launch {
@@ -964,14 +1012,15 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun startRecording() {
         previewGpsClient.stop()
         val p = prefs.value
-        val interval = if (p.activityProfile == ActivityProfile.CUSTOM) p.customIntervalSec else p.activityProfile.defaultIntervalSec
-        val minDist = if (p.activityProfile == ActivityProfile.CUSTOM) p.customMinDistanceM else p.activityProfile.defaultMinDistanceM
-        LocationRecordingService.start(app, p.activityProfile, interval, minDist)
+        val activeProf = _selectedProfile.value
+        val interval = if (activeProf == ActivityProfile.CUSTOM) p.customIntervalSec else activeProf.defaultIntervalSec
+        val minDist = if (activeProf == ActivityProfile.CUSTOM) p.customMinDistanceM else activeProf.defaultMinDistanceM
+        LocationRecordingService.start(app, activeProf, interval, minDist)
     }
 
     fun pauseRecording() = LocationRecordingService.pause(app)
     fun resumeRecording() = LocationRecordingService.resume(app)
-    fun stopRecording() = LocationRecordingService.stop(app)
+    fun stopRecording(customTitle: String? = null) = LocationRecordingService.stop(app, customTitle)
 
     // --- Offline Area Download ---
     fun startAreaDownload(bbox: BoundingBox, minZoom: Int, maxZoom: Int, source: MapSourceEntity) {
@@ -1227,6 +1276,31 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             }.onFailure { err ->
                 _toastMessage.value = app.getString(R.string.msg_gpx_error, err.localizedMessage ?: "")
             }
+        }
+    }
+
+    fun renameTrack(trackId: Long, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val tr = db.trackDao().getTrackById(trackId) ?: return@withContext
+                val pts = db.trackDao().getPointsForTrack(trackId)
+                val xml = if (pts.isNotEmpty()) GpxCodec.buildGpxXml(trimmed, tr.activityProfile, pts) else null
+                if (xml != null && tr.gpxFilePath.isNotBlank()) {
+                    runCatching { File(tr.gpxFilePath).writeText(xml, Charsets.UTF_8) }
+                }
+                val updated = tr.copy(title = trimmed)
+                db.trackDao().updateTrack(updated)
+                if (xml != null) {
+                    BackupManager.mirrorTrackGpxToDocuments(app, trimmed, tr.startedAtMs, xml)
+                }
+                if (_selectedVideoTrack.value?.id == trackId) {
+                    _selectedVideoTrack.value = updated
+                }
+            }
+            _toastMessage.value = app.getString(R.string.msg_track_renamed)
+            scheduleAutoBackup()
         }
     }
 

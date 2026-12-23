@@ -87,12 +87,13 @@ object L10n {
     fun videoFormatLabelRes(fmt: VideoAspectFormat): Int = when (fmt) {
         VideoAspectFormat.VERTICAL_9_16 -> R.string.video_fmt_vertical
         VideoAspectFormat.SQUARE_1_1 -> R.string.video_fmt_square
+        VideoAspectFormat.LANDSCAPE_16_9 -> R.string.video_fmt_landscape
     }
 
     @StringRes
     fun videoResolutionLabelRes(res: VideoResolution): Int = when (res) {
-        VideoResolution.SD_480 -> R.string.video_res_480
         VideoResolution.HD_720 -> R.string.video_res_720
+        VideoResolution.FHD_1080 -> R.string.video_res_1080
     }
 
     @StringRes

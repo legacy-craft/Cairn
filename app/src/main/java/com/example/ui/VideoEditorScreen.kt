@@ -380,7 +380,16 @@ fun VideoEditorScreen(
 
             // 1. Live Interactive Relive Preview Canvas
             item {
-                val aspect = if (config.format == VideoAspectFormat.VERTICAL_9_16) 9f / 16f else 1f
+                val aspect = when (config.format) {
+                    VideoAspectFormat.VERTICAL_9_16 -> 9f / 16f
+                    VideoAspectFormat.SQUARE_1_1 -> 1f
+                    VideoAspectFormat.LANDSCAPE_16_9 -> 16f / 9f
+                }
+                val maxPreviewWidth = when (config.format) {
+                    VideoAspectFormat.VERTICAL_9_16 -> 250.dp
+                    VideoAspectFormat.SQUARE_1_1 -> 284.dp
+                    VideoAspectFormat.LANDSCAPE_16_9 -> 440.dp
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -391,7 +400,7 @@ fun VideoEditorScreen(
                         color = Color(0xFF0A0F0D),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
-                            .widthIn(max = if (config.format == VideoAspectFormat.VERTICAL_9_16) 250.dp else 284.dp)
+                            .widthIn(max = maxPreviewWidth)
                             .fillMaxWidth()
                             .aspectRatio(aspect)
                     ) {
@@ -1181,15 +1190,16 @@ fun VideoEditorScreen(
             // 6. Export Settings, Playback Speed, Duration & Action
             item {
                 EditorSectionCard(stringResource(R.string.video_export_section)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        VideoAspectFormat.entries.forEach { fmt ->
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(VideoAspectFormat.entries) { fmt ->
                             FilterChip(
                                 selected = config.format == fmt,
                                 onClick = {
                                     viewModel.updateVideoConfig { it.copy(format = fmt) }
                                     viewModel.preloadPreviewTiles()
                                 },
-                                label = { Text(stringResource(L10n.videoFormatLabelRes(fmt))) }
+                                label = { Text(stringResource(L10n.videoFormatLabelRes(fmt))) },
+                                modifier = Modifier.testTag("video_fmt_${fmt.name.lowercase()}")
                             )
                         }
                     }
@@ -1294,17 +1304,6 @@ fun VideoEditorScreen(
                         Switch(
                             checked = config.pauseAtPhotos && config.pauseAtPeak,
                             onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(pauseAtPhotos = c, pauseAtPeak = c) } }
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(stringResource(R.string.video_summary_switch), style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = config.showSummaryCard,
-                            onCheckedChange = { c -> viewModel.updateVideoConfig { it.copy(showSummaryCard = c) } }
                         )
                     }
 

@@ -512,18 +512,20 @@ class NavigationSimulationTest {
     }
 
     @Test
-    fun `preset map sources exclude OpenTopoMap and include Thunderforest Outdoors`() {
+    fun `preset map sources exclude API key maps and include free verified maps`() {
         val ids = com.example.data.PresetMapSources.all.map { it.id }
         assertFalse("OpenTopoMap must be removed from presets", ids.contains("opentopomap"))
-        val tf = com.example.data.PresetMapSources.all.find { it.id == "thunderforest_outdoors" }
-        assertNotNull("Thunderforest Outdoors must be present in presets", tf)
-        assertTrue(tf!!.urlTemplate.contains("thunderforest.com/outdoors"))
+        assertFalse("CartoDB Voyager requires API key and must be excluded", ids.contains("carto_voyager"))
+        assertFalse("Thunderforest requires API key and must be excluded", ids.contains("thunderforest_outdoors"))
         val esriTopo = com.example.data.PresetMapSources.all.find { it.id == "esri_topo" }
         assertNotNull(esriTopo)
         assertTrue(esriTopo!!.urlTemplate.contains("World_Topo_Map/MapServer/tile/{z}/{y}/{x}"))
-        val carto = com.example.data.PresetMapSources.all.find { it.id == "carto_voyager" }
-        assertNotNull(carto)
-        assertTrue(carto!!.urlTemplate.contains("basemaps.cartocdn.com/rastertiles/voyager"))
+        val esriStreet = com.example.data.PresetMapSources.all.find { it.id == "esri_street" }
+        assertNotNull(esriStreet)
+        assertTrue(esriStreet!!.urlTemplate.contains("World_Street_Map/MapServer/tile/{z}/{y}/{x}"))
+        val esriHill = com.example.data.PresetMapSources.all.find { it.id == "esri_hillshade" }
+        assertNotNull(esriHill)
+        assertTrue(esriHill!!.urlTemplate.contains("Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}"))
         val waymarked = com.example.data.PresetMapSources.all.find { it.id == "waymarked_hiking" }
         assertNotNull(waymarked)
         assertTrue(waymarked!!.urlTemplate.contains("tile.waymarkedtrails.org/hiking"))
@@ -537,13 +539,13 @@ class NavigationSimulationTest {
         assertEquals(1280, cfg720.exportHeight)
         assertTrue("720p default size estimate should be ~9 MB, got ${cfg720.estimatedSizeMb}", cfg720.estimatedSizeMb in 6.0..12.0)
 
-        val cfg480 = cfg720.copy(
-            resolution = com.example.data.VideoResolution.SD_480,
-            bitrateKbps = com.example.data.VideoResolution.SD_480.recommendedBitrateKbps
+        val cfg1080 = cfg720.copy(
+            resolution = com.example.data.VideoResolution.FHD_1080,
+            bitrateKbps = com.example.data.VideoResolution.FHD_1080.recommendedBitrateKbps
         )
-        assertEquals(480, cfg480.exportWidth)
-        assertEquals(848, cfg480.exportHeight)
-        assertTrue("480p size estimate should be ~4-5 MB, got ${cfg480.estimatedSizeMb}", cfg480.estimatedSizeMb in 3.0..6.5)
+        assertEquals(1080, cfg1080.exportWidth)
+        assertEquals(1920, cfg1080.exportHeight)
+        assertTrue("1080p bitrate should be >= 5000 kbps", cfg1080.bitrateKbps >= 5000)
 
         val pts = buildSegment(43.918, 10.918, 43.928, 10.928, 40)
         val bbox = GeoUtils.computeBoundingBox(pts)!!
@@ -584,7 +586,7 @@ class NavigationSimulationTest {
             fileName = "lake.jpg",
             progress = 0.50f
         )
-        val cfg = com.example.data.VideoExportConfig(pauseAtPhotos = true, showSummaryCard = false)
+        val cfg = com.example.data.VideoExportConfig(pauseAtPhotos = true)
         val samples = (0..1000).map { i ->
             com.example.video.ReliveFrameRenderer.sampleTimeline(
                 rawT = i / 1000f,
@@ -656,6 +658,117 @@ class NavigationSimulationTest {
         )
         assertEquals("0:45", com.example.audio.CustomAudioProcessor.formatTimeMs(45_000L))
         assertEquals("3:05", com.example.audio.CustomAudioProcessor.formatTimeMs(185_000L))
+    }
+
+    @Test
+    fun `landscape format exports 16px-aligned dimensions and closes on overview ribbon`() {
+        val defaultCfg = com.example.data.VideoExportConfig()
+
+        val endSample = com.example.video.ReliveFrameRenderer.sampleTimeline(
+            rawT = 1.0f,
+            photoPins = emptyList(),
+            peakProgress = 0.6f,
+            config = defaultCfg
+        )
+        assertEquals(1f, endSample.overviewWeight, 1e-5f)
+        assertEquals(1f, endSample.overviewRibbonAlpha, 1e-5f)
+
+        val landscape720 = defaultCfg.copy(
+            format = com.example.data.VideoAspectFormat.LANDSCAPE_16_9,
+            resolution = com.example.data.VideoResolution.HD_720
+        )
+        assertEquals(1280, landscape720.exportWidth)
+        assertEquals(720, landscape720.exportHeight)
+        assertEquals(0, landscape720.exportWidth % 16)
+        assertEquals(0, landscape720.exportHeight % 16)
+
+        val landscape1080 = landscape720.copy(resolution = com.example.data.VideoResolution.FHD_1080)
+        assertEquals(1920, landscape1080.exportWidth)
+        assertEquals(1080, landscape1080.exportHeight)
+
+        val pts = buildSegment(44.22, 10.65, 44.24, 10.69, 40)
+        val bbox = GeoUtils.computeBoundingBox(pts)!!
+        val stats = GeoUtils.computeStats(pts)
+        val cumDist = GeoUtils.cumulativeDistances(pts)
+        val zoom = com.example.video.ReliveFrameRenderer.chooseBestZoom(
+            bbox,
+            landscape720.format.width,
+            landscape720.format.height
+        )
+
+        for (t in listOf(0.03f, 0.45f, 0.95f)) {
+            val bmp = android.graphics.Bitmap.createBitmap(
+                landscape720.exportWidth,
+                landscape720.exportHeight,
+                android.graphics.Bitmap.Config.ARGB_8888
+            )
+            com.example.video.ReliveFrameRenderer.renderFrame(
+                canvas = android.graphics.Canvas(bmp),
+                width = landscape720.exportWidth,
+                height = landscape720.exportHeight,
+                rawT = t,
+                title = "Cresta Panorama",
+                activityProfile = "Trekking",
+                points = pts,
+                stats = stats,
+                cumDistances = cumDist,
+                bbox = bbox,
+                tileZoom = zoom,
+                baseTiles = emptyMap(),
+                overlayTiles = emptyMap(),
+                photoPins = emptyList(),
+                photoBitmaps = emptyMap(),
+                config = landscape720
+            )
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun `activity profiles map to distinct routing graphs and recalculate planned routes`() = runBlocking {
+        val router = OsmRoutingClient()
+
+        val (footUrl, footProf) = router.resolveOsrmEndpoint(ActivityProfile.HIKE)
+        val (bikeUrl, bikeProf) = router.resolveOsrmEndpoint(ActivityProfile.BIKE)
+        val (carUrl, carProf) = router.resolveOsrmEndpoint(ActivityProfile.DRIVE)
+        assertTrue(footUrl.contains("routed-foot") && footProf == "foot")
+        assertTrue(bikeUrl.contains("routed-bike") && bikeProf == "bike")
+        assertTrue(carUrl.contains("routed-car") && carProf == "driving")
+        assertFalse(bikeUrl.contains("router.project-osrm.org"))
+
+        val (vBikeCost, vBikeOpts) = router.buildValhallaCosting(ActivityProfile.BIKE, avoidRoads = true)
+        assertEquals("bicycle", vBikeCost)
+        assertTrue("Bicycle costing should enable shortest to avoid car detours", vBikeOpts.getJSONObject("bicycle").getBoolean("shortest"))
+
+        val (vMotoCost, vMotoOpts) = router.buildValhallaCosting(ActivityProfile.MOTO, avoidRoads = true)
+        val (vDriveCost, vDriveOpts) = router.buildValhallaCosting(ActivityProfile.DRIVE, avoidRoads = true)
+        assertEquals("motorcycle", vMotoCost)
+        assertEquals("auto", vDriveCost)
+        assertTrue(
+            "Auto should keep higher highway weight than Moto even when avoidRoads is true",
+            vDriveOpts.getJSONObject("auto").getDouble("use_highways") >
+                vMotoOpts.getJSONObject("motorcycle").getDouble("use_highways")
+        )
+
+        NavigationController.init(context, avoidRoads = true, voiceEnabled = false)
+        NavigationController.startPlanner()
+        NavigationController.togglePlannerDirectMode()
+        NavigationController.addPlannerWaypoint(43.9300, 10.9100, "A", ActivityProfile.DRIVE)
+        NavigationController.addPlannerWaypoint(43.9330, 10.9135, "B", ActivityProfile.DRIVE)
+
+        val deadline1 = System.currentTimeMillis() + 3000L
+        while (NavigationController.state.value.plannedRoute == null && System.currentTimeMillis() < deadline1) {
+            kotlinx.coroutines.delay(25L)
+        }
+        assertEquals(ActivityProfile.DRIVE, NavigationController.state.value.plannedRoute?.profile)
+
+        NavigationController.onProfileChanged(ActivityProfile.BIKE)
+        val deadline2 = System.currentTimeMillis() + 3000L
+        while (NavigationController.state.value.plannedRoute?.profile != ActivityProfile.BIKE && System.currentTimeMillis() < deadline2) {
+            kotlinx.coroutines.delay(25L)
+        }
+        assertEquals(ActivityProfile.BIKE, NavigationController.state.value.plannedRoute?.profile)
+        assertEquals(ActivityProfile.HIKE, ActivityProfile.HIKE)
     }
 
     private fun buildSegment(

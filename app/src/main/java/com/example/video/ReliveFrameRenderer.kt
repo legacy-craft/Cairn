@@ -234,7 +234,6 @@ object ReliveFrameRenderer {
         val topBarAlpha: Float,
         val overviewWeight: Float,
         val overviewRibbonAlpha: Float,
-        val summaryAlpha: Float,
         val overlayOpacity: Float
     )
 
@@ -246,16 +245,9 @@ object ReliveFrameRenderer {
         config: VideoExportConfig
     ): FrameSample {
         val t = rawT.coerceIn(0f, 1f)
-        // Dedicated unobstructed full-track 3D zoom-out phase BEFORE summary card appears
-        val routeEnd = if (config.showSummaryCard) 0.72f else 0.80f
-        val overviewEnd = if (config.showSummaryCard) 0.88f else 1.0f
-        val summaryStart = if (config.showSummaryCard) 0.88f else 1.0f
-
-        val summaryAlpha = if (!config.showSummaryCard || t < summaryStart) {
-            0f
-        } else {
-            smoothStep(summaryStart, (summaryStart + 0.055f).coerceAtMost(1f), t)
-        }
+        // Dedicated unobstructed full-track 3D zoom-out phase ending cleanly with the top stats ribbon
+        val routeEnd = 0.80f
+        val overviewEnd = 1.0f
 
         val overviewWeight = when {
             t <= routeEnd -> 0f
@@ -263,10 +255,10 @@ object ReliveFrameRenderer {
             else -> smoothStep(routeEnd, (routeEnd + 0.075f).coerceAtMost(overviewEnd), t)
         }
 
-        val overviewRibbonAlpha = when {
-            t < routeEnd + 0.015f -> 0f
-            summaryAlpha > 0f -> (1f - summaryAlpha * 1.4f).coerceIn(0f, 1f)
-            else -> smoothStep(routeEnd + 0.015f, routeEnd + 0.06f, t)
+        val overviewRibbonAlpha = if (t < routeEnd + 0.015f) {
+            0f
+        } else {
+            smoothStep(routeEnd + 0.015f, routeEnd + 0.06f, t)
         }
 
         // 0:00 - 0:03 Opening title sequence (holds clearly before route & photo stops kick in)
@@ -382,7 +374,6 @@ object ReliveFrameRenderer {
             topBarAlpha = topBarAlpha,
             overviewWeight = overviewWeight,
             overviewRibbonAlpha = overviewRibbonAlpha,
-            summaryAlpha = summaryAlpha,
             overlayOpacity = 0f
         )
     }
@@ -440,7 +431,7 @@ object ReliveFrameRenderer {
         config: VideoExportConfig,
         labels: VideoLabels = VideoLabels()
     ) {
-        val scale = width / 1080f
+        val scale = min(width, height) / 1080f
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
         if (points.size < 2) return
@@ -522,6 +513,7 @@ object ReliveFrameRenderer {
 
         // Comfortable cinematic tilt that keeps the ENTIRE frame filled with crisp imagery (no dark horizon void)
         val isSquare = width == height
+        val isLandscape = width > height
         val targetTiltDeg = if (isPov) 36f else 28f
         val overviewTiltDeg = if (isPov) 28f else 24f
         val tiltDeg = targetTiltDeg + (overviewTiltDeg - targetTiltDeg) * closingOverviewWeight
@@ -530,7 +522,11 @@ object ReliveFrameRenderer {
 
         val pivotX = width / 2f
         val routePivotY = if (isPov) 0.56f else 0.53f
-        val overviewPivotY = if (isSquare) 0.545f else 0.525f
+        val overviewPivotY = when {
+            isSquare -> 0.545f
+            isLandscape -> 0.545f
+            else -> 0.525f
+        }
         val pivotY = height * (routePivotY + (overviewPivotY - routePivotY) * closingOverviewWeight)
 
         val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(camLat, camLon)
@@ -935,13 +931,12 @@ object ReliveFrameRenderer {
         cardBgPaint.shader = null
 
         // Upright Compass badge in POV mode
-        if (isPov && sample.summaryAlpha < 0.5f && sample.openingTitleAlpha < 0.3f && sample.activePhotoAlpha < 0.25f) {
+        if (isPov && sample.openingTitleAlpha < 0.3f && sample.activePhotoAlpha < 0.25f) {
             drawCompassBadge(canvas, width - 82f * scale, 160f * scale, 28f * scale, -smoothBearing)
         }
 
         // Metric legend pill ONLY while actively tracing a metric-colored route (hidden during photos, title & closing overview)
         if (config.routeColorMode != RouteColorMode.SOLID &&
-            sample.summaryAlpha < 0.2f &&
             sample.openingTitleAlpha < 0.2f &&
             sample.activePhotoAlpha < 0.1f &&
             sample.overviewRibbonAlpha < 0.1f
@@ -1039,21 +1034,6 @@ object ReliveFrameRenderer {
                 iconType = PinIconType.ROCKET,
                 text = String.format(Locale.US, "%.1f km/h • %s", stats.maxSpeedKmh, labels.maxSpeed),
                 alpha = sample.maxSpeedMilestoneAlpha
-            )
-        }
-
-        // 12. Final Social Summary Card
-        if (sample.summaryAlpha > 0.01f) {
-            drawSummaryCard(
-                canvas = canvas,
-                width = width,
-                height = height,
-                scale = scale,
-                title = title,
-                activityProfile = activityProfile,
-                stats = stats,
-                alpha = sample.summaryAlpha,
-                labels = labels
             )
         }
     }
@@ -1441,8 +1421,9 @@ object ReliveFrameRenderer {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
         val topY = 38f * scale
         val height = 78f * scale
-        val padX = 32f * scale
-        val rect = RectF(padX, topY, width - padX, topY + height)
+        val barW = min(width - 64f * scale, 1016f * scale)
+        val padX = (width - barW) / 2f
+        val rect = RectF(padX, topY, padX + barW, topY + height)
 
         // Sleek translucent glass capsule
         cardBgPaint.color = Color.argb((alpha * 198).roundToInt(), 14, 19, 17)
@@ -1455,12 +1436,61 @@ object ReliveFrameRenderer {
         }
         canvas.drawRoundRect(rect, 20f * scale, 20f * scale, border)
 
-        // Left activity badge
+        // Left Cairn brand badge (dark pine medallion, white mountain silhouette & alpine-orange trail)
         val badgeCx = rect.left + 36f * scale
         val badgeCy = rect.centerY()
-        cardBgPaint.color = Color.argb((alpha * 225).roundToInt(), 255, 107, 44)
-        canvas.drawCircle(badgeCx, badgeCy, 20f * scale, cardBgPaint)
-        drawPinIcon(canvas, badgeCx, badgeCy, 11f * scale, Color.WHITE, PinIconType.HIKER, scale)
+        val badgeR = 21f * scale
+        cardBgPaint.color = Color.argb((alpha * 242).roundToInt(), 14, 31, 24)
+        canvas.drawCircle(badgeCx, badgeCy, badgeR, cardBgPaint)
+
+        canvas.save()
+        val badgeClip = Path().apply { addCircle(badgeCx, badgeCy, badgeR - 1f * scale, Path.Direction.CW) }
+        canvas.clipPath(badgeClip)
+
+        // Crisp white twin-peak summit on the right
+        val peakPath = Path().apply {
+            moveTo(badgeCx - 1f * scale, badgeCy + 14f * scale)
+            lineTo(badgeCx + 1f * scale, badgeCy - 12f * scale)
+            lineTo(badgeCx + 15f * scale, badgeCy + 9f * scale)
+            lineTo(badgeCx + 11f * scale, badgeCy + 15f * scale)
+            close()
+        }
+        val peakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(aInt, 245, 248, 246)
+        }
+        canvas.drawPath(peakPath, peakPaint)
+
+        // Alpine-orange winding trail ascending to the summit on the left
+        val trailPath = Path().apply {
+            moveTo(badgeCx - 13f * scale, badgeCy + 14f * scale)
+            cubicTo(
+                badgeCx + 4f * scale, badgeCy + 8f * scale,
+                badgeCx - 16f * scale, badgeCy + 2f * scale,
+                badgeCx - 5f * scale, badgeCy - 4f * scale
+            )
+            cubicTo(
+                badgeCx + 2f * scale, badgeCy - 7f * scale,
+                badgeCx - 7f * scale, badgeCy - 10f * scale,
+                badgeCx + 1f * scale, badgeCy - 12f * scale
+            )
+        }
+        val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.2f * scale
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb(aInt, 255, 107, 44)
+        }
+        canvas.drawPath(trailPath, trailPaint)
+        canvas.restore()
+
+        val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f * scale
+            color = Color.argb((alpha * 135).roundToInt(), 255, 165, 95)
+        }
+        canvas.drawCircle(badgeCx, badgeCy, badgeR, badgeRing)
 
         // Center Elevation Silhouette Sparkline
         val graphLeft = rect.left + 74f * scale
@@ -1575,8 +1605,9 @@ object ReliveFrameRenderer {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
         val topY = 38f * scale
         val height = 84f * scale
-        val padX = 32f * scale
-        val rect = RectF(padX, topY, width - padX, topY + height)
+        val barW = min(width - 64f * scale, 1016f * scale)
+        val padX = (width - barW) / 2f
+        val rect = RectF(padX, topY, padX + barW, topY + height)
 
         cardBgPaint.color = Color.argb((alpha * 204).roundToInt(), 14, 19, 17)
         canvas.drawRoundRect(rect, 20f * scale, 20f * scale, cardBgPaint)
@@ -1857,7 +1888,7 @@ object ReliveFrameRenderer {
         alpha: Float
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        val cardW = width * 0.74f
+        val cardW = min(width * 0.74f, 820f * scale)
         val left = (width - cardW) / 2f
         val top = height * 0.27f + (1f - alpha) * 30f * scale
         val rect = RectF(left, top, left + cardW, top + 128f * scale)
@@ -1909,62 +1940,6 @@ object ReliveFrameRenderer {
         canvas.drawText(minLabel, left + 17f * scale, top + 56f * scale, labelPaint)
         labelPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText(maxLabel, left + 17f * scale + barW, top + 56f * scale, labelPaint)
-    }
-
-    private fun drawSummaryCard(
-        canvas: Canvas,
-        width: Int,
-        height: Int,
-        scale: Float,
-        title: String,
-        activityProfile: String,
-        stats: TrackStats,
-        alpha: Float,
-        labels: VideoLabels
-    ) {
-        val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        cardBgPaint.color = Color.argb((alpha * 195).roundToInt(), 10, 16, 14)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), cardBgPaint)
-
-        val cardW = width - 112f * scale
-        val cardH = 620f * scale
-        val left = 56f * scale
-        val top = (height - cardH) / 2f + (1f - alpha) * 45f * scale
-        val rect = RectF(left, top, left + cardW, top + cardH)
-
-        cardBgPaint.color = Color.argb((alpha * 245).roundToInt(), 20, 29, 25)
-        canvas.drawRoundRect(rect, 40f * scale, 40f * scale, cardBgPaint)
-
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f * scale
-            color = Color.argb((alpha * 200).roundToInt(), 255, 221, 0)
-        }
-        canvas.drawRoundRect(rect, 40f * scale, 40f * scale, stroke)
-
-        monoPaint.textAlign = Paint.Align.CENTER
-        monoPaint.textSize = 24f * scale
-        monoPaint.color = Color.argb(aInt, 255, 221, 0)
-        canvas.drawText(activityProfile.uppercase(Locale.getDefault()), rect.centerX(), top + 82f * scale, monoPaint)
-
-        textPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = 46f * scale
-        textPaint.color = Color.argb(aInt, 241, 245, 242)
-        val clean = if (title.length > 24) title.take(23) + "…" else title
-        canvas.drawText(clean.uppercase(Locale.getDefault()), rect.centerX(), top + 146f * scale, textPaint)
-
-        // Hero stats grid
-        val cx1 = left + cardW * 0.27f
-        val cx2 = left + cardW * 0.73f
-        drawStatColumn(canvas, cx1, top + 275f * scale, scale * 1.15f, labels.distance, GeoUtils.formatDistance(stats.distanceMeters), Color.parseColor("#F1F5F2"), aInt)
-        drawStatColumn(canvas, cx2, top + 275f * scale, scale * 1.15f, labels.gain, "+${stats.elevationGainM.toInt()} m", Color.parseColor("#FFDD00"), aInt)
-        drawStatColumn(canvas, cx1, top + 415f * scale, scale * 1.1f, labels.maxAlt, "${stats.maxAltitudeM.toInt()} m", Color.parseColor("#2ED3B7"), aInt)
-        drawStatColumn(canvas, cx2, top + 415f * scale, scale * 1.1f, labels.maxSpeed, String.format(Locale.US, "%.1f km/h", stats.maxSpeedKmh), Color.parseColor("#FF6B2C"), aInt)
-
-        monoPaint.textSize = 28f * scale
-        monoPaint.color = Color.argb(aInt, 159, 176, 168)
-        canvas.drawText(String.format(Locale.getDefault(), labels.durationFmt, GeoUtils.formatDuration(stats.durationMs)), rect.centerX(), top + 540f * scale, monoPaint)
     }
 
     private fun drawStatColumn(

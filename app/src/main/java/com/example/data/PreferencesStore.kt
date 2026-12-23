@@ -65,8 +65,8 @@ class PreferencesStore(private val context: Context) {
 
     val prefsFlow: Flow<UserMapPreferences> = context.sentieroPrefs.data.map { p ->
         UserMapPreferences(
-            baseSourceId = p[Keys.BASE_SOURCE_ID]?.takeUnless { it == "opentopomap" } ?: "osm_standard",
-            overlaySourceId = p[Keys.OVERLAY_SOURCE_ID]?.takeUnless { it == "opentopomap" } ?: "esri_imagery",
+            baseSourceId = p[Keys.BASE_SOURCE_ID]?.takeUnless { it == "opentopomap" || it == "carto_voyager" || it == "thunderforest_outdoors" } ?: "osm_standard",
+            overlaySourceId = p[Keys.OVERLAY_SOURCE_ID]?.takeUnless { it == "opentopomap" || it == "carto_voyager" || it == "thunderforest_outdoors" } ?: "esri_imagery",
             overlayOpacity = (p[Keys.OVERLAY_OPACITY] ?: 0.0f).coerceIn(0f, 1f),
             tileMode = runCatching {
                 TileMode.valueOf(p[Keys.TILE_MODE] ?: TileMode.AUTO.name)

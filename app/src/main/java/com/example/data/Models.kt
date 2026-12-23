@@ -100,7 +100,8 @@ enum class VideoAspectFormat(
     val height: Int
 ) {
     VERTICAL_9_16("9:16 Reels / TikTok", 1080, 1920),
-    SQUARE_1_1("1:1 Quadrato", 1080, 1080)
+    SQUARE_1_1("1:1 Quadrato", 1080, 1080),
+    LANDSCAPE_16_9("16:9 Orizzontale", 1920, 1080)
 }
 
 enum class VideoResolution(
@@ -110,12 +111,20 @@ enum class VideoResolution(
     val minBitrateKbps: Int,
     val maxBitrateKbps: Int
 ) {
-    SD_480(shortPx = 480, height916 = 848, recommendedBitrateKbps = 1200, minBitrateKbps = 800, maxBitrateKbps = 2200),
-    HD_720(shortPx = 720, height916 = 1280, recommendedBitrateKbps = 2500, minBitrateKbps = 1500, maxBitrateKbps = 4500);
+    HD_720(shortPx = 720, height916 = 1280, recommendedBitrateKbps = 3000, minBitrateKbps = 1500, maxBitrateKbps = 4500),
+    FHD_1080(shortPx = 1080, height916 = 1920, recommendedBitrateKbps = 5500, minBitrateKbps = 3000, maxBitrateKbps = 10000);
 
-    fun widthFor(format: VideoAspectFormat): Int = shortPx
-    fun heightFor(format: VideoAspectFormat): Int =
-        if (format == VideoAspectFormat.VERTICAL_9_16) height916 else shortPx
+    fun widthFor(format: VideoAspectFormat): Int = when (format) {
+        VideoAspectFormat.VERTICAL_9_16 -> shortPx
+        VideoAspectFormat.SQUARE_1_1 -> shortPx
+        VideoAspectFormat.LANDSCAPE_16_9 -> height916
+    }
+
+    fun heightFor(format: VideoAspectFormat): Int = when (format) {
+        VideoAspectFormat.VERTICAL_9_16 -> height916
+        VideoAspectFormat.SQUARE_1_1 -> shortPx
+        VideoAspectFormat.LANDSCAPE_16_9 -> shortPx
+    }
 }
 
 enum class VideoSoundtrack {
@@ -182,7 +191,6 @@ data class VideoExportConfig(
     val routeColorMode: RouteColorMode = RouteColorMode.SOLID,
     val pauseAtPhotos: Boolean = true,
     val pauseAtPeak: Boolean = true,
-    val showSummaryCard: Boolean = true,
     val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
     val soundtrackVolume: Float = 0.65f,
     val mapZoomOffset: Float = 0f,

@@ -23,17 +23,6 @@ object PresetMapSources {
             isPreset = true
         ),
         MapSourceEntity(
-            id = "thunderforest_outdoors",
-            name = "Thunderforest Outdoors",
-            type = SourceType.XYZ.name,
-            urlTemplate = "https://{s}.tile.thunderforest.com/outdoors/{z}/{x}/{y}.png",
-            attribution = "Maps © Thunderforest, Data © OpenStreetMap contributors",
-            subdomains = "a,b,c",
-            minZoom = 1,
-            maxZoom = 18,
-            isPreset = true
-        ),
-        MapSourceEntity(
             id = "cyclosm",
             name = "CyclOSM",
             type = SourceType.XYZ.name,
@@ -67,14 +56,25 @@ object PresetMapSources {
             isPreset = true
         ),
         MapSourceEntity(
-            id = "carto_voyager",
-            name = "CartoDB Voyager",
+            id = "esri_street",
+            name = "Esri World Street Map",
             type = SourceType.XYZ.name,
-            urlTemplate = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png",
-            attribution = "© OpenStreetMap contributors © CARTO",
-            subdomains = "a,b,c,d",
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+            attribution = "Tiles © Esri — Source: Esri, DeLorme, NAVTEQ, OpenStreetMap contributors",
+            subdomains = "",
             minZoom = 1,
-            maxZoom = 19,
+            maxZoom = 18,
+            isPreset = true
+        ),
+        MapSourceEntity(
+            id = "esri_hillshade",
+            name = "Esri World Hillshade",
+            type = SourceType.XYZ.name,
+            urlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}",
+            attribution = "Tiles © Esri — Airbus DS, USGS, NGA, NASA, CGIAR, NCEAS, OS, NMA",
+            subdomains = "",
+            minZoom = 1,
+            maxZoom = 18,
             isPreset = true
         ),
         MapSourceEntity(
@@ -168,6 +168,8 @@ abstract class SentieroDatabase : RoomDatabase() {
                             INSTANCE?.let { database ->
                                 CoroutineScope(Dispatchers.IO).launch {
                                     database.mapSourceDao().deleteById("opentopomap")
+                                    database.mapSourceDao().deleteById("thunderforest_outdoors")
+                                    database.mapSourceDao().deleteById("carto_voyager")
                                     database.mapSourceDao().insertAllIgnore(PresetMapSources.all)
                                 }
                             }
@@ -176,9 +178,11 @@ abstract class SentieroDatabase : RoomDatabase() {
                     .build()
                     .also { db ->
                         INSTANCE = db
-                        // Guarantee presets stay synced and remove retired OpenTopoMap preset
+                        // Guarantee presets stay synced and remove API-key / retired presets
                         CoroutineScope(Dispatchers.IO).launch {
                             db.mapSourceDao().deleteById("opentopomap")
+                            db.mapSourceDao().deleteById("thunderforest_outdoors")
+                            db.mapSourceDao().deleteById("carto_voyager")
                             db.mapSourceDao().insertAllIgnore(PresetMapSources.all)
                         }
                     }

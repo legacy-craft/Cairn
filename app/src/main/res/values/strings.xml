@@ -65,6 +65,7 @@
     <string name="vp_cat_parking">Parking</string>
     <string name="video_fmt_vertical">9:16 Reels / TikTok</string>
     <string name="video_fmt_square">1:1 Square</string>
+    <string name="video_fmt_landscape">16:9 Landscape</string>
     <string name="source_match_manual">Manual</string>
     <string name="source_match_field_note">Field note</string>
     <string name="source_match_field_photo">Field photo</string>
@@ -223,21 +224,20 @@
     <string name="video_export_section">Social MP4 export (30 fps)</string>
     <string name="video_speed_label">Playback speed: %1$.2fx</string>
     <string name="video_duration_label">Video duration: %1$d s</string>
-    <string name="video_res_480">480p Light</string>
     <string name="video_res_720">720p HD</string>
+    <string name="video_res_1080">1080p Full HD</string>
     <string name="video_bitrate_label">Quality: %1$.1f Mbps • ~%2$.1f MB est.</string>
     <string name="video_slowmo_switch">Slow down at photos &amp; peak</string>
-    <string name="video_summary_switch">Final summary card</string>
     <string name="video_soundtrack_section">Background soundtrack (0 KB synth)</string>
     <string name="video_soundtrack_volume">Music volume: %1$d%%</string>
     <string name="video_soundtrack_mute_preview">Audio plays automatically during live preview &amp; MP4 export.</string>
     <string name="sound_none">No audio</string>
     <string name="sound_cairn_drums">Cairn Drums</string>
-    <string name="sound_cairn_drums_desc">Warm taiko drums, soft percussion &amp; chordal bass (104 BPM)</string>
+    <string name="sound_cairn_drums_desc">Driving tribal taiko, woodblock &amp; punchy bass (116 BPM)</string>
     <string name="sound_alpine_pulse">Alpine Pulse</string>
-    <string name="sound_alpine_pulse_desc">Warm strummed acoustic chords &amp; gentle beat (104 BPM)</string>
+    <string name="sound_alpine_pulse_desc">Upbeat strummed acoustic guitar &amp; brushed snare (124 BPM)</string>
     <string name="sound_ridge_horizon">Ridge Horizon</string>
-    <string name="sound_ridge_horizon_desc">Resonant wooden marimba &amp; airy horizon pad (86 BPM)</string>
+    <string name="sound_ridge_horizon_desc">Drumless ambient felt piano &amp; warm shimmer pad (72 BPM)</string>
     <string name="sound_none_desc">Silent MP4 video export with no audio track</string>
     <string name="sound_custom">Import audio</string>
     <string name="sound_custom_desc">Pick a local MP3, M4A, or WAV file and trim it to the video length</string>
@@ -488,4 +488,9 @@
     <string name="follow_badge_approach">Approach</string>
     <string name="nav_tts_joined_track">You joined the track, follow the route</string>
     <string name="msg_thunderforest_key_missing">Thunderforest Outdoors requires a personal API key in the map URL (?apikey=...)</string>
+    <string name="dialog_stop_name_label">Track name</string>
+    <string name="dialog_stop_name_hint">e.g. Ridge loop</string>
+    <string name="dialog_rename_track_title">Rename track</string>
+    <string name="cd_rename_track">Rename track</string>
+    <string name="msg_track_renamed">Track renamed</string>
 </resources>

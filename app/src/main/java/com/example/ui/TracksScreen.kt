@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,6 +84,7 @@ fun TracksScreen(
     val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
     val recState by viewModel.recordingState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
+    var pendingRenameTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingShareTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingFollowTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -224,6 +228,7 @@ fun TracksScreen(
                     points = ptsCache[track.id].orEmpty(),
                     onFollowTrack = { pendingFollowTrack = track },
                     onOpenVideo = { viewModel.openTrackInVideo(track.id) },
+                    onRename = { pendingRenameTrack = track },
                     onShareGpx = { pendingShareTrack = track },
                     onDelete = { pendingDelete = track }
                 )
@@ -324,6 +329,50 @@ fun TracksScreen(
             onDismiss = { pendingFollowTrack = null }
         )
     }
+    pendingRenameTrack?.let { tr ->
+        var newName by remember(tr.id) { mutableStateOf(tr.title) }
+        AlertDialog(
+            onDismissRequest = { pendingRenameTrack = null },
+            title = { Text(stringResource(R.string.dialog_rename_track_title)) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text(stringResource(R.string.dialog_stop_name_label)) },
+                    singleLine = true,
+                    trailingIcon = {
+                        if (newName.isNotEmpty()) {
+                            IconButton(onClick = { newName = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.action_clear))
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rename_track_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            viewModel.renameTrack(tr.id, trimmed)
+                        }
+                        pendingRenameTrack = null
+                    },
+                    enabled = newName.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange, contentColor = Color(0xFF190801)),
+                    modifier = Modifier.testTag("confirm_rename_track_button")
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRenameTrack = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
 }
 
 @Composable
@@ -332,6 +381,7 @@ private fun TrackCard(
     points: List<TrackPointEntity>,
     onFollowTrack: () -> Unit,
     onOpenVideo: () -> Unit,
+    onRename: () -> Unit,
     onShareGpx: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -359,12 +409,26 @@ private fun TrackCard(
                         .background(SlatePineElevated)
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = track.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onRename,
+                            modifier = Modifier.testTag("rename_track_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = stringResource(R.string.cd_rename_track),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = "$dateStr • ${track.activityProfile}",
                         style = MaterialTheme.typography.bodySmall,

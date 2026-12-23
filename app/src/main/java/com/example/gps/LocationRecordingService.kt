@@ -49,6 +49,7 @@ data class RecordingSnapshot(
     val isWarmStandby: Boolean = false,
     val isSearchingGps: Boolean = false,
     val activeTrackId: Long? = null,
+    val trackTitle: String = "",
     val activityProfile: ActivityProfile = ActivityProfile.HIKE,
     val intervalSec: Int = 3,
     val minDistanceM: Int = 6,
@@ -99,6 +100,7 @@ class LocationRecordingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         ensureNotificationChannel()
         gpsClient = GpsLocationClient(this) { loc -> onLocationUpdate(loc) }
     }
@@ -126,7 +128,7 @@ class LocationRecordingService : Service() {
             }
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
-            ACTION_STOP -> stopAndSaveRecording()
+            ACTION_STOP -> stopAndSaveRecording(intent.getStringExtra(EXTRA_TRACK_TITLE))
             ACTION_UPDATE_PROFILE -> {
                 val profileName = intent.getStringExtra(EXTRA_PROFILE) ?: currentProfile.name
                 currentProfile = ActivityProfile.fromStored(profileName)
@@ -157,7 +159,11 @@ class LocationRecordingService : Service() {
         }
         startForegroundSafe(buildNotification(getString(R.string.notif_warm_title), text))
         _state.value = _state.value.copy(isWarmStandby = true, isSearchingGps = true)
-        gpsClient?.startContinuous(4000L)
+        val navActive = com.example.nav.NavigationController.state.value.isActive
+        gpsClient?.startContinuous(
+            intervalMs = if (navActive) 2000L else 5000L,
+            minDistanceMeters = 0f
+        )
     }
 
     private fun stopWarmStandby() {
@@ -171,6 +177,7 @@ class LocationRecordingService : Service() {
     private fun startRecordingSession() {
         if (_state.value.phase != RecordingPhase.IDLE) return
 
+        acquireWakeLock()
         val app = application as SentieroApp
         val now = System.currentTimeMillis()
         activeSegmentStartMs = now
@@ -185,7 +192,6 @@ class LocationRecordingService : Service() {
         nearStartStationarySinceMs = null
         returnAlertDismissed = false
 
-        acquireWakeLock()
         val prev = _state.value
         startForegroundSafe(buildNotification(getString(R.string.notif_recording_title), getString(R.string.notif_searching_gps)))
 
@@ -216,6 +222,7 @@ class LocationRecordingService : Service() {
                 isWarmStandby = prev.isWarmStandby,
                 isSearchingGps = true,
                 activeTrackId = id,
+                trackTitle = title,
                 activityProfile = currentProfile,
                 intervalSec = currentIntervalSec,
                 minDistanceM = currentMinDistanceM,
@@ -237,7 +244,10 @@ class LocationRecordingService : Service() {
     private fun pauseRecording() {
         if (_state.value.phase != RecordingPhase.RECORDING) return
         accumulatedActiveMs += (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
+        timerJob?.cancel()
+        timerJob = null
         gpsClient?.stop()
+        releaseWakeLock()
         _state.value = _state.value.copy(
             phase = RecordingPhase.PAUSED,
             currentSpeedKmh = 0.0
@@ -250,6 +260,7 @@ class LocationRecordingService : Service() {
 
     private fun resumeRecording() {
         if (_state.value.phase != RecordingPhase.PAUSED) return
+        acquireWakeLock()
         currentSegmentIndex += 1
         activeSegmentStartMs = System.currentTimeMillis()
         lastPoint = null
@@ -259,14 +270,17 @@ class LocationRecordingService : Service() {
             segmentIndex = currentSegmentIndex
         )
         gpsClient?.startContinuous(currentIntervalSec * 1000L)
+        startTimerLoop()
         updateNotification(
             getString(R.string.notif_recording_title),
             "${GeoUtils.formatDistance(_state.value.distanceMeters)} • ${getString(R.string.notif_new_segment)}"
         )
     }
 
-    private fun stopAndSaveRecording() {
+    private fun stopAndSaveRecording(customTitle: String? = null) {
         timerJob?.cancel()
+        timerJob = null
+        acquireWakeLock(15_000L)
         val app = application as SentieroApp
         val trackId = currentTrackId
         val snapshotPts = synchronized(inMemoryPoints) { inMemoryPoints.toList() }
@@ -288,15 +302,17 @@ class LocationRecordingService : Service() {
             if (trackId != null) {
                 val track = app.database.trackDao().getTrackById(trackId)
                 if (snapshotPts.size >= 2 && track != null) {
+                    val finalTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: track.title
                     val stats = GeoUtils.computeStats(snapshotPts)
                     val gpxDir = File(filesDir, "gpx").apply { mkdirs() }
                     val fileName = "cairn_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(track.startedAtMs))}.gpx"
                     val gpxFile = File(gpxDir, fileName)
-                    val xml = GpxCodec.buildGpxXml(track.title, track.activityProfile, snapshotPts)
+                    val xml = GpxCodec.buildGpxXml(finalTitle, track.activityProfile, snapshotPts)
                     gpxFile.writeText(xml, Charsets.UTF_8)
 
                     app.database.trackDao().updateTrack(
                         track.copy(
+                            title = finalTitle,
                             endedAtMs = endMs,
                             durationMs = finalElapsed.coerceAtLeast(stats.durationMs),
                             distanceMeters = stats.distanceMeters,
@@ -312,7 +328,7 @@ class LocationRecordingService : Service() {
                     )
                     com.example.data.BackupManager.mirrorTrackGpxToDocuments(
                         this@LocationRecordingService,
-                        track.title,
+                        finalTitle,
                         track.startedAtMs,
                         xml
                     )
@@ -340,7 +356,12 @@ class LocationRecordingService : Service() {
                 savedTrackIdEvent = savedId
             )
             if (keepWarmAfterStop) {
-                gpsClient?.startContinuous(4000L)
+                acquireWakeLock()
+                val navActive = com.example.nav.NavigationController.state.value.isActive
+                gpsClient?.startContinuous(
+                    intervalMs = if (navActive) 2000L else 5000L,
+                    minDistanceMeters = 0f
+                )
                 updateNotification(
                     getString(R.string.notif_warm_title),
                     getString(R.string.notif_warm_locked, prevAcc.toInt())
@@ -515,42 +536,55 @@ class LocationRecordingService : Service() {
         )
     }
 
+    private fun onUiBecameVisible() {
+        val snap = _state.value
+        if (snap.phase == RecordingPhase.RECORDING) {
+            val elapsed = accumulatedActiveMs + (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
+            _state.value = snap.copy(elapsedMs = elapsed)
+        }
+    }
+
     private fun startTimerLoop() {
         timerJob?.cancel()
         timerJob = serviceScope.launch {
+            var tick = 0
             while (true) {
                 delay(1000L)
                 val snap = _state.value
-                if (snap.phase == RecordingPhase.RECORDING) {
-                    val elapsed = accumulatedActiveMs + (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
-                    _state.value = snap.copy(elapsedMs = elapsed)
-                    if (elapsed % 5000L < 1100L) {
-                        val navSummary = com.example.nav.NavigationController.currentNotificationSummary()
-                        val recText = "${GeoUtils.formatDistance(snap.distanceMeters)} • ${GeoUtils.formatDuration(elapsed)} • +${snap.elevationGainM.toInt()} m"
-                        updateNotification(
-                            getString(R.string.notif_recording_title),
-                            if (navSummary != null) "$navSummary | $recText" else recText
-                        )
-                    }
+                if (snap.phase != RecordingPhase.RECORDING) break
+                val elapsed = accumulatedActiveMs + (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
+                _state.value = snap.copy(elapsedMs = elapsed)
+                tick++
+                if (tick % 5 == 0) {
+                    val navSummary = com.example.nav.NavigationController.currentNotificationSummary()
+                    val recText = "${GeoUtils.formatDistance(snap.distanceMeters)} • ${GeoUtils.formatDuration(elapsed)} • +${snap.elevationGainM.toInt()} m"
+                    updateNotification(
+                        getString(R.string.notif_recording_title),
+                        if (navSummary != null) "$navSummary | $recText" else recText
+                    )
                 }
             }
         }
     }
 
-    private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
+    @Synchronized
+    private fun acquireWakeLock(timeoutMs: Long = 6L * 60L * 60L * 1000L) {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sentiero::GpsRecordingWakeLock").apply {
+        val lock = wakeLock ?: pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sentiero::GpsRecordingWakeLock").apply {
             setReferenceCounted(false)
-            acquire(12 * 60 * 60 * 1000L)
+        }.also { wakeLock = it }
+        runCatching {
+            if (!lock.isHeld) {
+                lock.acquire(timeoutMs)
+            }
         }
     }
 
+    @Synchronized
     private fun releaseWakeLock() {
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
-        wakeLock = null
     }
 
     private fun ensureNotificationChannel() {
@@ -603,9 +637,11 @@ class LocationRecordingService : Service() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         gpsClient?.stop()
         timerJob?.cancel()
         releaseWakeLock()
+        wakeLock = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -625,12 +661,26 @@ class LocationRecordingService : Service() {
         const val EXTRA_PROFILE = "extra_profile"
         const val EXTRA_INTERVAL_SEC = "extra_interval_sec"
         const val EXTRA_MIN_DIST_M = "extra_min_dist_m"
+        const val EXTRA_TRACK_TITLE = "extra_track_title"
 
         @Volatile
         private var returnAlertDismissed: Boolean = false
 
+        @Volatile
+        private var isUiVisible: Boolean = true
+
+        @Volatile
+        private var activeInstance: LocationRecordingService? = null
+
         private val _state = MutableStateFlow(RecordingSnapshot())
         val state: StateFlow<RecordingSnapshot> = _state.asStateFlow()
+
+        fun setUiVisible(visible: Boolean) {
+            isUiVisible = visible
+            if (visible) {
+                activeInstance?.onUiBecameVisible()
+            }
+        }
 
         private fun computeSmoothedBearing(
             location: Location,
@@ -725,8 +775,13 @@ class LocationRecordingService : Service() {
             context.startService(intent)
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, LocationRecordingService::class.java).apply { action = ACTION_STOP }
+        fun stop(context: Context, customTitle: String? = null) {
+            val intent = Intent(context, LocationRecordingService::class.java).apply {
+                action = ACTION_STOP
+                if (!customTitle.isNullOrBlank()) {
+                    putExtra(EXTRA_TRACK_TITLE, customTitle.trim())
+                }
+            }
             context.startService(intent)
         }
 

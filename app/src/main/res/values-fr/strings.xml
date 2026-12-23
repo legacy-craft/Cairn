@@ -65,6 +65,7 @@
     <string name="vp_cat_parking">Parking</string>
     <string name="video_fmt_vertical">9:16 Reels / TikTok</string>
     <string name="video_fmt_square">1:1 Carré</string>
+    <string name="video_fmt_landscape">16:9 Paysage</string>
     <string name="source_match_manual">Manuel</string>
     <string name="source_match_field_note">Note terrain</string>
     <string name="source_match_field_photo">Photo terrain</string>
@@ -223,21 +224,20 @@
     <string name="video_export_section">Export social MP4 (30 fps)</string>
     <string name="video_speed_label">Vitesse de lecture : %1$.2fx</string>
     <string name="video_duration_label">Durée vidéo : %1$d s</string>
-    <string name="video_res_480">480p Léger</string>
     <string name="video_res_720">720p HD</string>
+    <string name="video_res_1080">1080p Full HD</string>
     <string name="video_bitrate_label">Qualité : %1$.1f Mbps • ~%2$.1f Mo est.</string>
     <string name="video_slowmo_switch">Ralentir sur photos et sommet</string>
-    <string name="video_summary_switch">Carte récapitulative finale</string>
     <string name="video_soundtrack_section">Ambiance musicale (0 Ko)</string>
     <string name="video_soundtrack_volume">Volume musique : %1$d%%</string>
     <string name="video_soundtrack_mute_preview">Audio joué en aperçu direct et inclus dans le MP4.</string>
     <string name="sound_none">Sans audio</string>
     <string name="sound_cairn_drums">Tambours Cairn</string>
-    <string name="sound_cairn_drums_desc">Taïko chaleureux, percussions douces et basse harmonique (104 BPM)</string>
+    <string name="sound_cairn_drums_desc">Taïko tribal énergique, bois et basse sèche (116 BPM)</string>
     <string name="sound_alpine_pulse">Impulsion Alpine</string>
-    <string name="sound_alpine_pulse_desc">Accords acoustiques chaleureux et rythme doux (104 BPM)</string>
+    <string name="sound_alpine_pulse_desc">Guitare acoustique rythmée et caisse claire balayée (124 BPM)</string>
     <string name="sound_ridge_horizon">Horizon Crête</string>
-    <string name="sound_ridge_horizon_desc">Marimba boisé résonnant et nappe panoramique (86 BPM)</string>
+    <string name="sound_ridge_horizon_desc">Piano ambiant lent et nappe chaude sans batterie (72 BPM)</string>
     <string name="sound_none_desc">Vidéo MP4 silencieuse sans piste audio</string>
     <string name="sound_custom">Importer audio</string>
     <string name="sound_custom_desc">Choisissez un fichier MP3, M4A ou WAV et coupez-le à la durée de la vidéo</string>
@@ -488,4 +488,9 @@
     <string name="follow_badge_approach">Approche</string>
     <string name="nav_tts_joined_track">Vous êtes sur la trace, suivez le parcours</string>
     <string name="msg_thunderforest_key_missing">Thunderforest Outdoors nécessite une clé API personnelle dans l’URL de la carte (?apikey=...)</string>
+    <string name="dialog_stop_name_label">Nom de la trace</string>
+    <string name="dialog_stop_name_hint">Ex. Boucle de crête</string>
+    <string name="dialog_rename_track_title">Renommer la trace</string>
+    <string name="cd_rename_track">Renommer la trace</string>
+    <string name="msg_track_renamed">Trace renommée</string>
 </resources>

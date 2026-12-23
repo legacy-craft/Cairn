@@ -113,7 +113,7 @@ object ReliveVideoExporter {
             val fps = config.fps.coerceIn(24, 30)
             val durationSec = config.durationSeconds.coerceIn(10, 120)
             val totalFrames = durationSec * fps
-            val bitrateBps = config.bitrateKbps.coerceIn(700, 6000) * 1_000
+            val bitrateBps = config.bitrateKbps.coerceIn(700, 12_000) * 1_000
 
             val encodedAudio = when (config.soundtrack) {
                 VideoSoundtrack.NONE -> null

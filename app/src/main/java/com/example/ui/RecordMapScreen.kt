@@ -127,6 +127,7 @@ fun RecordMapScreen(
     val viewpoints by viewModel.viewpoints.collectAsStateWithLifecycle()
     val measuredPoint by viewModel.measuredPoint.collectAsStateWithLifecycle()
     val navState by viewModel.navState.collectAsStateWithLifecycle()
+    val activeProfile by viewModel.selectedProfile.collectAsStateWithLifecycle()
     val compassAzimuth by viewModel.compassAzimuthDeg.collectAsStateWithLifecycle()
 
     val baseSource = sources.find { it.id == prefs.baseSourceId } ?: sources.firstOrNull()
@@ -594,6 +595,8 @@ fun RecordMapScreen(
             if (navState.isPlanning) {
                 RoutePlannerBar(
                     navState = navState,
+                    activeProfile = activeProfile,
+                    onSelectProfile = { viewModel.setActivityProfile(it) },
                     onSelectWaypoint = { idx -> viewModel.selectPlannerWaypoint(idx) },
                     onMoveWaypoint = { idx, delta -> viewModel.movePlannerWaypoint(idx, delta) },
                     onRemoveWaypoint = { idx -> viewModel.removePlannerWaypoint(idx) },
@@ -895,7 +898,7 @@ fun RecordMapScreen(
                     maxSpeedKmh = rec.maxSpeedKmh,
                     pointCount = rec.points.size,
                     segmentCount = rec.segmentIndex + 1,
-                    selectedProfile = prefs.activityProfile,
+                    selectedProfile = activeProfile,
                     onSelectProfile = { profile ->
                         if (profile == ActivityProfile.CUSTOM) {
                             showCustomGpsDialog = true
@@ -980,17 +983,46 @@ fun RecordMapScreen(
     }
 
     if (showStopConfirm) {
+        var customTrackTitle by remember(rec.activeTrackId, showStopConfirm) {
+            mutableStateOf(rec.trackTitle)
+        }
         AlertDialog(
             onDismissRequest = { showStopConfirm = false },
             title = { Text(stringResource(R.string.dialog_stop_title)) },
             text = {
-                Text(stringResource(R.string.dialog_stop_msg, rec.points.size, rec.segmentIndex + 1))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customTrackTitle,
+                        onValueChange = { customTrackTitle = it },
+                        label = { Text(stringResource(R.string.dialog_stop_name_label)) },
+                        placeholder = { Text(stringResource(R.string.dialog_stop_name_hint)) },
+                        singleLine = true,
+                        trailingIcon = {
+                            if (customTrackTitle.isNotEmpty()) {
+                                IconButton(onClick = { customTrackTitle = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.action_clear)
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("stop_track_name_input")
+                    )
+                    Text(
+                        text = stringResource(R.string.dialog_stop_msg, rec.points.size, rec.segmentIndex + 1),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showStopConfirm = false
-                        viewModel.stopRecording()
+                        viewModel.stopRecording(customTrackTitle.trim().takeIf { it.isNotEmpty() })
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AlpineOrange),
                     modifier = Modifier.testTag("confirm_stop_button")
@@ -1189,7 +1221,8 @@ fun RecordMapScreen(
     if (showNavSearchDialog) {
         NavigationSearchDialog(
             navState = navState,
-            activeProfile = prefs.activityProfile,
+            activeProfile = activeProfile,
+            onSelectProfile = { viewModel.setActivityProfile(it) },
             onSearch = { viewModel.searchPlaces(it) },
             onOpenPlanner = {
                 showNavSearchDialog = false

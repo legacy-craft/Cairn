@@ -64,27 +64,10 @@ class GpsLocationClient(
             if (bestLast != null) {
                 handleIncomingLocation(bestLast)
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val targetProvider = when {
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false) ->
-                        LocationManager.FUSED_PROVIDER
-                    runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) ->
-                        LocationManager.GPS_PROVIDER
-                    else -> null
-                }
-                if (targetProvider != null) {
-                    runCatching {
-                        lm.getCurrentLocation(targetProvider, null, callbackExecutor) { loc ->
-                            if (loc != null) handleIncomingLocation(loc)
-                        }
-                    }
-                }
-            }
         }
 
-        fusedClient?.let { client ->
+        val client = fusedClient
+        if (client != null) {
             runCatching {
                 client.lastLocation.addOnSuccessListener { loc ->
                     if (loc != null) handleIncomingLocation(loc)
@@ -100,44 +83,87 @@ class GpsLocationClient(
                     }
             }
         }
+        fetchNativeImmediateFix(lm)
     }
 
     @SuppressLint("MissingPermission")
-    fun startContinuous(intervalMs: Long) {
+    private fun fetchNativeImmediateFix(lm: LocationManager?) {
+        if (lm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val targets = buildList {
+            if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+            ) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+        }
+        for (provider in targets) {
+            runCatching {
+                lm.getCurrentLocation(provider, null, callbackExecutor) { loc ->
+                    if (loc != null) handleIncomingLocation(loc)
+                }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startContinuous(
+        intervalMs: Long,
+        minDistanceMeters: Float = 0f,
+        highAccuracy: Boolean = true
+    ) {
         if (isStarted) stop()
         isStarted = true
         fetchImmediateFix()
 
-        val clampedInterval = intervalMs.coerceIn(1000L, 15_000L)
+        val clampedInterval = intervalMs.coerceIn(1000L, 30_000L)
+        val priority = if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        val minUpdateMs = if (highAccuracy) minOf(clampedInterval, 1000L) else clampedInterval
 
-        fusedClient?.let { client ->
+        val client = fusedClient
+        if (client != null) {
             runCatching {
-                val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, clampedInterval)
-                    .setMinUpdateIntervalMillis(minOf(clampedInterval, 1500L))
+                val req = LocationRequest.Builder(priority, clampedInterval)
+                    .setMinUpdateIntervalMillis(minUpdateMs)
                     .setMinUpdateDistanceMeters(0f)
+                    .setMaxUpdateDelayMillis(clampedInterval)
                     .setWaitForAccurateLocation(false)
                     .build()
                 client.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
             }
         }
 
+        registerNativeProviders(clampedInterval, minDistanceMeters)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun registerNativeProviders(intervalMs: Long, minDistanceMeters: Float) {
         val lm = locationManager ?: return
-        val nativeProviders = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
-            add(LocationManager.GPS_PROVIDER)
-            add(LocationManager.NETWORK_PROVIDER)
+        val minDist = minDistanceMeters.coerceAtLeast(0f)
+        val providers = buildList {
+            if (runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                add(LocationManager.GPS_PROVIDER)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+            ) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            if (isEmpty() && runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+                add(LocationManager.NETWORK_PROVIDER)
+            }
         }
-        for (p in nativeProviders) {
+        for (provider in providers) {
             runCatching {
-                if (lm.isProviderEnabled(p)) {
-                    lm.requestLocationUpdates(
-                        p,
-                        if (p == LocationManager.NETWORK_PROVIDER) clampedInterval * 2 else clampedInterval,
-                        0f,
-                        this,
-                        Looper.getMainLooper()
-                    )
-                }
+                lm.requestLocationUpdates(
+                    provider,
+                    intervalMs,
+                    minDist,
+                    this,
+                    Looper.getMainLooper()
+                )
             }
         }
     }

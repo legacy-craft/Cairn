@@ -80,6 +80,26 @@ object NavigationController {
         _state.value = _state.value.copy(avoidRoads = avoid)
     }
 
+    fun onProfileChanged(
+        profile: ActivityProfile,
+        currentGpsLat: Double? = null,
+        currentGpsLon: Double? = null
+    ) {
+        val snap = _state.value
+        if (snap.isPlanning && snap.plannerWaypoints.size >= 2) {
+            recalculatePlannedRoute(profile)
+        } else if (snap.isActive && snap.route != null && !snap.hasArrived && snap.route.profile != profile) {
+            val activeRoute = snap.route
+            if (!activeRoute.isFollowTrack) {
+                val sLat = currentGpsLat ?: activeRoute.points.first().lat
+                val sLon = currentGpsLon ?: activeRoute.points.first().lon
+                triggerAutoReroute(sLat, sLon, activeRoute.copy(profile = profile), force = true)
+            } else {
+                _state.value = snap.copy(route = activeRoute.copy(profile = profile))
+            }
+        }
+    }
+
     fun clearError() {
         _state.value = _state.value.copy(errorMessage = null)
     }

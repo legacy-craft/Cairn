@@ -68,13 +68,25 @@ class OsmRoutingClient {
         if (waypoints.size < 2) {
             return@withContext Result.failure(IllegalArgumentException("Need at least 2 points"))
         }
+
+        // For BIKE without custom avoidPoints, FOSSGIS dedicated OSRM bike graph avoids
+        // Valhalla's multi-km urban perimeter detours while naturally following cycleways and trails.
+        if (profile == ActivityProfile.BIKE && avoidPoints.isEmpty()) {
+            val bikeOsrm = runCatching {
+                fetchOsrm(waypoints, destLabel, profile, avoidRoads, startHeadingDeg)
+            }
+            if (bikeOsrm.isSuccess) {
+                return@withContext bikeOsrm
+            }
+        }
+
         val valhallaResult = runCatching {
             fetchValhalla(waypoints, destLabel, profile, avoidRoads, avoidPoints, startHeadingDeg)
         }
         if (valhallaResult.isSuccess) {
             return@withContext valhallaResult
         }
-        // Fallback to OSRM only when no roadblock avoidPoints are requested (since OSRM ignores exclude_locations)
+        // Fallback to profile-specific OSRM only when no roadblock avoidPoints are requested
         if (avoidPoints.isNotEmpty()) {
             return@withContext valhallaResult
         }
@@ -255,14 +267,10 @@ class OsmRoutingClient {
         )
     }
 
-    private fun fetchValhalla(
-        waypoints: List<NavRoutePoint>,
-        destLabel: String,
+    internal fun buildValhallaCosting(
         profile: ActivityProfile,
-        avoidRoads: Boolean,
-        avoidPoints: List<NavRoutePoint>,
-        startHeadingDeg: Float? = null
-    ): NavRoute {
+        avoidRoads: Boolean
+    ): Pair<String, JSONObject> {
         val costing = when (profile) {
             ActivityProfile.BIKE -> "bicycle"
             ActivityProfile.HIKE, ActivityProfile.CUSTOM -> "pedestrian"
@@ -277,39 +285,61 @@ class OsmRoutingClient {
                     JSONObject().apply {
                         if (avoidRoads) {
                             put("bicycle_type", "Mountain")
-                            put("use_roads", 0.15)
-                            put("use_tracks", 0.85)
+                            put("use_roads", 0.25)
+                            put("use_tracks", 0.90)
                             put("use_hills", 0.50)
+                            put("shortest", true)
                         } else {
                             put("bicycle_type", "Hybrid")
-                            put("use_roads", 0.55)
-                            put("use_tracks", 0.45)
+                            put("use_roads", 0.65)
+                            put("use_tracks", 0.55)
                             put("use_hills", 0.50)
+                            put("shortest", true)
                         }
                     }
                 )
                 "pedestrian" -> put(
                     "pedestrian",
                     JSONObject().apply {
-                        put("use_roads", if (avoidRoads) 0.1 else 0.5)
+                        put("use_roads", if (avoidRoads) 0.05 else 0.35)
+                        put("walkway_factor", 0.70)
                     }
                 )
                 "motorcycle" -> put(
                     "motorcycle",
                     JSONObject().apply {
-                        put("use_highways", if (avoidRoads) 0.1 else 0.85)
-                        put("use_tolls", if (avoidRoads) 0.15 else 0.5)
+                        put("use_highways", if (avoidRoads) 0.05 else 0.35)
+                        put("use_tolls", if (avoidRoads) 0.05 else 0.25)
+                        put("use_trails", if (avoidRoads) 0.45 else 0.15)
                     }
                 )
                 "auto" -> put(
                     "auto",
                     JSONObject().apply {
-                        put("use_highways", if (avoidRoads) 0.1 else 0.9)
-                        put("use_tolls", if (avoidRoads) 0.15 else 0.5)
+                        put("use_highways", if (avoidRoads) 0.55 else 0.95)
+                        put("use_tolls", if (avoidRoads) 0.35 else 0.75)
                     }
                 )
             }
         }
+        return costing to costingOptions
+    }
+
+    internal fun resolveOsrmEndpoint(profile: ActivityProfile): Pair<String, String> = when (profile) {
+        ActivityProfile.BIKE -> "https://routing.openstreetmap.de/routed-bike/route/v1" to "bike"
+        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> "https://routing.openstreetmap.de/routed-foot/route/v1" to "foot"
+        ActivityProfile.MOTO, ActivityProfile.DRIVE -> "https://routing.openstreetmap.de/routed-car/route/v1" to "driving"
+    }
+
+    private fun fetchValhalla(
+        waypoints: List<NavRoutePoint>,
+        destLabel: String,
+        profile: ActivityProfile,
+        avoidRoads: Boolean,
+        avoidPoints: List<NavRoutePoint>,
+        startHeadingDeg: Float? = null
+    ): NavRoute {
+        val (costing, costingOptions) = buildValhallaCosting(profile, avoidRoads)
 
         val locArray = JSONArray()
         for (i in waypoints.indices) {
@@ -432,15 +462,11 @@ class OsmRoutingClient {
         avoidRoads: Boolean,
         startHeadingDeg: Float? = null
     ): NavRoute {
-        val osrmProfile = when (profile) {
-            ActivityProfile.BIKE -> "cycling"
-            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> "foot"
-            ActivityProfile.MOTO, ActivityProfile.DRIVE -> "driving"
-        }
+        val (baseUrl, osrmProfile) = resolveOsrmEndpoint(profile)
         val coords = waypoints.joinToString(";") {
             String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat)
         }
-        val urlBuilder = "https://router.project-osrm.org/route/v1/$osrmProfile/$coords".toHttpUrl().newBuilder()
+        val urlBuilder = "$baseUrl/$osrmProfile/$coords".toHttpUrl().newBuilder()
             .addQueryParameter("overview", "full")
             .addQueryParameter("geometries", "polyline6")
             .addQueryParameter("steps", "true")
@@ -515,7 +541,7 @@ class OsmRoutingClient {
                 steps = steps,
                 totalDistanceM = r.optDouble("distance", 0.0),
                 totalDurationSec = r.optDouble("duration", 0.0),
-                provider = "OSRM"
+                provider = "OSRM-$osrmProfile"
             )
         }
     }

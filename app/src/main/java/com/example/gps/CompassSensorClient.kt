@@ -34,6 +34,8 @@ class CompassSensorClient(context: Context) : SensorEventListener {
     private var hasAccel = false
     private var hasMag = false
     private var isRunning = false
+    private var lastEmitMs = 0L
+    private var smoothedAzimuth = 0f
 
     private val _azimuthDeg = MutableStateFlow(0f)
     val azimuthDeg: StateFlow<Float> = _azimuthDeg.asStateFlow()
@@ -44,6 +46,7 @@ class CompassSensorClient(context: Context) : SensorEventListener {
     fun start() {
         if (isRunning || sensorManager == null) return
         isRunning = true
+        lastEmitMs = 0L
         if (rotationSensor != null) {
             sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI)
         } else {
@@ -81,8 +84,14 @@ class CompassSensorClient(context: Context) : SensorEventListener {
             }
         }
         computedAzimuth?.let { raw ->
-            val smooth = GeoUtils.lerpAngleDegrees(_azimuthDeg.value, raw, 0.18f)
-            _azimuthDeg.value = smooth
+            smoothedAzimuth = GeoUtils.lerpAngleDegrees(smoothedAzimuth, raw, 0.18f)
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastEmitMs < 80L) return
+            val diff = kotlin.math.abs(((smoothedAzimuth - _azimuthDeg.value + 540f) % 360f) - 180f)
+            if (diff >= 0.8f || lastEmitMs == 0L) {
+                lastEmitMs = nowMs
+                _azimuthDeg.value = smoothedAzimuth
+            }
         }
     }
 
