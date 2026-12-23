@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.R
+import com.example.audio.CustomAudioProcessor
 import com.example.audio.SoundtrackSynthesizer
 import com.example.data.GeoUtils
 import com.example.data.L10n
@@ -76,7 +77,11 @@ object ReliveVideoExporter {
             val width = config.exportWidth
             val height = config.exportHeight
             val baseZoom = ReliveFrameRenderer.chooseBestZoom(bbox, config.format.width, config.format.height)
-            val tileZoom = (baseZoom + config.mapZoomOffset.toInt()).coerceIn(8, 16)
+            val clampedZoomOff = config.mapZoomOffset.coerceIn(
+                com.example.data.VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+                com.example.data.VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+            )
+            val tileZoom = (baseZoom + clampedZoomOff.toInt()).coerceIn(8, 16)
             val allowNet = tileMode == TileMode.AUTO
 
             // Step 1: Pre-load bounding box tiles before encoding starts
@@ -110,14 +115,30 @@ object ReliveVideoExporter {
             val totalFrames = durationSec * fps
             val bitrateBps = config.bitrateKbps.coerceIn(700, 6000) * 1_000
 
-            val encodedAudio = if (config.soundtrack != VideoSoundtrack.NONE) {
-                onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))
-                SoundtrackSynthesizer.encodeToAac(
-                    track = config.soundtrack,
-                    durationSeconds = durationSec.toDouble(),
-                    volume = config.soundtrackVolume
-                )
-            } else null
+            val encodedAudio = when (config.soundtrack) {
+                VideoSoundtrack.NONE -> null
+                VideoSoundtrack.CUSTOM -> {
+                    val uriStr = config.customAudioUri
+                    if (!uriStr.isNullOrBlank()) {
+                        onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))
+                        CustomAudioProcessor.encodeTrimmedCustomAudio(
+                            context = context,
+                            uri = Uri.parse(uriStr),
+                            startMs = config.customAudioStartMs,
+                            durationSeconds = durationSec.toDouble(),
+                            volume = config.soundtrackVolume
+                        )
+                    } else null
+                }
+                else -> {
+                    onProgress(ExportProgress(true, context.getString(R.string.export_audio_synth), 0.30f))
+                    SoundtrackSynthesizer.encodeToAac(
+                        track = config.soundtrack,
+                        durationSeconds = durationSec.toDouble(),
+                        volume = config.soundtrackVolume
+                    )
+                }
+            }
 
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)

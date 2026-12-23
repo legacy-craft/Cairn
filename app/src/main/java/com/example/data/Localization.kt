@@ -101,6 +101,7 @@ object L10n {
         VideoSoundtrack.CAIRN_DRUMS -> R.string.sound_cairn_drums
         VideoSoundtrack.ALPINE_PULSE -> R.string.sound_alpine_pulse
         VideoSoundtrack.RIDGE_HORIZON -> R.string.sound_ridge_horizon
+        VideoSoundtrack.CUSTOM -> R.string.sound_custom
     }
 
     @StringRes
@@ -109,6 +110,7 @@ object L10n {
         VideoSoundtrack.CAIRN_DRUMS -> R.string.sound_cairn_drums_desc
         VideoSoundtrack.ALPINE_PULSE -> R.string.sound_alpine_pulse_desc
         VideoSoundtrack.RIDGE_HORIZON -> R.string.sound_ridge_horizon_desc
+        VideoSoundtrack.CUSTOM -> R.string.sound_custom_desc
     }
 
     fun matchSourceLabel(context: Context, rawSource: String): String = when (rawSource) {

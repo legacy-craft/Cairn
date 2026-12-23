@@ -122,7 +122,8 @@ enum class VideoSoundtrack {
     NONE,
     CAIRN_DRUMS,
     ALPINE_PULSE,
-    RIDGE_HORIZON
+    RIDGE_HORIZON,
+    CUSTOM
 }
 
 data class BoundingBox(
@@ -178,20 +179,36 @@ data class VideoExportConfig(
     val overlayOpacityStart: Float = 0.45f,
     val overlayOpacityEnd: Float = 0.85f,
     val staticOverlayOpacity: Float = 0.55f,
-    val routeColorMode: RouteColorMode = RouteColorMode.ELEVATION,
+    val routeColorMode: RouteColorMode = RouteColorMode.SOLID,
     val pauseAtPhotos: Boolean = true,
     val pauseAtPeak: Boolean = true,
     val showSummaryCard: Boolean = true,
     val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
     val soundtrackVolume: Float = 0.65f,
-    val mapZoomOffset: Float = 0f
+    val mapZoomOffset: Float = 0f,
+    val customAudioUri: String? = null,
+    val customAudioName: String? = null,
+    val customAudioDurationMs: Long = 0L,
+    val customAudioStartMs: Long = 0L
 ) {
+    companion object {
+        const val MIN_MAP_ZOOM_OFFSET = 0.0f
+        const val MAX_MAP_ZOOM_OFFSET = 3.5f
+    }
+
     val exportWidth: Int get() = resolution.widthFor(format)
     val exportHeight: Int get() = resolution.heightFor(format)
+    val hasActiveAudio: Boolean
+        get() = soundtrack != VideoSoundtrack.NONE &&
+            (soundtrack != VideoSoundtrack.CUSTOM || !customAudioUri.isNullOrBlank())
     val estimatedSizeMb: Double
         get() {
             val videoMb = (bitrateKbps.toDouble() / 8.0) * durationSeconds / 1000.0
-            val audioMb = if (soundtrack != VideoSoundtrack.NONE) (96.0 / 8.0) * durationSeconds / 1000.0 else 0.0
+            val audioMb = when (soundtrack) {
+                VideoSoundtrack.NONE -> 0.0
+                VideoSoundtrack.CUSTOM -> if (!customAudioUri.isNullOrBlank()) (128.0 / 8.0) * durationSeconds / 1000.0 else 0.0
+                else -> (96.0 / 8.0) * durationSeconds / 1000.0
+            }
             return videoMb + audioMb
         }
 }

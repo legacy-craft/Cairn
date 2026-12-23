@@ -48,7 +48,7 @@ object SoundtrackSynthesizer {
         totalDurationSamples: Long = 0L
     ): ShortArray {
         val out = ShortArray(sampleCount)
-        if (track == VideoSoundtrack.NONE || volume <= 0.001f) return out
+            if (track == VideoSoundtrack.NONE || track == VideoSoundtrack.CUSTOM || volume <= 0.001f) return out
 
         val gain = volume.coerceIn(0f, 1.2f).toDouble()
         for (i in 0 until sampleCount) {
@@ -56,7 +56,7 @@ object SoundtrackSynthesizer {
             val tSec = globalIdx.toDouble() / SAMPLE_RATE.toDouble()
 
             var sample = when (track) {
-                VideoSoundtrack.NONE -> 0.0
+                VideoSoundtrack.NONE, VideoSoundtrack.CUSTOM -> 0.0
                 VideoSoundtrack.CAIRN_DRUMS -> synthOrganicBeats(tSec)
                 VideoSoundtrack.ALPINE_PULSE -> synthAcousticArpeggio(tSec)
                 VideoSoundtrack.RIDGE_HORIZON -> synthAmbientMarimba(tSec)
@@ -82,149 +82,195 @@ object SoundtrackSynthesizer {
     }
 
     /**
-     * 1. Cairn Organic Beats: Deep acoustic kick, warm frame tom, wooden rim click,
-     * and subtle filtered organic shaker with a warm sub-bass drone.
+     * 1. Cairn Organic Beats: Warm taiko & frame-drum groove with soft wooden rim clicks,
+     * brushed shaker, and a breathing chordal bass progression (~104 BPM).
      */
     private fun synthOrganicBeats(t: Double): Double {
-        val stepDur = 60.0 / 106.0 / 4.0 // 106 BPM 16th notes (~0.1415s)
-        val totalSteps = (t / stepDur).toLong()
-        val step = (totalSteps % 16).toInt()
-        val localT = t - totalSteps * stepDur
-        val bar = ((totalSteps / 16) % 4).toInt()
+        val beatDur = 60.0 / 104.0
+        val stepDur = beatDur / 4.0 // 16th notes (~0.1442s)
+        val barDur = beatDur * 4.0
+        val curStep = (t / stepDur).toLong()
+        val barIdx = (t / barDur).toLong()
+        val bar = (barIdx % 4).toInt()
+        val barT = t - barIdx * barDur
 
         var mix = 0.0
 
-        // Warm acoustic kick (steps 0, 6, 8, 14)
-        val kickSteps = intArrayOf(0, 6, 8, 14)
-        val kickGhost = (bar % 2 == 1 && step == 3)
-        if (step in kickSteps || kickGhost) {
-            val amp = if (kickGhost) 0.52 else if (step == 0 || step == 8) 1.0 else 0.76
-            val env = smoothAttack(localT, 0.003) * exp(-localT * 11.0)
-            val phase = TWO_PI * (45.0 * localT + (75.0 / 26.0) * (1.0 - exp(-localT * 26.0)))
-            mix += amp * env * (0.88 * sin(phase) + 0.12 * sin(phase * 2.0)) * 0.62
+        // Evaluate overlapping percussion tails across the last 4 steps so drums ring naturally without clicks
+        val lookback = minOf(curStep, 3L).toInt()
+        for (k in 0..lookback) {
+            val sIdx = curStep - k
+            val lt = t - sIdx * stepDur
+            val step = (sIdx % 16).toInt()
+            val sBar = ((sIdx / 16) % 4).toInt()
+
+            // Deep warm taiko kick (beats 1, 2&, 3, 4&)
+            val kickGhost = (sBar % 2 == 1 && step == 3)
+            if (step == 0 || step == 6 || step == 8 || step == 14 || kickGhost) {
+                val amp = if (kickGhost) 0.42 else if (step == 0 || step == 8) 0.88 else 0.62
+                val env = smoothAttack(lt, 0.006) * exp(-lt * 8.2)
+                val phase = TWO_PI * (48.0 * lt + (56.0 / 22.0) * (1.0 - exp(-lt * 22.0)))
+                mix += amp * env * (0.90 * sin(phase) + 0.10 * sin(phase * 2.0) * exp(-lt * 16.0)) * 0.48
+            }
+
+            // Resonant tuned frame tom groove (melodic warm pitch shift per bar)
+            if (step == 4 || step == 10 || step == 12 || (sBar == 3 && step == 15)) {
+                val amp = if (step == 4) 0.56 else 0.38
+                val env = smoothAttack(lt, 0.005) * exp(-lt * 11.5)
+                val baseFreq = when {
+                    step == 10 -> 116.54 // Bb2 warm lift
+                    sBar == 1 -> 98.00
+                    sBar == 2 -> 110.00
+                    else -> 92.50
+                }
+                val phase = TWO_PI * (baseFreq * lt + (36.0 / 18.0) * (1.0 - exp(-lt * 18.0)))
+                mix += amp * env * sin(phase) * 0.34
+            }
+
+            // Mellow wooden clave / rim knock (soft, low-mid warmth)
+            if (step == 2 || step == 7 || (sBar % 2 == 0 && step == 11)) {
+                val env = smoothAttack(lt, 0.002) * exp(-lt * 34.0)
+                val wood = 0.78 * sin(TWO_PI * 410.0 * lt) + 0.22 * sin(TWO_PI * 615.0 * lt) * exp(-lt * 24.0)
+                mix += env * wood * 0.13
+            }
+
+            // Soft brushed organic shaker on off-beats
+            if (step % 2 == 1 && lt < 0.10) {
+                val env = smoothAttack(lt, 0.010) * exp(-lt * 38.0)
+                val accent = if (step % 4 == 3) 0.085 else 0.055
+                mix += env * filteredNoise(t, 1950.0) * accent
+            }
         }
 
-        // Wooden frame tom accents (steps 4, 10, 12)
-        if (step == 4 || step == 10 || step == 12 || (bar == 3 && step == 15)) {
-            val amp = if (step == 4) 0.68 else 0.48
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 16.0)
-            val baseFreq = if (step == 10) 112.0 else 92.0
-            val phase = TWO_PI * (baseFreq * localT + (50.0 / 20.0) * (1.0 - exp(-localT * 20.0)))
-            mix += amp * env * sin(phase) * 0.45
-        }
-
-        // Natural bamboo / woodblock rim click (steps 2, 7, 11)
-        if (step == 2 || step == 7 || (bar % 2 == 0 && step == 11)) {
-            val env = smoothAttack(localT, 0.0006) * exp(-localT * 45.0)
-            val tone = 0.7 * sin(TWO_PI * 680.0 * localT) + 0.3 * sin(TWO_PI * 1020.0 * localT)
-            mix += env * tone * 0.22
-        }
-
-        // Soft filtered organic shaker on off-beats
-        if (step % 2 == 1) {
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 48.0)
-            val accent = if (step % 4 == 2) 0.16 else 0.09
-            mix += env * filteredNoise(t, 2800.0) * accent
-        }
-
-        // Warm sub-bass drone (C2 = 65.41Hz)
-        val drone = sin(TWO_PI * 65.41 * t) * 0.12
-        mix += drone
+        // Warm breathing chordal bass + fifth pad (Am - F - C - G cinematic pulse, never a flat hum)
+        val bassRoots = doubleArrayOf(110.00, 87.31, 130.81, 98.00)
+        val rootF = bassRoots[bar]
+        val padEnv = smoothAttack(barT, 0.12) * exp(-barT * 0.58)
+        val pulse = 0.80 + 0.20 * sin(TWO_PI * (barT / (beatDur * 2.0)))
+        val warmBass = (0.78 * sin(TWO_PI * rootF * barT) +
+            0.16 * sin(TWO_PI * rootF * 1.5 * barT) +
+            0.06 * sin(TWO_PI * rootF * 2.0 * barT))
+        mix += padEnv * pulse * warmBass * 0.19
 
         return mix
     }
 
     /**
-     * 2. Acoustic Arpeggio: Warm acoustic guitar / plucked strings in A minor (~112 BPM).
+     * 2. Alpine Pulse: Warm acoustic-style sustained chords & gentle strummed guitar overtone motif (~104 BPM).
      */
     private fun synthAcousticArpeggio(t: Double): Double {
-        val stepDur = 60.0 / 112.0 / 4.0
-        val totalSteps = (t / stepDur).toLong()
-        val step = (totalSteps % 16).toInt()
-        val bar = ((totalSteps / 16) % 4).toInt()
-        val localT = t - totalSteps * stepDur
+        val barDur = (60.0 / 104.0) * 4.0 // 4 beats per bar (~2.31s)
+        val beatDur = 60.0 / 104.0
+        val barIdx = (t / barDur).toLong()
+        val bar = (barIdx % 4).toInt()
+        val barT = t - barIdx * barDur
+        val beatIdx = (barT / beatDur).toInt().coerceIn(0, 3)
+        val beatT = barT - beatIdx * beatDur
 
         var mix = 0.0
 
-        // Soft muted kick on quarter notes
-        if (step % 4 == 0) {
-            val env = smoothAttack(localT, 0.0025) * exp(-localT * 13.0)
-            val phase = TWO_PI * (50.0 * localT + (60.0 / 25.0) * (1.0 - exp(-localT * 25.0)))
-            mix += env * sin(phase) * 0.48
+        // Soft warm acoustic kick on beats 1 and 3 (muted, deep)
+        if (beatIdx == 0 || beatIdx == 2) {
+            val env = smoothAttack(beatT, 0.008) * exp(-beatT * 9.5)
+            val phase = TWO_PI * (52.0 * beatT + (38.0 / 18.0) * (1.0 - exp(-beatT * 18.0)))
+            mix += env * sin(phase) * 0.28
         }
 
-        // Gentle organic shaker
-        if (step % 4 == 2) {
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 44.0)
-            mix += env * filteredNoise(t, 3400.0) * 0.12
+        // Gentle brushed shaker on offbeats
+        val halfBeatT = (barT % (beatDur * 0.5))
+        if (halfBeatT < 0.09) {
+            val env = smoothAttack(halfBeatT, 0.012) * exp(-halfBeatT * 32.0)
+            mix += env * filteredNoise(t, 1800.0) * 0.06
         }
 
-        // Warm chord pad (Am - F - C - G)
-        val rootFreqs = doubleArrayOf(110.0, 87.31, 130.81, 98.0)
-        val rootF = rootFreqs[bar]
-        val padEnv = smoothAttack(localT, 0.05) * exp(-localT * 0.6)
-        mix += padEnv * (0.75 * sin(TWO_PI * rootF * t) + 0.25 * sin(TWO_PI * rootF * 1.5 * t)) * 0.18
+        // Warm sustained acoustic triad pad (C - G - Am - F major uplifting progression)
+        val chord = when (bar) {
+            0 -> doubleArrayOf(130.81, 196.00, 261.63, 329.63) // C
+            1 -> doubleArrayOf(98.00, 146.83, 196.00, 246.94)  // G
+            2 -> doubleArrayOf(110.00, 164.81, 220.00, 261.63) // Am
+            else -> doubleArrayOf(87.31, 130.81, 174.61, 220.00) // F
+        }
 
-    // Plucked string arpeggio notes (warm triangle-like harmonic mix)
-        if (step % 2 == 0) {
-            val arp = when (bar) {
-                0 -> doubleArrayOf(440.0, 523.25, 659.25, 523.25, 880.0, 659.25, 523.25, 587.33)
-                1 -> doubleArrayOf(349.23, 440.0, 523.25, 440.0, 698.46, 523.25, 440.0, 523.25)
-                2 -> doubleArrayOf(523.25, 659.25, 783.99, 659.25, 1046.5, 783.99, 659.25, 523.25)
-                else -> doubleArrayOf(392.0, 493.88, 587.33, 493.88, 783.99, 587.33, 493.88, 587.33)
+        // Strumming offsets create a natural guitar/ukulele roll across the bar
+        val strumEnv = smoothAttack(barT, 0.08) * exp(-barT * 0.72)
+        for (i in chord.indices) {
+            val delay = i * 0.042
+            val lt = barT - delay
+            if (lt >= 0.0) {
+                val f = chord[i]
+                val nEnv = smoothAttack(lt, 0.018) * exp(-lt * 1.45)
+                val tone = 0.78 * sin(TWO_PI * f * lt) +
+                    0.16 * sin(TWO_PI * f * 2.0 * lt) * exp(-lt * 5.0) +
+                    0.06 * sin(TWO_PI * f * 3.0 * lt) * exp(-lt * 9.0)
+                mix += nEnv * tone * 0.115
             }
-            val f = arp[(step / 2) % 8]
-            val env = smoothAttack(localT, 0.002) * exp(-localT * 7.5)
-            val pluck = 0.82 * sin(TWO_PI * f * localT) + 0.18 * sin(TWO_PI * f * 2.0 * localT) * exp(-localT * 15.0)
-            mix += env * pluck * 0.24
         }
-
+        // Soft second half-bar re-strum for organic motion
+        val reT = barT - beatDur * 2.0
+        if (reT >= 0.0) {
+            for (i in 1 until chord.size) {
+                val lt = reT - (i - 1) * 0.038
+                if (lt >= 0.0) {
+                    val f = chord[i]
+                    val nEnv = smoothAttack(lt, 0.016) * exp(-lt * 1.8)
+                    val tone = 0.84 * sin(TWO_PI * f * lt) + 0.16 * sin(TWO_PI * f * 2.0 * lt) * exp(-lt * 6.0)
+                    mix += nEnv * tone * 0.075
+                }
+            }
+        }
+        mix += strumEnv * sin(TWO_PI * chord[0] * barT) * 0.10
         return mix
     }
 
     /**
-     * 3. Ambient Marimba: Warm wooden marimbas, soft hand percussion and airy chords (~86 BPM).
+     * 3. Ambient Marimba: Warm wooden marimbas with overlapping resonant tails, soft hand drum,
+     * and airy sustained horizon chords (~86 BPM).
      */
     private fun synthAmbientMarimba(t: Double): Double {
-        val stepDur = 60.0 / 86.0 / 4.0
+        val barDur = (60.0 / 86.0) * 4.0
+        val stepDur = 60.0 / 86.0 / 2.0 // relaxed 8th notes (no frantic ringtone chatter)
         val totalSteps = (t / stepDur).toLong()
-        val step = (totalSteps % 16).toInt()
-        val bar = ((totalSteps / 16) % 4).toInt()
-        val localT = t - totalSteps * stepDur
+        val barIdx = (t / barDur).toLong()
+        val bar = (barIdx % 4).toInt()
+        val barT = t - barIdx * barDur
 
         var mix = 0.0
 
-        // Soft hand drum
-        if (step == 0 || step == 6 || step == 8) {
-            val amp = if (step == 0) 0.50 else 0.35
-            val env = smoothAttack(localT, 0.004) * exp(-localT * 12.0)
-            val phase = TWO_PI * (74.0 * localT + (42.0 / 22.0) * (1.0 - exp(-localT * 22.0)))
-            mix += amp * env * sin(phase) * 0.45
-        }
+        // Overlapping marimba and soft hand-drum tails across recent 4 steps (eliminates abrupt note cutoffs)
+        val lookback = minOf(totalSteps, 3L).toInt()
+        for (k in 0..lookback) {
+            val sIdx = totalSteps - k
+            val lt = t - sIdx * stepDur
+            val step = (sIdx % 8).toInt()
+            val sBar = ((sIdx / 8) % 4).toInt()
 
-        // Soft brush
-        if (step == 4 || step == 12) {
-            val env = smoothAttack(localT, 0.003) * exp(-localT * 34.0)
-            mix += env * filteredNoise(t, 2200.0) * 0.08
-        }
-
-        // Warm wooden marimba melody
-        if (step % 2 == 0) {
-            val motif = when (bar) {
-                0 -> doubleArrayOf(523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 659.25)
-                1 -> doubleArrayOf(392.00, 493.88, 587.33, 783.99, 587.33, 493.88, 523.25, 587.33)
-                2 -> doubleArrayOf(440.00, 523.25, 659.25, 783.99, 659.25, 523.25, 587.33, 659.25)
-                else -> doubleArrayOf(349.23, 440.00, 523.25, 659.25, 523.25, 440.00, 493.88, 523.25)
+            if (step == 0 || step == 4) {
+                val amp = if (step == 0) 0.34 else 0.24
+                val env = smoothAttack(lt, 0.009) * exp(-lt * 8.5)
+                val phase = TWO_PI * (68.0 * lt + (32.0 / 18.0) * (1.0 - exp(-lt * 18.0)))
+                mix += amp * env * sin(phase) * 0.34
             }
-            val f = motif[(step / 2) % 8]
-            val env = smoothAttack(localT, 0.003) * exp(-localT * 5.8)
-            val woody = 0.88 * sin(TWO_PI * f * localT) + 0.12 * sin(TWO_PI * f * 3.0 * localT) * exp(-localT * 22.0)
-            mix += env * woody * 0.28
+
+            if (step == 0 || step == 2 || step == 3 || step == 5 || step == 6) {
+                val motif = when (sBar) {
+                    0 -> doubleArrayOf(392.00, 493.88, 523.25, 659.25, 523.25, 493.88, 392.00, 440.00)
+                    1 -> doubleArrayOf(329.63, 392.00, 440.00, 587.33, 440.00, 392.00, 329.63, 392.00)
+                    2 -> doubleArrayOf(349.23, 440.00, 523.25, 659.25, 523.25, 440.00, 349.23, 440.00)
+                    else -> doubleArrayOf(293.66, 392.00, 493.88, 587.33, 493.88, 392.00, 329.63, 392.00)
+                }
+                val vel = if (step == 0 || step == 3) 1.0 else 0.78
+                val f = motif[step]
+                val env = smoothAttack(lt, 0.014) * exp(-lt * 3.1)
+                val woody = 0.90 * sin(TWO_PI * f * lt) + 0.10 * sin(TWO_PI * f * 2.0 * lt) * exp(-lt * 12.0)
+                mix += env * woody * 0.145 * vel
+            }
         }
 
-        // Airy pad
+        // Airy warm pad with clean bar-relative phase
         val roots = doubleArrayOf(130.81, 98.0, 110.0, 87.31)
-        mix += sin(TWO_PI * roots[bar] * t) * 0.10
+        val padEnv = smoothAttack(barT, 0.16) * exp(-barT * 0.50)
+        val r = roots[bar]
+        mix += padEnv * (0.70 * sin(TWO_PI * r * barT) + 0.22 * sin(TWO_PI * r * 1.5 * barT) + 0.08 * sin(TWO_PI * r * 2.0 * barT)) * 0.15
 
         return mix
     }
@@ -261,7 +307,7 @@ object SoundtrackSynthesizer {
         durationSeconds: Double,
         volume: Float
     ): EncodedAudioTrack? {
-        if (track == VideoSoundtrack.NONE || durationSeconds <= 0.5) return null
+        if (track == VideoSoundtrack.NONE || track == VideoSoundtrack.CUSTOM || durationSeconds <= 0.5) return null
         val totalSamples = (durationSeconds * SAMPLE_RATE).toLong()
 
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
@@ -359,7 +405,7 @@ class LiveSoundtrackPlayer {
 
     fun start(scope: CoroutineScope, track: VideoSoundtrack, volume: Float) {
         stop()
-        if (track == VideoSoundtrack.NONE || volume <= 0.001f) return
+        if (track == VideoSoundtrack.NONE || track == VideoSoundtrack.CUSTOM || volume <= 0.001f) return
 
         playerJob = scope.launch(Dispatchers.IO) {
             val sampleRate = SoundtrackSynthesizer.SAMPLE_RATE

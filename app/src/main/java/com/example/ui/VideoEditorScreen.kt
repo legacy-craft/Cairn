@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.audio.CustomAudioPreviewPlayer
+import com.example.audio.CustomAudioProcessor
 import com.example.audio.LiveSoundtrackPlayer
 import com.example.data.CameraOrientationMode
 import com.example.data.GeoUtils
@@ -88,10 +91,15 @@ import com.example.data.PhotoAddMode
 import com.example.data.PhotoPlacementFilter
 import com.example.data.RouteColorMode
 import com.example.data.VideoAspectFormat
+import com.example.data.VideoExportConfig
 import com.example.data.VideoResolution
 import com.example.data.VideoSoundtrack
 import com.example.video.ReliveFrameRenderer
+import android.content.Intent
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -120,6 +128,7 @@ fun VideoEditorScreen(
     val tileRevision by viewModel.tileEngine.tileRevision.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val videoLabels = remember(context) { L10n.videoLabels(context) }
 
     // Zero-permission Android Photo Picker (Play Policy compliant!)
@@ -129,27 +138,89 @@ fun VideoEditorScreen(
         if (uris.isNotEmpty()) viewModel.addPhotosFromPicker(uris)
     }
 
+    var customAudioError by remember { mutableStateOf<String?>(null) }
+
+    // Zero-permission system file picker for imported audio tracks (MP3, M4A, WAV, OGG, FLAC)
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
+            scope.launch {
+                val meta = withContext(Dispatchers.IO) { CustomAudioProcessor.inspectAudio(context, uri) }
+                if (meta != null && meta.durationMs > 500L) {
+                    customAudioError = null
+                    viewModel.updateVideoConfig {
+                        it.copy(
+                            soundtrack = VideoSoundtrack.CUSTOM,
+                            customAudioUri = uri.toString(),
+                            customAudioName = meta.displayName,
+                            customAudioDurationMs = meta.durationMs,
+                            customAudioStartMs = 0L
+                        )
+                    }
+                } else {
+                    customAudioError = context.getString(R.string.video_audio_import_error)
+                }
+            }
+        }
+    }
+
     var isPlaying by remember { mutableStateOf(true) }
     var playheadT by remember { mutableFloatStateOf(0.28f) }
     val soundtrackPlayer = remember { LiveSoundtrackPlayer() }
+    val customAudioPlayer = remember { CustomAudioPreviewPlayer() }
 
     DisposableEffect(Unit) {
-        onDispose { soundtrackPlayer.stop() }
+        onDispose {
+            soundtrackPlayer.stop()
+            customAudioPlayer.stop()
+        }
     }
 
     LaunchedEffect(config.soundtrackVolume) {
         soundtrackPlayer.updateVolume(config.soundtrackVolume)
+        customAudioPlayer.updateVolume(config.soundtrackVolume)
     }
 
     LaunchedEffect(track?.id) {
         if (track != null) viewModel.preloadPreviewTiles()
     }
 
-    LaunchedEffect(isPlaying, config.soundtrack, track?.id, exportProgress.isExporting) {
-        if (isPlaying && track != null && !exportProgress.isExporting && config.soundtrack != VideoSoundtrack.NONE) {
+    LaunchedEffect(
+        isPlaying,
+        config.soundtrack,
+        config.customAudioUri,
+        config.customAudioStartMs,
+        config.durationSeconds,
+        track?.id,
+        exportProgress.isExporting
+    ) {
+        val shouldPlay = isPlaying && track != null && !exportProgress.isExporting
+        val audioUriStr = config.customAudioUri
+        if (shouldPlay && config.soundtrack == VideoSoundtrack.CUSTOM && !audioUriStr.isNullOrBlank()) {
+            soundtrackPlayer.stop()
+            kotlinx.coroutines.delay(180L)
+            customAudioPlayer.start(
+                scope = this,
+                context = context,
+                uriString = audioUriStr,
+                startMs = config.customAudioStartMs,
+                clipDurationMs = config.durationSeconds * 1000L,
+                volume = config.soundtrackVolume
+            )
+        } else if (shouldPlay && config.soundtrack != VideoSoundtrack.NONE && config.soundtrack != VideoSoundtrack.CUSTOM) {
+            customAudioPlayer.stop()
             soundtrackPlayer.start(this, config.soundtrack, config.soundtrackVolume)
         } else {
             soundtrackPlayer.stop()
+            customAudioPlayer.stop()
         }
     }
 
@@ -181,7 +252,8 @@ fun VideoEditorScreen(
     val bbox = remember(trimmedPoints) { GeoUtils.computeBoundingBox(trimmedPoints) }
     val tileZoom = remember(bbox, config.format, config.mapZoomOffset) {
         val base = bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
-        (base + config.mapZoomOffset.toInt()).coerceIn(8, 16)
+        val clampedOff = config.mapZoomOffset.coerceIn(VideoExportConfig.MIN_MAP_ZOOM_OFFSET, VideoExportConfig.MAX_MAP_ZOOM_OFFSET)
+        (base + clampedOff.toInt()).coerceIn(8, 16)
     }
 
     LazyColumn(
@@ -546,7 +618,10 @@ fun VideoEditorScreen(
                         Spacer(Modifier.weight(1f))
                         IconButton(
                             onClick = {
-                                val next = (config.mapZoomOffset - 0.5f).coerceIn(-2f, 3f)
+                                val next = (config.mapZoomOffset - 0.5f).coerceIn(
+                                    VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+                                    VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+                                )
                                 viewModel.updateVideoConfig { it.copy(mapZoomOffset = next) }
                                 viewModel.preloadPreviewTiles()
                             },
@@ -556,7 +631,7 @@ fun VideoEditorScreen(
                         }
                         IconButton(
                             onClick = {
-                                viewModel.updateVideoConfig { it.copy(mapZoomOffset = 0f) }
+                                viewModel.updateVideoConfig { it.copy(mapZoomOffset = VideoExportConfig.MIN_MAP_ZOOM_OFFSET) }
                                 viewModel.preloadPreviewTiles()
                             },
                             modifier = Modifier.testTag("video_zoom_reset_button")
@@ -565,7 +640,10 @@ fun VideoEditorScreen(
                         }
                         IconButton(
                             onClick = {
-                                val next = (config.mapZoomOffset + 0.5f).coerceIn(-2f, 3f)
+                                val next = (config.mapZoomOffset + 0.5f).coerceIn(
+                                    VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+                                    VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+                                )
                                 viewModel.updateVideoConfig { it.copy(mapZoomOffset = next) }
                                 viewModel.preloadPreviewTiles()
                             },
@@ -575,10 +653,13 @@ fun VideoEditorScreen(
                         }
                     }
                     Slider(
-                        value = config.mapZoomOffset,
+                        value = config.mapZoomOffset.coerceIn(
+                            VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+                            VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+                        ),
                         onValueChange = { zOff -> viewModel.updateVideoConfig { it.copy(mapZoomOffset = zOff) } },
                         onValueChangeFinished = { viewModel.preloadPreviewTiles() },
-                        valueRange = -2.0f..3.0f,
+                        valueRange = VideoExportConfig.MIN_MAP_ZOOM_OFFSET..VideoExportConfig.MAX_MAP_ZOOM_OFFSET,
                         modifier = Modifier.testTag("video_zoom_slider")
                     )
                 }
@@ -968,7 +1049,116 @@ fun VideoEditorScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (config.soundtrack != VideoSoundtrack.NONE) {
+                    if (config.soundtrack == VideoSoundtrack.CUSTOM) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { audioPicker.launch(arrayOf("audio/*")) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("video_pick_audio_button")
+                            ) {
+                                Icon(CairnIcons.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (config.customAudioUri.isNullOrBlank()) R.string.video_audio_pick
+                                        else R.string.video_audio_change
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!config.customAudioUri.isNullOrBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        customAudioError = null
+                                        viewModel.updateVideoConfig {
+                                            it.copy(
+                                                soundtrack = VideoSoundtrack.CAIRN_DRUMS,
+                                                customAudioUri = null,
+                                                customAudioName = null,
+                                                customAudioDurationMs = 0L,
+                                                customAudioStartMs = 0L
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("video_clear_audio_button")
+                                ) {
+                                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.video_audio_remove))
+                                }
+                            }
+                        }
+                        if (customAudioError != null) {
+                            Text(
+                                text = customAudioError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (!config.customAudioUri.isNullOrBlank()) {
+                            val totalMs = config.customAudioDurationMs.coerceAtLeast(0L)
+                            val videoMs = config.durationSeconds * 1000L
+                            val maxStartMs = (totalMs - videoMs).coerceAtLeast(0L)
+                            val clampedStartMs = config.customAudioStartMs.coerceIn(0L, maxStartMs)
+                            val clipEndMs = (clampedStartMs + videoMs).coerceAtMost(totalMs)
+                            LaunchedEffect(maxStartMs, config.customAudioStartMs) {
+                                if (config.customAudioStartMs > maxStartMs) {
+                                    viewModel.updateVideoConfig { it.copy(customAudioStartMs = maxStartMs) }
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = config.customAudioName ?: stringResource(R.string.sound_custom),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.video_audio_clip_range,
+                                            CustomAudioProcessor.formatTimeMs(clampedStartMs),
+                                            CustomAudioProcessor.formatTimeMs(clipEndMs),
+                                            CustomAudioProcessor.formatTimeMs(totalMs)
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                    if (maxStartMs > 0L) {
+                                        Slider(
+                                            value = clampedStartMs.toFloat(),
+                                            onValueChange = { startF ->
+                                                viewModel.updateVideoConfig {
+                                                    it.copy(customAudioStartMs = startF.toLong().coerceIn(0L, maxStartMs))
+                                                }
+                                            },
+                                            valueRange = 0f..maxStartMs.toFloat(),
+                                            modifier = Modifier.testTag("video_audio_trim_slider")
+                                        )
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.video_audio_shorter_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (config.hasActiveAudio) {
                         Text(
                             text = stringResource(R.string.video_soundtrack_volume, (config.soundtrackVolume * 100).roundToInt()),
                             style = MaterialTheme.typography.bodySmall

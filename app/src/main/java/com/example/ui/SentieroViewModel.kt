@@ -1393,7 +1393,11 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val bbox = GeoUtils.computeBoundingBox(pts) ?: return
         val allowNet = prefs.value.tileMode == TileMode.AUTO
         val baseZ = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
-        val z = (baseZ + _videoConfig.value.mapZoomOffset.toInt()).coerceIn(8, 16)
+        val clampedZoomOff = _videoConfig.value.mapZoomOffset.coerceIn(
+            VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+            VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+        )
+        val z = (baseZ + clampedZoomOff.toInt()).coerceIn(8, 16)
         val desiredBaseId = _videoBaseSourceId.value ?: prefs.value.baseSourceId
 
         viewModelScope.launch {

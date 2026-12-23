@@ -567,6 +567,88 @@ class NavigationSimulationTest {
         }
     }
 
+    @Test
+    fun `photo stop freezes route progress completely and all soundtracks render cleanly`() {
+        val pin = com.example.data.PhotoPinItem(
+            id = "p1",
+            uriString = "content://test/p1",
+            fileName = "lake.jpg",
+            progress = 0.50f
+        )
+        val cfg = com.example.data.VideoExportConfig(pauseAtPhotos = true, showSummaryCard = false)
+        val samples = (0..1000).map { i ->
+            com.example.video.ReliveFrameRenderer.sampleTimeline(
+                rawT = i / 1000f,
+                photoPins = listOf(pin),
+                peakProgress = 0.85f,
+                config = cfg
+            )
+        }
+        val active = samples.filter { it.activePhoto?.id == "p1" }
+        assertTrue("Expected a substantial photo stop window, got ${active.size} samples", active.size >= 40)
+        assertTrue(
+            "routeProgress must stay completely frozen at photo pin (0.50f) during photo stop",
+            active.all { kotlin.math.abs(it.routeProgress - 0.50f) < 1e-5f }
+        )
+        assertTrue("Photo should reach full opacity", active.any { it.activePhotoAlpha >= 0.99f })
+
+        // Verify monotonicity across the entire timeline
+        for (i in 1 until samples.size) {
+            assertTrue(
+                "routeProgress must never move backward",
+                samples[i].routeProgress + 1e-5f >= samples[i - 1].routeProgress
+            )
+        }
+
+        // Verify all 3 audio tracks synthesize non-silent, well-bounded PCM blocks
+        for (track in listOf(
+            com.example.data.VideoSoundtrack.CAIRN_DRUMS,
+            com.example.data.VideoSoundtrack.ALPINE_PULSE,
+            com.example.data.VideoSoundtrack.RIDGE_HORIZON
+        )) {
+            val pcm = com.example.audio.SoundtrackSynthesizer.renderPcmBlock(
+                track = track,
+                startSampleIndex = 44_100L, // after fade-in
+                sampleCount = 8_192,
+                volume = 0.7f,
+                totalDurationSamples = 44_100L * 20L
+            )
+            val peak = pcm.maxOf { kotlin.math.abs(it.toInt()) }
+            assertTrue("Track $track should produce audible signal, peak=$peak", peak > 2_000)
+            assertTrue("Track $track should not hard-clip, peak=$peak", peak < 32_000)
+        }
+    }
+
+    @Test
+    fun `custom audio estimate and zoomed-in video zoom bounds are configured correctly`() {
+        assertEquals(0.0f, com.example.data.VideoExportConfig.MIN_MAP_ZOOM_OFFSET, 1e-4f)
+        assertTrue(com.example.data.VideoExportConfig.MAX_MAP_ZOOM_OFFSET >= 3.0f)
+
+        val noAudio = com.example.data.VideoExportConfig(soundtrack = com.example.data.VideoSoundtrack.NONE, durationSeconds = 28)
+        val builtIn = noAudio.copy(soundtrack = com.example.data.VideoSoundtrack.CAIRN_DRUMS)
+        val customEmpty = noAudio.copy(soundtrack = com.example.data.VideoSoundtrack.CUSTOM, customAudioUri = null)
+        val customSet = noAudio.copy(
+            soundtrack = com.example.data.VideoSoundtrack.CUSTOM,
+            customAudioUri = "content://media/song.mp3",
+            customAudioDurationMs = 180_000L,
+            customAudioStartMs = 45_000L
+        )
+
+        assertFalse(customEmpty.hasActiveAudio)
+        assertTrue(customSet.hasActiveAudio)
+        assertEquals(noAudio.estimatedSizeMb, customEmpty.estimatedSizeMb, 1e-6)
+        assertTrue(
+            "Custom 128kbps stereo audio should add < 0.6 MB over silent for 28s",
+            (customSet.estimatedSizeMb - noAudio.estimatedSizeMb) in 0.35..0.55
+        )
+        assertTrue(
+            "Custom audio should add < 0.25 MB over built-in 96kbps audio for 28s",
+            (customSet.estimatedSizeMb - builtIn.estimatedSizeMb) < 0.25
+        )
+        assertEquals("0:45", com.example.audio.CustomAudioProcessor.formatTimeMs(45_000L))
+        assertEquals("3:05", com.example.audio.CustomAudioProcessor.formatTimeMs(185_000L))
+    }
+
     private fun buildSegment(
         lat0: Double,
         lon0: Double,
