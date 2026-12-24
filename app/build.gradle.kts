@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.sentiero.trkxzp"
     minSdk = 24
     targetSdk = 37
-    versionCode = (project.findProperty("versionCodeOverride") as? String)?.toIntOrNull() ?: 6
-    versionName = (project.findProperty("versionNameOverride") as? String)?.takeIf { it.isNotBlank() } ?: "0.6"
+    versionCode = (project.findProperty("versionCodeOverride") as? String)?.toIntOrNull() ?: 7
+    versionName = (project.findProperty("versionNameOverride") as? String)?.takeIf { it.isNotBlank() } ?: "0.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

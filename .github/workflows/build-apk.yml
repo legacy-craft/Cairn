@@ -88,14 +88,36 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          TAG_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          SAFE_TAG="${TAG_NAME//[^a-zA-Z0-9._-]/_}"
-          if [[ "$TAG_NAME" == v* ]]; then
-            APP_VERSION="${TAG_NAME#v}"
+          CREATE_RELEASE="false"
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" == v* ]]; then
+            APP_VERSION="${REF_NAME#v}"
+            TAG_LABEL="$REF_NAME"
+            CREATE_RELEASE="true"
           else
-            APP_VERSION="0.1-${SAFE_TAG}"
+            GRADLE_VER=$(grep -E 'versionName[[:space:]]*=' app/build.gradle.kts | sed -nE 's/.*"([0-9]+\.[0-9]+(\.[0-9]+)?)".*/\1/p' | head -n 1 || true)
+            if [ -n "$GRADLE_VER" ]; then
+              CANDIDATE_TAG="v${GRADLE_VER}"
+              EXISTING_TAG=$(git ls-remote --tags origin "refs/tags/${CANDIDATE_TAG}" || true)
+              if [ -z "$EXISTING_TAG" ]; then
+                APP_VERSION="$GRADLE_VER"
+                TAG_LABEL="$CANDIDATE_TAG"
+                CREATE_RELEASE="true"
+                echo "New version detected: $CANDIDATE_TAG (tag does not exist yet on origin)"
+              else
+                APP_VERSION="${GRADLE_VER}-${REF_NAME}"
+                TAG_LABEL="$REF_NAME"
+                echo "Tag $CANDIDATE_TAG already exists; building branch artifact only."
+              fi
+            else
+              APP_VERSION="0.1-${REF_NAME}"
+              TAG_LABEL="$REF_NAME"
+            fi
           fi
+
+          SAFE_TAG="${TAG_LABEL//[^a-zA-Z0-9._-]/_}"
           mkdir -p dist-apk
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             export KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
@@ -120,7 +142,30 @@ jobs:
           cp "$APK_SRC" "dist-apk/cairn-${SAFE_TAG}.apk"
           echo "apk_path=dist-apk/cairn-${SAFE_TAG}.apk" >> "$GITHUB_OUTPUT"
           echo "artifact_name=cairn-${SAFE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG_LABEL}" >> "$GITHUB_OUTPUT"
+          echo "create_release=${CREATE_RELEASE}" >> "$GITHUB_OUTPUT"
           ls -lh dist-apk/
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        if: steps.build_apk.outputs.create_release == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.build_apk.outputs.release_tag }}
+        run: |
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          if [ -f "CHANGELOG.md" ]; then
+            awk -v tag="## ${RELEASE_TAG}" '
+              $0 == tag || index($0, tag " ") == 1 { flag=1; next }
+              /^## / && flag { flag=0 }
+              flag { print }
+            ' CHANGELOG.md > "$NOTES_FILE"
+          fi
+          if [ -s "$NOTES_FILE" ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+            echo "notes_path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -129,10 +174,24 @@ jobs:
           path: ${{ steps.build_apk.outputs.apk_path }}
           retention-days: 30
 
-      - name: Attach APK to GitHub Release / Pre-release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Create GitHub Release with CHANGELOG notes
+        if: steps.build_apk.outputs.create_release == 'true' && steps.notes.outputs.has_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ steps.build_apk.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          name: "Cairn ${{ steps.build_apk.outputs.release_tag }}"
+          body_path: ${{ steps.notes.outputs.notes_path }}
+          files: ${{ steps.build_apk.outputs.apk_path }}
+          make_latest: "false"
+
+      - name: Create GitHub Release with auto-generated notes
+        if: steps.build_apk.outputs.create_release == 'true' && steps.notes.outputs.has_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build_apk.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
+          name: "Cairn ${{ steps.build_apk.outputs.release_tag }}"
+          generate_release_notes: true
           files: ${{ steps.build_apk.outputs.apk_path }}
           make_latest: "false"
