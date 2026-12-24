@@ -4,8 +4,13 @@ import android.app.Application
 import com.example.data.PreferencesStore
 import com.example.data.SentieroDatabase
 import com.example.maps.LocalTileEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 class SentieroApp : Application() {
+    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var database: SentieroDatabase
         private set
     lateinit var preferencesStore: PreferencesStore

@@ -201,7 +201,7 @@ data class VideoExportConfig(
 ) {
     companion object {
         const val MIN_MAP_ZOOM_OFFSET = 0.0f
-        const val MAX_MAP_ZOOM_OFFSET = 3.5f
+        const val MAX_MAP_ZOOM_OFFSET = 4.5f
     }
 
     val exportWidth: Int get() = resolution.widthFor(format)

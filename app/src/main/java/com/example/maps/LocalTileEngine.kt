@@ -387,8 +387,9 @@ class LocalTileEngine(
         val centerLon = (bbox.minLon + bbox.maxLon) / 2.0
         val coords = mutableListOf<Triple<Int, Int, Int>>()
 
-        // 1. Preload coarse fallback ancestor zooms (z-2, z-1) so overzoom ALWAYS has coverage
-        val fallbackLevels = listOf(targetZ - 2, targetZ - 1).filter { it >= source.minZoom }
+        // 1. Preload coarse fallback ancestor zooms (z-3..z-1) so closing overview & overzoom ALWAYS have coverage
+        val minFallbackZ = (targetZ - 3).coerceAtLeast(maxOf(4, source.minZoom))
+        val fallbackLevels = (minFallbackZ until targetZ).toList()
         for (fz in fallbackLevels) {
             val (fx1, fy1) = GeoUtils.latLonToTileXY(padded.maxLat, padded.minLon, fz)
             val (fx2, fy2) = GeoUtils.latLonToTileXY(padded.minLat, padded.maxLon, fz)
@@ -417,8 +418,9 @@ class LocalTileEngine(
         coords.addAll(targetCoords)
 
         // 3. Preload crisp higher-zoom corridor tiles right along the route for sharp follow-camera rendering
-        if (trackPoints.size >= 2) {
-            val desiredFollowZ = (targetZ + 2).coerceAtMost(min(16, source.maxZoom))
+        val maxCorridorZ = min(16, source.maxZoom)
+        if (trackPoints.size >= 2 && targetZ < maxCorridorZ) {
+            val desiredFollowZ = maxOf(targetZ + 2, zoom).coerceIn(targetZ + 1, maxCorridorZ)
             for (fz in desiredFollowZ downTo (targetZ + 1)) {
                 val nTiles = 1 shl fz
                 val corridorSet = LinkedHashSet<Triple<Int, Int, Int>>()
@@ -434,11 +436,11 @@ class LocalTileEngine(
                             corridorSet.add(Triple(fz, nx, ny))
                         }
                     }
-                    if (corridorSet.size > 96) break
+                    if (corridorSet.size > 112) break
                     if (idx == trackPoints.lastIndex) break
                     idx = (idx + stride).coerceAtMost(trackPoints.lastIndex)
                 }
-                if (corridorSet.size <= 96) {
+                if (corridorSet.size <= 112) {
                     coords.addAll(corridorSet)
                     break
                 }

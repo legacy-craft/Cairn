@@ -81,7 +81,7 @@ object ReliveVideoExporter {
                 com.example.data.VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
                 com.example.data.VideoExportConfig.MAX_MAP_ZOOM_OFFSET
             )
-            val tileZoom = (baseZoom + clampedZoomOff.toInt()).coerceIn(8, 16)
+            val tileZoom = (baseZoom + clampedZoomOff.toInt()).coerceIn(5, 16)
             val allowNet = tileMode == TileMode.AUTO
 
             // Step 1: Pre-load bounding box tiles before encoding starts

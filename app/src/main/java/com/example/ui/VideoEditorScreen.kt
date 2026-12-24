@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,8 +173,8 @@ fun VideoEditorScreen(
         }
     }
 
-    var isPlaying by remember { mutableStateOf(true) }
-    var playheadT by remember { mutableFloatStateOf(0.28f) }
+    var isPlaying by rememberSaveable { mutableStateOf(true) }
+    var playheadT by rememberSaveable { mutableFloatStateOf(0.28f) }
     val soundtrackPlayer = remember { LiveSoundtrackPlayer() }
     val customAudioPlayer = remember { CustomAudioPreviewPlayer() }
 
@@ -253,7 +254,7 @@ fun VideoEditorScreen(
     val tileZoom = remember(bbox, config.format, config.mapZoomOffset) {
         val base = bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
         val clampedOff = config.mapZoomOffset.coerceIn(VideoExportConfig.MIN_MAP_ZOOM_OFFSET, VideoExportConfig.MAX_MAP_ZOOM_OFFSET)
-        (base + clampedOff.toInt()).coerceIn(8, 16)
+        (base + clampedOff.toInt()).coerceIn(5, 16)
     }
 
     LazyColumn(

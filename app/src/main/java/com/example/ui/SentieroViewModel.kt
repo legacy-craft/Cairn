@@ -29,6 +29,7 @@ import com.example.data.PhotoAddMode
 import com.example.data.PhotoPinItem
 import com.example.data.PhotoPlacementFilter
 import com.example.data.RouteColorMode
+import com.example.data.SavedVideoSession
 import com.example.data.SourceCacheUsage
 import com.example.data.TileMode
 import com.example.data.TrackEntity
@@ -81,13 +82,18 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     private val prefsStore = app.preferencesStore
     val tileEngine = app.tileEngine
 
-    private val _activeTab = MutableStateFlow(AppTab.RECORD)
+    private val initialFastPrefs = prefsStore.readFastPrefsSnapshot()
+    private val initialTab = prefsStore.readActiveTab()?.let { raw ->
+        runCatching { AppTab.valueOf(raw) }.getOrNull()
+    } ?: AppTab.RECORD
+
+    private val _activeTab = MutableStateFlow(initialTab)
     val activeTab: StateFlow<AppTab> = _activeTab.asStateFlow()
 
     val prefs: StateFlow<UserMapPreferences> = prefsStore.prefsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, UserMapPreferences())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialFastPrefs)
 
-    private val _selectedProfile = MutableStateFlow(ActivityProfile.HIKE)
+    private val _selectedProfile = MutableStateFlow(initialFastPrefs.activityProfile)
     val selectedProfile: StateFlow<ActivityProfile> = _selectedProfile.asStateFlow()
     private var hasLocalProfileSelection = false
 
@@ -129,17 +135,17 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Interactive map camera state (restored from DataStore on startup or snapped to first GPS fix)
-    private val _cameraLat = MutableStateFlow(46.5405)
+    // Interactive map camera state (restored synchronously from fastPrefs, confirmed by DataStore)
+    private val _cameraLat = MutableStateFlow(initialFastPrefs.lastMapLat)
     val cameraLat: StateFlow<Double> = _cameraLat.asStateFlow()
 
-    private val _cameraLon = MutableStateFlow(12.1357)
+    private val _cameraLon = MutableStateFlow(initialFastPrefs.lastMapLon)
     val cameraLon: StateFlow<Double> = _cameraLon.asStateFlow()
 
-    private val _cameraZoom = MutableStateFlow(12.0f)
+    private val _cameraZoom = MutableStateFlow(initialFastPrefs.lastMapZoom)
     val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
 
-    private val _isFollowingGps = MutableStateFlow(true)
+    private val _isFollowingGps = MutableStateFlow(!initialFastPrefs.hasSavedCamera)
     val isFollowingGps: StateFlow<Boolean> = _isFollowingGps.asStateFlow()
 
     private val _measuredPoint = MutableStateFlow<MeasuredPoint?>(null)
@@ -230,6 +236,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 tileEngine.clearSourceCache("opentopomap", tier = null)
             }
             val initialPrefs = prefsStore.prefsFlow.first()
+            prefsStore.syncFastPrefsFrom(initialPrefs)
             if (!hasLocalProfileSelection) {
                 _selectedProfile.value = initialPrefs.activityProfile
             }
@@ -251,11 +258,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             ) {
                 LocationRecordingService.startWarmStandby(app)
             }
+            restoreVideoSessionIfPresent(initialPrefs)
             prefsStore.prefsFlow
                 .map { it.copy(lastBackupMs = 0L) }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { p ->
+                    prefsStore.syncFastPrefsFrom(p)
                     tileEngine.autoCacheLimitMb = p.autoCacheLimitMb
                     if (!hasLocalProfileSelection) {
                         _selectedProfile.value = p.activityProfile
@@ -345,6 +354,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         previewGpsClient.stop()
         compassClient.stop()
         LocationRecordingService.setForegroundSearching(false)
+        prefsStore.saveActiveTab(_activeTab.value.name)
+        persistVideoSessionNow()
+        val lat = _cameraLat.value
+        val lon = _cameraLon.value
+        val zoom = _cameraZoom.value
+        app.applicationScope.launch { prefsStore.saveLastCamera(lat, lon, zoom) }
     }
 
     private fun updateForegroundSensors() {
@@ -415,6 +430,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun selectTab(tab: AppTab) {
         _activeTab.value = tab
+        prefsStore.saveActiveTab(tab.name)
         updateForegroundSensors()
     }
 
@@ -468,8 +484,8 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     private fun saveCameraDebounced(lat: Double, lon: Double, zoom: Float) {
         cameraSaveJob?.cancel()
-        cameraSaveJob = viewModelScope.launch {
-            delay(500L)
+        cameraSaveJob = app.applicationScope.launch {
+            delay(350L)
             prefsStore.saveLastCamera(lat, lon, zoom)
         }
     }
@@ -852,36 +868,36 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setBaseSource(id: String) {
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setBaseSourceId(id)
-            if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
-                _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
-            }
+        }
+        if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
+            _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
         }
     }
 
     fun setOverlaySource(id: String) {
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setOverlaySourceId(id)
-            if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
-                _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
-            }
+        }
+        if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
+            _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
         }
     }
 
     fun setOverlayOpacity(opacity: Float) {
-        viewModelScope.launch { prefsStore.setOverlayOpacity(opacity) }
+        app.applicationScope.launch { prefsStore.setOverlayOpacity(opacity) }
     }
 
     fun toggleTileMode() {
         val next = if (prefs.value.tileMode == TileMode.AUTO) TileMode.OFFLINE_ONLY else TileMode.AUTO
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setTileMode(next)
-            _toastMessage.value = if (next == TileMode.OFFLINE_ONLY) {
-                app.getString(R.string.msg_offline_on)
-            } else {
-                app.getString(R.string.msg_auto_on)
-            }
+        }
+        _toastMessage.value = if (next == TileMode.OFFLINE_ONLY) {
+            app.getString(R.string.msg_offline_on)
+        } else {
+            app.getString(R.string.msg_auto_on)
         }
     }
 
@@ -905,28 +921,28 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         } else {
             compassClient.stop()
         }
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setMapOrientationMode(mode)
-            val msgRes = when (mode) {
-                MapOrientationMode.NORTH_UP -> R.string.orient_north_up
-                MapOrientationMode.COURSE_UP -> R.string.orient_course_up
-                MapOrientationMode.COMPASS_UP -> R.string.orient_compass_up
-                MapOrientationMode.POV_3D -> R.string.orient_pov_3d
-            }
-            _toastMessage.value = app.getString(msgRes)
         }
+        val msgRes = when (mode) {
+            MapOrientationMode.NORTH_UP -> R.string.orient_north_up
+            MapOrientationMode.COURSE_UP -> R.string.orient_course_up
+            MapOrientationMode.COMPASS_UP -> R.string.orient_compass_up
+            MapOrientationMode.POV_3D -> R.string.orient_pov_3d
+        }
+        _toastMessage.value = app.getString(msgRes)
     }
 
     fun toggleGhostTracks() {
         val next = !prefs.value.showGhostTracks
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setShowGhostTracks(next)
-            _toastMessage.value = if (next) app.getString(R.string.msg_ghost_on) else app.getString(R.string.msg_ghost_off)
         }
+        _toastMessage.value = if (next) app.getString(R.string.msg_ghost_on) else app.getString(R.string.msg_ghost_off)
     }
 
     fun setRouteColorMode(mode: RouteColorMode) {
-        viewModelScope.launch { prefsStore.setRouteColorMode(mode) }
+        app.applicationScope.launch { prefsStore.setRouteColorMode(mode) }
     }
 
     fun dismissReturnAlert() {
@@ -990,7 +1006,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun setAutoCacheLimitMb(mb: Int) {
         tileEngine.autoCacheLimitMb = mb
-        viewModelScope.launch { prefsStore.setAutoCacheLimitMb(mb) }
+        app.applicationScope.launch { prefsStore.setAutoCacheLimitMb(mb) }
     }
 
     fun setActivityProfile(profile: ActivityProfile, customInterval: Int? = null, customMinDist: Int? = null) {
@@ -1000,7 +1016,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         com.example.nav.NavigationController.onProfileChanged(profile, snap.lastLat, snap.lastLon)
         val interval = customInterval ?: profile.defaultIntervalSec
         val minDist = customMinDist ?: profile.defaultMinDistanceM
-        viewModelScope.launch {
+        app.applicationScope.launch {
             prefsStore.setActivityProfile(profile)
             if (profile == ActivityProfile.CUSTOM) {
                 prefsStore.setCustomGpsParams(interval, minDist)
@@ -1314,6 +1330,8 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 _selectedVideoTrack.value = null
                 _videoPoints.value = emptyList()
                 _photoPins.value = emptyList()
+                _exportProgress.value = ExportProgress()
+                prefsStore.clearVideoSession()
             }
             _toastMessage.value = app.getString(R.string.msg_track_deleted)
             scheduleAutoBackup()
@@ -1369,6 +1387,70 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Video Editor & Relive Exporter ---
+    private fun persistVideoSessionNow() {
+        val tr = _selectedVideoTrack.value ?: return
+        val exp = _exportProgress.value
+        val validExportPath = exp.outputFilePath?.takeIf { File(it).exists() }
+        prefsStore.saveVideoSession(
+            SavedVideoSession(
+                trackId = tr.id,
+                baseSourceId = _videoBaseSourceId.value,
+                overlaySourceId = _videoOverlaySourceId.value,
+                config = _videoConfig.value,
+                photoPins = _photoPins.value,
+                photoFilter = _photoFilter.value,
+                photoAddMode = _photoAddMode.value,
+                exportFilePath = validExportPath,
+                exportGalleryUri = if (validExportPath != null) exp.outputGalleryUri else null
+            )
+        )
+    }
+
+    private suspend fun restoreVideoSessionIfPresent(initialPrefs: UserMapPreferences) {
+        if (_selectedVideoTrack.value != null) return
+        val saved = prefsStore.readVideoSession() ?: return
+        val track = db.trackDao().getTrackById(saved.trackId)
+        val pts = if (track != null) db.trackDao().getPointsForTrack(saved.trackId) else emptyList()
+        if (track == null || pts.size < 2) {
+            prefsStore.clearVideoSession()
+            return
+        }
+        // Only apply if user did not manually open another track while loading
+        if (_selectedVideoTrack.value != null) return
+        _selectedVideoTrack.value = track
+        _videoPoints.value = pts
+        _videoConfig.value = saved.config
+        _videoBaseSourceId.value = saved.baseSourceId ?: initialPrefs.baseSourceId
+        _videoOverlaySourceId.value = saved.overlaySourceId ?: initialPrefs.overlaySourceId
+        _photoFilter.value = saved.photoFilter
+        _photoAddMode.value = saved.photoAddMode
+        _photoPins.value = saved.photoPins
+        val exportFile = saved.exportFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        _exportProgress.value = if (exportFile != null) {
+            ExportProgress(
+                isExporting = false,
+                phaseLabel = "Video MP4 pronto!",
+                fraction = 1f,
+                outputFilePath = exportFile.absolutePath,
+                outputGalleryUri = saved.exportGalleryUri
+            )
+        } else {
+            ExportProgress()
+        }
+        val bmpMap = mutableMapOf<String, Bitmap>()
+        withContext(Dispatchers.IO) {
+            for (pin in saved.photoPins) {
+                if (pin.uriString.isNotBlank()) {
+                    ReliveVideoExporter.decodeSampledBitmap(app, Uri.parse(pin.uriString), 520)?.let {
+                        bmpMap[pin.id] = it
+                    }
+                }
+            }
+        }
+        _previewPhotoBitmaps.value = bmpMap
+        preloadPreviewTiles()
+    }
+
     fun openTrackInVideo(trackId: Long) {
         viewModelScope.launch {
             val track = db.trackDao().getTrackById(trackId) ?: return@launch
@@ -1430,12 +1512,15 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             _previewPhotoBitmaps.value = bmpMap
 
             _activeTab.value = AppTab.VIDEO
+            prefsStore.saveActiveTab(AppTab.VIDEO.name)
+            persistVideoSessionNow()
             preloadPreviewTiles()
         }
     }
 
     fun selectVideoBaseSource(id: String) {
         _videoBaseSourceId.value = id
+        persistVideoSessionNow()
         if (id == "thunderforest_outdoors" && !com.example.maps.LocalTileEngine.hasThunderforestApiKey()) {
             _toastMessage.value = app.getString(R.string.msg_thunderforest_key_missing)
         }
@@ -1444,11 +1529,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun selectVideoOverlaySource(id: String) {
         _videoOverlaySourceId.value = id
+        persistVideoSessionNow()
         preloadPreviewTiles()
     }
 
     fun updateVideoConfig(transform: (VideoExportConfig) -> VideoExportConfig) {
         _videoConfig.value = transform(_videoConfig.value)
+        persistVideoSessionNow()
     }
 
     fun setVideoPlaybackSpeed(speed: Float) {
@@ -1456,6 +1543,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val cfg = _videoConfig.value
         val newDuration = (cfg.baseDurationSeconds / clamped).toInt().coerceIn(10, 120)
         _videoConfig.value = cfg.copy(playbackSpeed = clamped, durationSeconds = newDuration)
+        persistVideoSessionNow()
     }
 
     fun setVideoDurationSeconds(seconds: Int) {
@@ -1463,6 +1551,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         val cfg = _videoConfig.value
         val newSpeed = (cfg.baseDurationSeconds.toFloat() / clamped.toFloat()).coerceIn(0.25f, 4.0f)
         _videoConfig.value = cfg.copy(durationSeconds = clamped, playbackSpeed = newSpeed)
+        persistVideoSessionNow()
     }
 
     fun preloadPreviewTiles() {
@@ -1474,7 +1563,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
             VideoExportConfig.MAX_MAP_ZOOM_OFFSET
         )
-        val z = (baseZ + clampedZoomOff.toInt()).coerceIn(8, 16)
+        val z = (baseZ + clampedZoomOff.toInt()).coerceIn(5, 16)
         val desiredBaseId = _videoBaseSourceId.value ?: prefs.value.baseSourceId
 
         viewModelScope.launch {
@@ -1489,10 +1578,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun setPhotoFilter(filter: PhotoPlacementFilter) {
         _photoFilter.value = filter
+        persistVideoSessionNow()
     }
 
     fun setPhotoAddMode(mode: PhotoAddMode) {
         _photoAddMode.value = mode
+        persistVideoSessionNow()
     }
 
     fun addPhotosFromPicker(uris: List<Uri>) {
@@ -1507,6 +1598,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             }
             val merged = (_photoPins.value + newPins).sortedBy { it.progress }
             _photoPins.value = merged
+            persistVideoSessionNow()
 
             val bmpMap = _previewPhotoBitmaps.value.toMutableMap()
             withContext(Dispatchers.IO) {
@@ -1532,12 +1624,14 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         _photoPins.value = _photoPins.value.map {
             if (it.id == id) it.copy(progress = progress.coerceIn(0.03f, 0.96f), matchSource = "Manuale") else it
         }
+        persistVideoSessionNow()
     }
 
     fun nudgePhotoPin(id: String, delta: Float) {
         _photoPins.value = _photoPins.value.map {
             if (it.id == id) it.copy(progress = (it.progress + delta).coerceIn(0.03f, 0.96f), matchSource = "Manuale") else it
         }
+        persistVideoSessionNow()
     }
 
     fun pinPhotoToPeak(id: String) {
@@ -1558,12 +1652,14 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         if (idx < 0) return
         val updated = ExifPhotoReader.reapplyExif(pins[idx], pts, idx, pins.size)
         _photoPins.value = pins.toMutableList().apply { set(idx, updated) }
+        persistVideoSessionNow()
         _toastMessage.value = app.getString(R.string.msg_photo_reapplied, updated.matchSource)
     }
 
     fun removePhotoPin(id: String) {
         _photoPins.value = _photoPins.value.filterNot { it.id == id }
         _previewPhotoBitmaps.value = _previewPhotoBitmaps.value - id
+        persistVideoSessionNow()
     }
 
     fun movePhotoPin(index: Int, delta: Int) {
@@ -1575,6 +1671,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         list[index] = b.copy(progress = a.progress)
         list[target] = a.copy(progress = b.progress)
         _photoPins.value = list
+        persistVideoSessionNow()
     }
 
     fun exportReliveVideo() {
@@ -1600,7 +1697,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 rawPoints = _videoPoints.value,
                 photoPins = _photoPins.value,
                 config = _videoConfig.value,
-                onProgress = { _exportProgress.value = it }
+                onProgress = { progress ->
+                    _exportProgress.value = progress
+                    if (!progress.isExporting && progress.outputFilePath != null) {
+                        persistVideoSessionNow()
+                    }
+                }
             )
         }
     }
@@ -1608,6 +1710,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun cancelVideoExport() {
         exportJob?.cancel()
         _exportProgress.value = ExportProgress()
+        persistVideoSessionNow()
     }
 
     fun shareExportedVideo(filePath: String) {

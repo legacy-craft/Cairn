@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,7 +147,7 @@ fun RecordMapScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showCustomGpsDialog by remember { mutableStateOf(false) }
     var showFieldNoteDialog by remember { mutableStateOf(false) }
-    var isDeckMinimized by remember { mutableStateOf(false) }
+    var isDeckMinimized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(rec.phase) {
         if (rec.phase == RecordingPhase.IDLE) {
             isDeckMinimized = false

@@ -771,6 +771,227 @@ class NavigationSimulationTest {
         assertEquals(ActivityProfile.HIKE, ActivityProfile.HIKE)
     }
 
+    @Test
+    fun `closing overview zooms out independently of userZoomOffset and frames entire extended track`() {
+        // 90 km diagonal extended ride across Tuscany
+        val pts = buildSegment(43.50, 10.30, 44.15, 11.25, 120)
+        val bbox = GeoUtils.computeBoundingBox(pts)!!
+        val stats = GeoUtils.computeStats(pts)
+        val cumDist = GeoUtils.cumulativeDistances(pts)
+        val centerLat = (bbox.minLat + bbox.maxLat) / 2.0
+        val centerLon = (bbox.minLon + bbox.maxLon) / 2.0
+        val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(centerLat, centerLon)
+
+        for (format in com.example.data.VideoAspectFormat.entries) {
+            val w = format.width
+            val h = format.height
+            val scale = kotlin.math.min(w, h) / 1080f
+            val pivotX = w / 2f
+            val overviewPivotY = if (w == h || w > h) 0.545f else 0.525f
+            val pivotY = h * overviewPivotY
+            val overviewTiltDeg = 28f
+
+            val ovZoom = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+                bbox = bbox,
+                points = pts,
+                viewW = w,
+                viewH = h,
+                scale = scale,
+                overviewTiltDeg = overviewTiltDeg,
+                overviewPivotY = overviewPivotY
+            )
+            // Verify zoomed-in follow offset produces a much tighter follow zoom than overview,
+            // while every point of the 90km route still projects inside safe screen bounds at overviewZoom.
+            val maxCfg = com.example.data.VideoExportConfig(
+                format = format,
+                resolution = com.example.data.VideoResolution.HD_720,
+                cameraMode = com.example.data.CameraOrientationMode.POV,
+                mapZoomOffset = com.example.data.VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+            )
+            assertTrue("MAX_MAP_ZOOM_OFFSET should allow >= 4.0 zoom levels on extended tours", maxCfg.mapZoomOffset >= 4.0f)
+
+            val persp = com.example.maps.Map3DCamera.buildPerspectiveMatrix(
+                pivotX = pivotX,
+                pivotY = pivotY,
+                rotationDeg = 0f,
+                tiltDeg = overviewTiltDeg,
+                viewW = w.toFloat(),
+                viewH = h.toFloat(),
+                zoomBoost = 1f + 0.14f * (overviewTiltDeg / 46f),
+                depthFactor = 1.24f
+            )
+            val matValues = FloatArray(9).also { persp.getValues(it) }
+            val worldPx = (256.0 * Math.pow(2.0, ovZoom.toDouble()) * scale).toFloat()
+
+            for (pt in pts) {
+                val (wx, wy) = GeoUtils.latLonToWorldNormalized(pt.lat, pt.lon)
+                val sx0 = pivotX + ((wx - cWx) * worldPx).toFloat()
+                val sy0 = pivotY + ((wy - cWy) * worldPx).toFloat()
+                val hp = com.example.maps.Map3DCamera.projectHomogeneous(matValues, sx0, sy0)
+                assertTrue("Point in $format overview must stay in front of camera", hp.isInFront)
+                val sx = hp.x / hp.w
+                val sy = hp.y / hp.w
+                assertTrue("Point X=$sx out of horizontal frame [0..$w] in $format", sx in (w * 0.05f)..(w * 0.95f))
+                assertTrue("Point Y=$sy clips ribbon/edge in $format (h=$h)", sy in (128f * scale)..(h * 0.92f))
+            }
+
+            // Render end-of-video overview frame with max userZoomOffset cleanly
+            val expW = maxCfg.exportWidth
+            val expH = maxCfg.exportHeight
+            val bmp = android.graphics.Bitmap.createBitmap(expW, expH, android.graphics.Bitmap.Config.ARGB_8888)
+            val tileZ = (com.example.video.ReliveFrameRenderer.chooseBestZoom(bbox, w, h) + maxCfg.mapZoomOffset.toInt()).coerceIn(5, 16)
+            com.example.video.ReliveFrameRenderer.renderFrame(
+                canvas = android.graphics.Canvas(bmp),
+                width = expW,
+                height = expH,
+                rawT = 1.0f,
+                title = "Giro Esteso 90km",
+                activityProfile = "Bike",
+                points = pts,
+                stats = stats,
+                cumDistances = cumDist,
+                bbox = bbox,
+                tileZoom = tileZ,
+                baseTiles = emptyMap(),
+                overlayTiles = emptyMap(),
+                photoPins = emptyList(),
+                photoBitmaps = emptyMap(),
+                config = maxCfg
+            )
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun `pov camera rotation stays continuous across 180-degree South and full loop`() {
+        // Closed 22 km elliptical loop crossing N -> E -> S (180 deg) -> W -> N
+        val loopPts = (0..180).map { i ->
+            val theta = (i.toDouble() / 180.0) * 2.0 * Math.PI
+            TrackPointEntity(
+                trackId = 2L,
+                segmentIndex = 0,
+                lat = 43.82 + 0.035 * kotlin.math.cos(theta),
+                lon = 10.95 + 0.055 * kotlin.math.sin(theta),
+                ele = 200.0 + 90.0 * kotlin.math.sin(theta),
+                timeMs = 1_700_000_000_000L + i * 60_000L,
+                speedMs = 5.5f,
+                accuracyM = 4.0f
+            )
+        }
+        val stats = GeoUtils.computeStats(loopPts)
+        val cumDist = GeoUtils.cumulativeDistances(loopPts)
+        val povCfg = com.example.data.VideoExportConfig(
+            cameraMode = com.example.data.CameraOrientationMode.POV,
+            durationSeconds = 28,
+            fps = 30
+        )
+        val totalFrames = 28 * 30
+        var prevBearing = com.example.video.ReliveFrameRenderer.sampleCameraBearing(
+            points = loopPts,
+            cumDistances = cumDist,
+            rawT = 0f,
+            stats = stats,
+            photoPins = emptyList(),
+            config = povCfg
+        )
+        var maxStepDeg = 0f
+        for (f in 1..totalFrames) {
+            val rawT = f.toFloat() / totalFrames.toFloat()
+            val curBearing = com.example.video.ReliveFrameRenderer.sampleCameraBearing(
+                points = loopPts,
+                cumDistances = cumDist,
+                rawT = rawT,
+                stats = stats,
+                photoPins = emptyList(),
+                config = povCfg
+            )
+            var delta = (curBearing - prevBearing) % 360f
+            if (delta > 180f) delta -= 360f
+            if (delta < -180f) delta += 360f
+            val absStep = kotlin.math.abs(delta)
+            if (absStep > maxStepDeg) maxStepDeg = absStep
+            assertTrue(
+                "POV camera jumped by $absStep deg at frame $f (rawT=$rawT)",
+                absStep < 4.5f
+            )
+            prevBearing = curBearing
+        }
+        assertTrue("Expected smooth non-zero loop rotation, maxStepDeg=$maxStepDeg", maxStepDeg in 0.1f..4.5f)
+    }
+
+    @Test
+    fun `map preferences active tab and video editor session survive store recreation`() = runBlocking {
+        val store1 = com.example.data.PreferencesStore(context)
+        store1.setBaseSourceId("esri_topo")
+        store1.setOverlaySourceId("waymarked_hiking")
+        store1.setOverlayOpacity(0.55f)
+        store1.saveLastCamera(44.1234, 10.9876, 14.5f)
+        store1.saveActiveTab("VIDEO")
+
+        val cfg = com.example.data.VideoExportConfig(
+            format = com.example.data.VideoAspectFormat.LANDSCAPE_16_9,
+            resolution = com.example.data.VideoResolution.FHD_1080,
+            durationSeconds = 36,
+            baseDurationSeconds = 36,
+            mapZoomOffset = 2.5f,
+            cameraMode = com.example.data.CameraOrientationMode.POV,
+            routeColorMode = com.example.data.RouteColorMode.ELEVATION,
+            soundtrack = com.example.data.VideoSoundtrack.ALPINE_PULSE
+        )
+        val pin = com.example.data.PhotoPinItem(
+            id = "pin_1",
+            uriString = "content://media/external/images/media/42",
+            fileName = "cresta.jpg",
+            lat = 44.125,
+            lon = 10.990,
+            timestampMs = 1_700_000_000_000L,
+            matchSource = "EXIF GPS",
+            progress = 0.42f,
+            hasExifGps = true,
+            hasExifTime = true,
+            noteText = "Vista dalla cresta"
+        )
+        store1.saveVideoSession(
+            com.example.data.SavedVideoSession(
+                trackId = 77L,
+                baseSourceId = "esri_imagery",
+                overlaySourceId = "waymarked_mtb",
+                config = cfg,
+                photoPins = listOf(pin),
+                photoFilter = com.example.data.PhotoPlacementFilter.EXIF_GPS,
+                photoAddMode = com.example.data.PhotoAddMode.AUTO_EXIF,
+                exportFilePath = "/tmp/cairn_test.mp4",
+                exportGalleryUri = "content://media/external/video/media/99"
+            )
+        )
+
+        // Fresh PreferencesStore instance (simulating process / Activity recreation)
+        val store2 = com.example.data.PreferencesStore(context)
+        val fastSnap = store2.readFastPrefsSnapshot()
+        assertEquals("esri_topo", fastSnap.baseSourceId)
+        assertEquals("waymarked_hiking", fastSnap.overlaySourceId)
+        assertEquals(0.55f, fastSnap.overlayOpacity, 1e-4f)
+        assertTrue(fastSnap.hasSavedCamera)
+        assertEquals(44.1234, fastSnap.lastMapLat, 1e-5)
+        assertEquals(10.9876, fastSnap.lastMapLon, 1e-5)
+        assertEquals(14.5f, fastSnap.lastMapZoom, 1e-4f)
+        assertEquals("VIDEO", store2.readActiveTab())
+
+        val restoredVideo = store2.readVideoSession()
+        assertNotNull(restoredVideo)
+        assertEquals(77L, restoredVideo!!.trackId)
+        assertEquals("esri_imagery", restoredVideo.baseSourceId)
+        assertEquals("waymarked_mtb", restoredVideo.overlaySourceId)
+        assertEquals(com.example.data.VideoAspectFormat.LANDSCAPE_16_9, restoredVideo.config.format)
+        assertEquals(com.example.data.VideoResolution.FHD_1080, restoredVideo.config.resolution)
+        assertEquals(2.5f, restoredVideo.config.mapZoomOffset, 1e-4f)
+        assertEquals(com.example.data.PhotoPlacementFilter.EXIF_GPS, restoredVideo.photoFilter)
+        assertEquals(1, restoredVideo.photoPins.size)
+        assertEquals("Vista dalla cresta", restoredVideo.photoPins.first().noteText)
+        assertEquals("/tmp/cairn_test.mp4", restoredVideo.exportFilePath)
+        assertEquals("content://media/external/video/media/99", restoredVideo.exportGalleryUri)
+    }
+
     private fun buildSegment(
         lat0: Double,
         lon0: Double,
