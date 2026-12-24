@@ -176,6 +176,11 @@ class GpsLocationClient(
         runCatching { locationManager?.removeUpdates(this) }
     }
 
+    fun release() {
+        stop()
+        runCatching { callbackExecutor.shutdownNow() }
+    }
+
     override fun onLocationChanged(location: Location) {
         handleIncomingLocation(location)
     }

@@ -555,6 +555,9 @@ class LocationRecordingService : Service() {
                 val elapsed = accumulatedActiveMs + (System.currentTimeMillis() - activeSegmentStartMs).coerceAtLeast(0L)
                 _state.value = snap.copy(elapsedMs = elapsed)
                 tick++
+                if (tick % 3600 == 0) {
+                    acquireWakeLock()
+                }
                 if (tick % 5 == 0) {
                     val navSummary = com.example.nav.NavigationController.currentNotificationSummary()
                     val recText = "${GeoUtils.formatDistance(snap.distanceMeters)} • ${GeoUtils.formatDuration(elapsed)} • +${snap.elevationGainM.toInt()} m"
@@ -574,9 +577,7 @@ class LocationRecordingService : Service() {
             setReferenceCounted(false)
         }.also { wakeLock = it }
         runCatching {
-            if (!lock.isHeld) {
-                lock.acquire(timeoutMs)
-            }
+            lock.acquire(timeoutMs)
         }
     }
 
@@ -638,7 +639,8 @@ class LocationRecordingService : Service() {
 
     override fun onDestroy() {
         if (activeInstance === this) activeInstance = null
-        gpsClient?.stop()
+        gpsClient?.release()
+        gpsClient = null
         timerJob?.cancel()
         releaseWakeLock()
         wakeLock = null

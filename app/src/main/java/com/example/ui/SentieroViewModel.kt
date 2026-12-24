@@ -322,7 +322,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
-        previewGpsClient.stop()
+        previewGpsClient.release()
         compassClient.stop()
         super.onCleared()
     }
@@ -975,7 +975,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             uri.toString()
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val savedPath = if (persistedPhotoUri != null && photoUri != null) {
+            val savedPath = if (persistedPhotoUri != null) {
                 runCatching {
                     val notesDir = File(app.filesDir, "field_notes").apply { mkdirs() }
                     val dst = File(notesDir, "note_${now}.jpg")
@@ -1153,10 +1153,30 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private suspend fun applyRestoredState(restoredSettings: Boolean) {
+        val restoredPrefs = prefsStore.prefsFlow.first()
+        prefsStore.syncFastPrefsFrom(restoredPrefs)
+        if (restoredSettings) {
+            tileEngine.autoCacheLimitMb = restoredPrefs.autoCacheLimitMb
+            _selectedProfile.value = restoredPrefs.activityProfile
+            com.example.nav.NavigationController.init(app, restoredPrefs.navAvoidRoads, restoredPrefs.navVoiceEnabled)
+            if (restoredPrefs.hasSavedCamera) {
+                _cameraLat.value = restoredPrefs.lastMapLat
+                _cameraLon.value = restoredPrefs.lastMapLon
+                _cameraZoom.value = restoredPrefs.lastMapZoom
+                _isFollowingGps.value = false
+            }
+            restoreVideoSessionIfPresent(restoredPrefs)
+        }
+    }
+
     fun importBackupFromUri(sourceUri: Uri, restoreSettings: Boolean = true) {
         viewModelScope.launch {
             _backupBusy.value = true
             val res = BackupManager.restoreFromFileUri(app, db, prefsStore, sourceUri, restoreSettings)
+            res.getOrNull()?.let { sum ->
+                applyRestoredState(sum.restoredSettings)
+            }
             _backupBusy.value = false
             res.onSuccess { sum ->
                 _toastMessage.value = app.getString(
@@ -1193,6 +1213,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 restoreSettings = !hasExistingLocalData
             )
             val restored = restoreRes.getOrNull()
+            if (restored != null) {
+                applyRestoredState(restored.restoredSettings)
+            }
             BackupManager.syncToTreeUri(app, db, prefsStore, treeUri)
             _backupBusy.value = false
 
@@ -1228,6 +1251,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             _backupBusy.value = true
             val res = BackupManager.restoreFromTreeUri(app, db, prefsStore, Uri.parse(uriStr), restoreSettings = true)
+            res.getOrNull()?.let { sum ->
+                applyRestoredState(sum.restoredSettings)
+            }
             _backupBusy.value = false
             res.onSuccess { sum ->
                 _toastMessage.value = app.getString(
@@ -1554,24 +1580,52 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         persistVideoSessionNow()
     }
 
+    private var previewTilesJob: Job? = null
+
     fun preloadPreviewTiles() {
-        val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, _videoConfig.value.trimMeters)
+        val cfg = _videoConfig.value
+        val pts = GeoUtils.slicePrivacyTrim(_videoPoints.value, cfg.trimMeters)
         val bbox = GeoUtils.computeBoundingBox(pts) ?: return
         val allowNet = prefs.value.tileMode == TileMode.AUTO
-        val baseZ = ReliveFrameRenderer.chooseBestZoom(bbox, _videoConfig.value.format.width, _videoConfig.value.format.height)
-        val clampedZoomOff = _videoConfig.value.mapZoomOffset.coerceIn(
+        val fmtW = cfg.format.width
+        val fmtH = cfg.format.height
+        val isPov = cfg.cameraMode == CameraOrientationMode.POV
+        val ovTilt = if (isPov) 28f else 24f
+        val ovPivotY = if (fmtW == fmtH || fmtW > fmtH) 0.545f else 0.525f
+        val ovZoom = ReliveFrameRenderer.computeOverviewFitZoom(
+            bbox = bbox,
+            points = pts,
+            viewW = fmtW,
+            viewH = fmtH,
+            scale = 1f,
+            overviewTiltDeg = ovTilt,
+            overviewPivotY = ovPivotY
+        )
+        val extentBoost = ((13.5f - ovZoom) * 0.30f).coerceIn(0f, 1.65f)
+        val followZoomBoost = (if (isPov) 0.62f else 0.50f) + extentBoost
+        val clampedZoomOff = cfg.mapZoomOffset.coerceIn(
             VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
             VideoExportConfig.MAX_MAP_ZOOM_OFFSET
         )
-        val z = (baseZ + clampedZoomOff.toInt()).coerceIn(5, 16)
+        val z = (ovZoom + followZoomBoost + clampedZoomOff).toInt().coerceIn(5, 16)
         val desiredBaseId = _videoBaseSourceId.value ?: prefs.value.baseSourceId
+        val aspect = fmtW.toFloat() / fmtH.toFloat().coerceAtLeast(1f)
 
-        viewModelScope.launch {
+        previewTilesJob?.cancel()
+        previewTilesJob = viewModelScope.launch {
             val sources = mapSources.value.ifEmpty {
                 withContext(Dispatchers.IO) { db.mapSourceDao().getAll() }
             }
             val base = sources.find { it.id == desiredBaseId } ?: sources.firstOrNull() ?: return@launch
-            _previewBaseTiles.value = tileEngine.preloadTrackTiles(base, bbox, z, allowNet, trackPoints = pts) { _, _ -> }
+            _previewBaseTiles.value = tileEngine.preloadTrackTiles(
+                source = base,
+                bbox = bbox,
+                zoom = z,
+                allowNetwork = allowNet,
+                trackPoints = pts,
+                overviewZoom = ovZoom,
+                viewportAspect = aspect
+            ) { _, _ -> }
             _previewOverlayTiles.value = emptyMap()
         }
     }

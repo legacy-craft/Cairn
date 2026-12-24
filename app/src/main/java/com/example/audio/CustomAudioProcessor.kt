@@ -382,7 +382,7 @@ object CustomAudioProcessor {
             }
         }
 
-        val resolvedFormat = actualOutputFormat ?: return null
+        val resolvedFormat = actualOutputFormat
         return EncodedAudioTrack(resolvedFormat, chunks)
     }
 

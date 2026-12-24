@@ -16,12 +16,15 @@ Cairn runs **100% locally and anonymously** on your device — no accounts, no l
 
 ### 1. Dual-Layer Maps & Custom XYZ / WMS Sources
 - Smooth **dual-layer raster tile canvas** with a real-time **0%–100% cross-fade opacity slider** (always accessible on the live recording map and inside the video studio).
-- Worldwide ready-to-use presets (with visible attribution):
-  - **OpenTopoMap** — contour lines and alpine topography
-  - **OpenStreetMap Standard**
-  - **CyclOSM** — cycling and trail cartography
+- Worldwide zero-API-key presets (with visible attribution):
+  - **OpenStreetMap Standard** (default)
+  - **Esri World Topo Map** — topographic cartography
+  - **Esri World Street Map** — clean road/trail view
   - **Esri World Imagery** — satellite layer
-- Local **Map Sources / WMS Manager** to add, edit, and delete custom sources:
+  - **Esri World Hillshade** — shaded relief overlay
+  - **CyclOSM** — cycling and trail cartography
+  - **Waymarked Trails** (Hiking / MTB / Cycling overlays)
+- Local **Map Sources / WMS Manager** to add, edit, and delete custom sources (including providers that require a personal `?apikey=...` parameter in the URL):
   - **XYZ** templates (`{s}`, `{z}`, `{x}`, `{y}`) with optional subdomains
   - **WMS 1.1.1 & 1.3.0** with automatic per-tile `BBOX` calculation in `EPSG:3857` or `EPSG:4326` (strictly respecting WMS 1.3.0 `lat,lon` axis order)
   - Format selector (`image/png` / `image/jpeg`), `TRANSPARENT` toggle, `LAYERS` input, and built-in **`GetCapabilities`** XML parser to browse and select layers directly from the endpoint.
@@ -61,11 +64,10 @@ Cairn runs **100% locally and anonymously** on your device — no accounts, no l
   - Uses the zero-permission **Android Photo Picker**
   - Reads EXIF GPS coordinates or `DateTimeOriginal` timestamp automatically when available
   - Works seamlessly with **geotag-stripped photos**: choose **Auto (EXIF)** or **Manual** placement on import, filter pins by **All / EXIF GPS / EXIF Time / Manual**, inspect pins on the visual timeline bar, see live km/altitude/estimated time under each slider, and adjust with **`-5%` / `+5%`**, **Peak**, and **Reapply EXIF** actions.
-- **Animated or static overlay cross-fade** across the timeline.
 - **Native Hardware H.264 MP4 Export** via Android `MediaCodec` + `MediaMuxer`:
-  - **`1080×1920` (9:16)** for Reels, TikTok, and Shorts, or **`1080×1080` (1:1)** square
-  - `30 fps`, configurable `20–45 s` duration, `8–10 Mbps` target bitrate
-  - **Padded multi-zoom tile preloading** (`targetZ`, `z-1`, `z-2`) to prevent blank/flashing tiles during panning and POV rotation
+  - **`9:16` Portrait**, **`1:1` Square**, or **`16:9` Landscape**
+  - **`720p` (default `3 Mbps`)** or **`1080p` (`5.5 Mbps`)** at `24–30 fps`, configurable `10–120 s` duration & playback speed
+  - **Adaptive overview zoom-out** that frames the full route cleanly regardless of the follow zoom offset, with **full-viewport multi-zoom tile preloading**
   - **Zero GPS metadata** written into the final `.mp4` container
   - Saved privately and published cleanly to `Movies/Cairn` via `MediaStore` on Android 10+.
 
@@ -109,13 +111,42 @@ No broad storage permissions (`READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES`, `REA
 
 ---
 
+## Upgrading Between Versions (Unsigned APK)
+
+Because unsigned / debug builds cannot be updated in place on Android, upgrading to a newer version requires **uninstalling the old APK and installing the new one**. Uninstalling clears all app-private storage (Room database, preferences, cached map tiles, and private exported MP4 files).
+
+Cairn includes a **Backup & Restore** system (format **v2**) designed specifically for clean upgrades:
+
+### What is saved in the backup (`cairn_backup.json` / `cairn_auto_backup.json`)
+- All recorded & imported **tracks**, GPS points, elevation/speed stats, and field notes
+- Saved **viewpoints**
+- **Custom map sources** (XYZ/WMS, including custom URLs with personal API keys)
+- **Preferences**: selected base & overlay maps, overlay opacity, last map camera position/zoom, map orientation mode (`North-Up` / `Course-Up` / `Compass-Up` / `POV 3D`), route color mode, ghost tracks toggle, tile mode (`Auto` / `Offline`), cache limit, GPS activity profile & custom intervals, warm GPS standby, and navigation options
+- Active **Video Studio session** (linked track matched by timestamp + title, video map choices, format/resolution/bitrate/zoom/camera/soundtrack settings, and photo pin positions)
+
+### Recommended upgrade steps
+1. **Before uninstalling:** Open Cairn → **Backup** (from **Tracks** or **Maps**) and either:
+   - Tap **Sync now** if you already linked a folder (e.g., `Documents/Cairn`), **or**
+   - Tap **Export backup** to save a timestamped `cairn_backup_YYYYMMDD_HHmm.json` file.
+   *(On Android 10+, Cairn also auto-mirrors `cairn_auto_backup.json` and individual `.gpx` files into `Documents/Cairn/` whenever tracks, viewpoints, maps, or settings change.)*
+2. **Uninstall** the old version of Cairn.
+   *(Files already saved in `Documents/Cairn/` and exported videos in `Movies/Cairn/` remain safe on your phone.)*
+3. **Install** the new version of Cairn.
+4. **Restore on first launch:** Open **Backup** and either:
+   - Tap **Link folder** and choose your backup folder (e.g., `Documents/Cairn`) — Cairn automatically picks the newest `cairn*.json`, restores your tracks, custom maps, selected maps, camera, preferences, and Video Studio settings immediately (and also imports any extra `.gpx` files), **or**
+   - Tap **Restore file** and select the `cairn_backup_*.json` file you exported in step 1.
+
+> **Notes:** Offline downloaded map tile caches are intentionally excluded from JSON backups to keep files tiny; after restoring, Cairn remembers your chosen maps and cache limit and re-downloads tiles on demand in `Auto` mode. Previously exported MP4 videos remain in `Movies/Cairn/`.
+
+---
+
 ## Map Attribution
 
 Always preserve attribution when using third-party map servers and respect each provider's tile usage policy:
 - © OpenStreetMap contributors (`openstreetmap.org`)
-- © OpenTopoMap (CC-BY-SA), SRTM
-- CyclOSM (`openstreetmap.fr`)
 - Tiles © Esri — Esri, Maxar, Earthstar Geographics
+- CyclOSM (`openstreetmap.fr`)
+- Waymarked Trails (`waymarkedtrails.org`)
 
 ---
 

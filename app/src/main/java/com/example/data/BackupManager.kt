@@ -31,7 +31,7 @@ data class BackupRestoreSummary(
 object BackupManager {
     const val BACKUP_FILENAME = "cairn_backup.json"
     private const val PUBLIC_BACKUP_FILENAME = "cairn_auto_backup.json"
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
 
     /**
      * Zero-permission MediaStore mirror into shared Documents/Cairn/Tracks on Android 10+.
@@ -70,7 +70,7 @@ object BackupManager {
     ): Long? = withContext(Dispatchers.IO) {
         runCatching {
             val prefs = prefsStore.prefsFlow.first()
-            val json = buildFullBackupJson(db, prefs)
+            val json = buildFullBackupJson(db, prefs, prefsStore)
             val bytes = json.toByteArray(Charsets.UTF_8)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -106,7 +106,7 @@ object BackupManager {
         runCatching {
             val prefs = prefsStore.prefsFlow.first()
             val tracksCount = db.trackDao().getCompletedTracks().size
-            val json = buildFullBackupJson(db, prefs)
+            val json = buildFullBackupJson(db, prefs, prefsStore)
             context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -125,7 +125,7 @@ object BackupManager {
         runCatching {
             val prefs = prefsStore.prefsFlow.first()
             val tracksCount = db.trackDao().getCompletedTracks().size
-            val json = buildFullBackupJson(db, prefs)
+            val json = buildFullBackupJson(db, prefs, prefsStore)
             val ok = writeFileToTree(
                 context = context,
                 treeUri = treeUri,
@@ -163,9 +163,14 @@ object BackupManager {
     ): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val children = listTreeChildren(context, treeUri)
-            val backupEntry = children.firstOrNull { it.name == BACKUP_FILENAME }
-                ?: children.firstOrNull { it.name == PUBLIC_BACKUP_FILENAME }
-                ?: children.firstOrNull { it.name.startsWith("cairn") && it.name.endsWith(".json", ignoreCase = true) }
+            val backupEntry = children
+                .filter { !it.isDir && it.name.startsWith("cairn", ignoreCase = true) && it.name.endsWith(".json", ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<TreeChild> { it.lastModifiedMs }
+                        .thenByDescending { it.name == BACKUP_FILENAME }
+                        .thenByDescending { it.name }
+                )
+                .firstOrNull()
 
             var summary = if (backupEntry != null) {
                 val bytes = context.contentResolver.openInputStream(backupEntry.uri)?.use { it.readBytes() }
@@ -224,39 +229,7 @@ object BackupManager {
         root: JSONObject,
         restoreSettings: Boolean
     ): BackupRestoreSummary {
-        var restoredSettingsFlag = false
-        if (restoreSettings && root.has("preferences")) {
-            val pObj = root.getJSONObject("preferences")
-            val current = prefsStore.prefsFlow.first()
-            val restoredPrefs = UserMapPreferences(
-                baseSourceId = pObj.optString("baseSourceId", current.baseSourceId),
-                overlaySourceId = pObj.optString("overlaySourceId", current.overlaySourceId),
-                overlayOpacity = pObj.optDouble("overlayOpacity", current.overlayOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
-                tileMode = runCatching { TileMode.valueOf(pObj.optString("tileMode", current.tileMode.name)) }.getOrDefault(current.tileMode),
-                autoCacheLimitMb = pObj.optInt("autoCacheLimitMb", current.autoCacheLimitMb).coerceIn(100, 1000),
-                activityProfile = ActivityProfile.fromStored(pObj.optString("activityProfile", current.activityProfile.name)),
-                customIntervalSec = pObj.optInt("customIntervalSec", current.customIntervalSec).coerceIn(1, 30),
-                customMinDistanceM = pObj.optInt("customMinDistanceM", current.customMinDistanceM).coerceIn(1, 50),
-                hasSavedCamera = pObj.optBoolean("hasSavedCamera", current.hasSavedCamera),
-                lastMapLat = pObj.optDouble("lastMapLat", current.lastMapLat),
-                lastMapLon = pObj.optDouble("lastMapLon", current.lastMapLon),
-                lastMapZoom = pObj.optDouble("lastMapZoom", current.lastMapZoom.toDouble()).toFloat().coerceIn(2f, 18f),
-                recordCameraMode = runCatching {
-                    CameraOrientationMode.valueOf(pObj.optString("recordCameraMode", current.recordCameraMode.name))
-                }.getOrDefault(current.recordCameraMode),
-                showGhostTracks = pObj.optBoolean("showGhostTracks", current.showGhostTracks),
-                routeColorMode = runCatching {
-                    RouteColorMode.valueOf(pObj.optString("routeColorMode", current.routeColorMode.name))
-                }.getOrDefault(current.routeColorMode),
-                warmGpsStandby = pObj.optBoolean("warmGpsStandby", current.warmGpsStandby),
-                backupTreeUri = current.backupTreeUri,
-                lastBackupMs = current.lastBackupMs
-            )
-            prefsStore.restorePreferences(restoredPrefs)
-            restoredSettingsFlag = true
-        }
-
-        // Custom map sources
+        // Restore custom map sources FIRST so restored baseSourceId/overlaySourceId already exist in Room
         var restoredSources = 0
         val existingSourceIds = db.mapSourceDao().getAll().map { it.id }.toMutableSet()
         val srcArr = root.optJSONArray("customMapSources") ?: JSONArray()
@@ -285,6 +258,45 @@ object BackupManager {
                 existingSourceIds.add(id)
             }
             db.mapSourceDao().upsert(entity)
+        }
+
+        var restoredSettingsFlag = false
+        if (restoreSettings && root.has("preferences")) {
+            val pObj = root.getJSONObject("preferences")
+            val current = prefsStore.prefsFlow.first()
+            val recCam = runCatching {
+                CameraOrientationMode.valueOf(pObj.optString("recordCameraMode", current.recordCameraMode.name))
+            }.getOrDefault(current.recordCameraMode)
+            val mapOrient = pObj.optString("mapOrientationMode", "").takeIf { it.isNotBlank() }
+                ?.let { MapOrientationMode.fromStored(it) }
+                ?: if (recCam == CameraOrientationMode.POV) MapOrientationMode.POV_3D else current.mapOrientationMode
+            val restoredPrefs = UserMapPreferences(
+                baseSourceId = pObj.optString("baseSourceId", current.baseSourceId),
+                overlaySourceId = pObj.optString("overlaySourceId", current.overlaySourceId),
+                overlayOpacity = pObj.optDouble("overlayOpacity", current.overlayOpacity.toDouble()).toFloat().coerceIn(0f, 1f),
+                tileMode = runCatching { TileMode.valueOf(pObj.optString("tileMode", current.tileMode.name)) }.getOrDefault(current.tileMode),
+                autoCacheLimitMb = pObj.optInt("autoCacheLimitMb", current.autoCacheLimitMb).coerceIn(100, 1000),
+                activityProfile = ActivityProfile.fromStored(pObj.optString("activityProfile", current.activityProfile.name)),
+                customIntervalSec = pObj.optInt("customIntervalSec", current.customIntervalSec).coerceIn(1, 30),
+                customMinDistanceM = pObj.optInt("customMinDistanceM", current.customMinDistanceM).coerceIn(1, 50),
+                hasSavedCamera = pObj.optBoolean("hasSavedCamera", current.hasSavedCamera),
+                lastMapLat = pObj.optDouble("lastMapLat", current.lastMapLat),
+                lastMapLon = pObj.optDouble("lastMapLon", current.lastMapLon),
+                lastMapZoom = pObj.optDouble("lastMapZoom", current.lastMapZoom.toDouble()).toFloat().coerceIn(2f, 18f),
+                recordCameraMode = recCam,
+                mapOrientationMode = mapOrient,
+                showGhostTracks = pObj.optBoolean("showGhostTracks", current.showGhostTracks),
+                routeColorMode = runCatching {
+                    RouteColorMode.valueOf(pObj.optString("routeColorMode", current.routeColorMode.name))
+                }.getOrDefault(current.routeColorMode),
+                warmGpsStandby = pObj.optBoolean("warmGpsStandby", current.warmGpsStandby),
+                navAvoidRoads = pObj.optBoolean("navAvoidRoads", current.navAvoidRoads),
+                navVoiceEnabled = pObj.optBoolean("navVoiceEnabled", current.navVoiceEnabled),
+                backupTreeUri = current.backupTreeUri,
+                lastBackupMs = current.lastBackupMs
+            )
+            prefsStore.restorePreferences(restoredPrefs)
+            restoredSettingsFlag = true
         }
 
         // Viewpoints (deduplicate by name + close coordinates)
@@ -398,6 +410,93 @@ object BackupManager {
             restoredTracks++
         }
 
+        // Restore active Video Editor session (matched portably by track startedAtMs + title)
+        if (restoreSettings && root.has("activeVideoSession")) {
+            runCatching {
+                val vObj = root.getJSONObject("activeVideoSession")
+                val trackTitle = vObj.optString("trackTitle", "")
+                val trackStartedAtMs = vObj.optLong("trackStartedAtMs", -1L)
+                val matchedTrack = existingTracks.firstOrNull {
+                    abs(it.startedAtMs - trackStartedAtMs) <= 2000L && it.title == trackTitle
+                } ?: existingTracks.firstOrNull { abs(it.startedAtMs - trackStartedAtMs) <= 2000L }
+                if (matchedTrack != null) {
+                    val cObj = vObj.optJSONObject("config") ?: JSONObject()
+                    val resolution = runCatching {
+                        VideoResolution.valueOf(cObj.optString("resolution", VideoResolution.HD_720.name))
+                    }.getOrDefault(VideoResolution.HD_720)
+                    val cfg = VideoExportConfig(
+                        format = runCatching {
+                            VideoAspectFormat.valueOf(cObj.optString("format", VideoAspectFormat.VERTICAL_9_16.name))
+                        }.getOrDefault(VideoAspectFormat.VERTICAL_9_16),
+                        resolution = resolution,
+                        baseDurationSeconds = cObj.optInt("baseDurationSeconds", 28).coerceIn(10, 120),
+                        playbackSpeed = cObj.optDouble("playbackSpeed", 1.0).toFloat().coerceIn(0.25f, 4.0f),
+                        durationSeconds = cObj.optInt("durationSeconds", 28).coerceIn(10, 120),
+                        bitrateMbps = cObj.optInt("bitrateMbps", 3).coerceIn(1, 12),
+                        bitrateKbps = cObj.optInt("bitrateKbps", resolution.recommendedBitrateKbps)
+                            .coerceIn(resolution.minBitrateKbps, resolution.maxBitrateKbps),
+                        fps = cObj.optInt("fps", 30).coerceIn(24, 30),
+                        trimMeters = cObj.optDouble("trimMeters", 0.0).toFloat().coerceAtLeast(0f),
+                        cameraMode = runCatching {
+                            CameraOrientationMode.valueOf(cObj.optString("cameraMode", CameraOrientationMode.NORTH_UP.name))
+                        }.getOrDefault(CameraOrientationMode.NORTH_UP),
+                        routeColorMode = runCatching {
+                            RouteColorMode.valueOf(cObj.optString("routeColorMode", RouteColorMode.SOLID.name))
+                        }.getOrDefault(RouteColorMode.SOLID),
+                        pauseAtPhotos = cObj.optBoolean("pauseAtPhotos", true),
+                        pauseAtPeak = cObj.optBoolean("pauseAtPeak", true),
+                        soundtrack = runCatching {
+                            VideoSoundtrack.valueOf(cObj.optString("soundtrack", VideoSoundtrack.CAIRN_DRUMS.name))
+                        }.getOrDefault(VideoSoundtrack.CAIRN_DRUMS),
+                        soundtrackVolume = cObj.optDouble("soundtrackVolume", 0.65).toFloat().coerceIn(0f, 1f),
+                        mapZoomOffset = cObj.optDouble("mapZoomOffset", 0.0).toFloat()
+                            .coerceIn(VideoExportConfig.MIN_MAP_ZOOM_OFFSET, VideoExportConfig.MAX_MAP_ZOOM_OFFSET),
+                        customAudioUri = cObj.optString("customAudioUri", "").takeIf { it.isNotBlank() },
+                        customAudioName = cObj.optString("customAudioName", "").takeIf { it.isNotBlank() },
+                        customAudioDurationMs = cObj.optLong("customAudioDurationMs", 0L),
+                        customAudioStartMs = cObj.optLong("customAudioStartMs", 0L)
+                    )
+                    val pinsArr = vObj.optJSONArray("photoPins") ?: JSONArray()
+                    val pins = ArrayList<PhotoPinItem>(pinsArr.length())
+                    for (pi in 0 until pinsArr.length()) {
+                        val po = pinsArr.optJSONObject(pi) ?: continue
+                        pins.add(
+                            PhotoPinItem(
+                                id = po.optString("id", "pin_$pi"),
+                                uriString = po.optString("uriString", ""),
+                                fileName = po.optString("fileName", ""),
+                                lat = if (po.has("lat")) po.optDouble("lat") else null,
+                                lon = if (po.has("lon")) po.optDouble("lon") else null,
+                                timestampMs = if (po.has("timestampMs")) po.optLong("timestampMs") else null,
+                                matchSource = po.optString("matchSource", "Manuale"),
+                                progress = po.optDouble("progress", 0.5).toFloat().coerceIn(0.03f, 0.96f),
+                                hasExifGps = po.optBoolean("hasExifGps", false),
+                                hasExifTime = po.optBoolean("hasExifTime", false),
+                                noteText = po.optString("noteText", "").takeIf { it.isNotBlank() }
+                            )
+                        )
+                    }
+                    prefsStore.saveVideoSession(
+                        SavedVideoSession(
+                            trackId = matchedTrack.id,
+                            baseSourceId = vObj.optString("baseSourceId", "").takeIf { it.isNotBlank() },
+                            overlaySourceId = vObj.optString("overlaySourceId", "").takeIf { it.isNotBlank() },
+                            config = cfg,
+                            photoPins = pins,
+                            photoFilter = runCatching {
+                                PhotoPlacementFilter.valueOf(vObj.optString("photoFilter", PhotoPlacementFilter.ALL.name))
+                            }.getOrDefault(PhotoPlacementFilter.ALL),
+                            photoAddMode = runCatching {
+                                PhotoAddMode.valueOf(vObj.optString("photoAddMode", PhotoAddMode.AUTO_EXIF.name))
+                            }.getOrDefault(PhotoAddMode.AUTO_EXIF),
+                            exportFilePath = null,
+                            exportGalleryUri = null
+                        )
+                    )
+                }
+            }
+        }
+
         return BackupRestoreSummary(
             restoredTracks = restoredTracks,
             restoredViewpoints = restoredVps,
@@ -445,7 +544,11 @@ object BackupManager {
         return true
     }
 
-    private suspend fun buildFullBackupJson(db: SentieroDatabase, prefs: UserMapPreferences): String {
+    private suspend fun buildFullBackupJson(
+        db: SentieroDatabase,
+        prefs: UserMapPreferences,
+        prefsStore: PreferencesStore
+    ): String {
         val root = JSONObject()
         root.put("app", "Cairn")
         root.put("formatVersion", FORMAT_VERSION)
@@ -465,11 +568,68 @@ object BackupManager {
             put("lastMapLon", prefs.lastMapLon)
             put("lastMapZoom", prefs.lastMapZoom.toDouble())
             put("recordCameraMode", prefs.recordCameraMode.name)
+            put("mapOrientationMode", prefs.mapOrientationMode.name)
             put("showGhostTracks", prefs.showGhostTracks)
             put("routeColorMode", prefs.routeColorMode.name)
             put("warmGpsStandby", prefs.warmGpsStandby)
+            put("navAvoidRoads", prefs.navAvoidRoads)
+            put("navVoiceEnabled", prefs.navVoiceEnabled)
         }
         root.put("preferences", prefObj)
+
+        prefsStore.readVideoSession()?.let { vs ->
+            val track = db.trackDao().getTrackById(vs.trackId)
+            if (track != null) {
+                val cfg = vs.config
+                val pinsArr = JSONArray()
+                for (pin in vs.photoPins) {
+                    pinsArr.put(JSONObject().apply {
+                        put("id", pin.id)
+                        put("uriString", pin.uriString)
+                        put("fileName", pin.fileName)
+                        if (pin.lat != null) put("lat", pin.lat)
+                        if (pin.lon != null) put("lon", pin.lon)
+                        if (pin.timestampMs != null) put("timestampMs", pin.timestampMs)
+                        put("matchSource", pin.matchSource)
+                        put("progress", pin.progress.toDouble())
+                        put("hasExifGps", pin.hasExifGps)
+                        put("hasExifTime", pin.hasExifTime)
+                        if (!pin.noteText.isNullOrBlank()) put("noteText", pin.noteText)
+                    })
+                }
+                root.put("activeVideoSession", JSONObject().apply {
+                    put("trackTitle", track.title)
+                    put("trackStartedAtMs", track.startedAtMs)
+                    if (!vs.baseSourceId.isNullOrBlank()) put("baseSourceId", vs.baseSourceId)
+                    if (!vs.overlaySourceId.isNullOrBlank()) put("overlaySourceId", vs.overlaySourceId)
+                    put("photoFilter", vs.photoFilter.name)
+                    put("photoAddMode", vs.photoAddMode.name)
+                    put("photoPins", pinsArr)
+                    put("config", JSONObject().apply {
+                        put("format", cfg.format.name)
+                        put("resolution", cfg.resolution.name)
+                        put("baseDurationSeconds", cfg.baseDurationSeconds)
+                        put("playbackSpeed", cfg.playbackSpeed.toDouble())
+                        put("durationSeconds", cfg.durationSeconds)
+                        put("bitrateMbps", cfg.bitrateMbps)
+                        put("bitrateKbps", cfg.bitrateKbps)
+                        put("fps", cfg.fps)
+                        put("trimMeters", cfg.trimMeters.toDouble())
+                        put("cameraMode", cfg.cameraMode.name)
+                        put("routeColorMode", cfg.routeColorMode.name)
+                        put("pauseAtPhotos", cfg.pauseAtPhotos)
+                        put("pauseAtPeak", cfg.pauseAtPeak)
+                        put("soundtrack", cfg.soundtrack.name)
+                        put("soundtrackVolume", cfg.soundtrackVolume.toDouble())
+                        put("mapZoomOffset", cfg.mapZoomOffset.toDouble())
+                        if (!cfg.customAudioUri.isNullOrBlank()) put("customAudioUri", cfg.customAudioUri)
+                        if (!cfg.customAudioName.isNullOrBlank()) put("customAudioName", cfg.customAudioName)
+                        put("customAudioDurationMs", cfg.customAudioDurationMs)
+                        put("customAudioStartMs", cfg.customAudioStartMs)
+                    })
+                })
+            }
+        }
 
         val srcArr = JSONArray()
         db.mapSourceDao().getAll().filter { !it.isPreset }.forEach { s ->
@@ -621,7 +781,8 @@ object BackupManager {
         val docId: String,
         val uri: Uri,
         val name: String,
-        val isDir: Boolean
+        val isDir: Boolean,
+        val lastModifiedMs: Long = 0L
     )
 
     private fun listTreeChildren(
@@ -637,7 +798,8 @@ object BackupManager {
                 arrayOf(
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
                 ),
                 null,
                 null,
@@ -647,12 +809,14 @@ object BackupManager {
                     val docId = c.getString(0) ?: continue
                     val name = c.getString(1) ?: continue
                     val mime = c.getString(2) ?: ""
+                    val modified = if (!c.isNull(3)) c.getLong(3) else 0L
                     out.add(
                         TreeChild(
                             docId = docId,
                             uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId),
                             name = name,
-                            isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                            isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR,
+                            lastModifiedMs = modified
                         )
                     )
                 }

@@ -80,6 +80,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.audio.CustomAudioPreviewPlayer
@@ -175,11 +178,27 @@ fun VideoEditorScreen(
 
     var isPlaying by rememberSaveable { mutableStateOf(true) }
     var playheadT by rememberSaveable { mutableFloatStateOf(0.28f) }
+    var isAppResumed by remember { mutableStateOf(true) }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val soundtrackPlayer = remember { LiveSoundtrackPlayer() }
     val customAudioPlayer = remember { CustomAudioPreviewPlayer() }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        isAppResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isAppResumed = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isAppResumed = false
+                    soundtrackPlayer.stop()
+                    customAudioPlayer.stop()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             soundtrackPlayer.stop()
             customAudioPlayer.stop()
         }
@@ -196,6 +215,7 @@ fun VideoEditorScreen(
 
     LaunchedEffect(
         isPlaying,
+        isAppResumed,
         config.soundtrack,
         config.customAudioUri,
         config.customAudioStartMs,
@@ -203,7 +223,7 @@ fun VideoEditorScreen(
         track?.id,
         exportProgress.isExporting
     ) {
-        val shouldPlay = isPlaying && track != null && !exportProgress.isExporting
+        val shouldPlay = isPlaying && isAppResumed && track != null && !exportProgress.isExporting
         val audioUriStr = config.customAudioUri
         if (shouldPlay && config.soundtrack == VideoSoundtrack.CUSTOM && !audioUriStr.isNullOrBlank()) {
             soundtrackPlayer.stop()
@@ -225,10 +245,10 @@ fun VideoEditorScreen(
         }
     }
 
-    LaunchedEffect(isPlaying, track?.id, config.durationSeconds) {
-        if (!isPlaying || track == null) return@LaunchedEffect
+    LaunchedEffect(isPlaying, isAppResumed, track?.id, config.durationSeconds) {
+        if (!isPlaying || !isAppResumed || track == null) return@LaunchedEffect
         var lastFrameNs = 0L
-        while (isPlaying && track != null) {
+        while (isPlaying && isAppResumed && track != null) {
             withFrameNanos { nowNs ->
                 if (lastFrameNs != 0L) {
                     val dtSec = ((nowNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
@@ -251,10 +271,30 @@ fun VideoEditorScreen(
         GeoUtils.computeRouteMetrics(trimmedPoints, config.routeColorMode)
     }
     val bbox = remember(trimmedPoints) { GeoUtils.computeBoundingBox(trimmedPoints) }
-    val tileZoom = remember(bbox, config.format, config.mapZoomOffset) {
-        val base = bbox?.let { ReliveFrameRenderer.chooseBestZoom(it, config.format.width, config.format.height) } ?: 13
-        val clampedOff = config.mapZoomOffset.coerceIn(VideoExportConfig.MIN_MAP_ZOOM_OFFSET, VideoExportConfig.MAX_MAP_ZOOM_OFFSET)
-        (base + clampedOff.toInt()).coerceIn(5, 16)
+    val tileZoom = remember(bbox, trimmedPoints, config.format, config.mapZoomOffset, config.cameraMode) {
+        if (bbox == null || trimmedPoints.isEmpty()) 13 else {
+            val fmtW = config.format.width
+            val fmtH = config.format.height
+            val isPov = config.cameraMode == CameraOrientationMode.POV
+            val ovTilt = if (isPov) 28f else 24f
+            val ovPivotY = if (fmtW == fmtH || fmtW > fmtH) 0.545f else 0.525f
+            val ovZoom = ReliveFrameRenderer.computeOverviewFitZoom(
+                bbox = bbox,
+                points = trimmedPoints,
+                viewW = fmtW,
+                viewH = fmtH,
+                scale = 1f,
+                overviewTiltDeg = ovTilt,
+                overviewPivotY = ovPivotY
+            )
+            val extentBoost = ((13.5f - ovZoom) * 0.30f).coerceIn(0f, 1.65f)
+            val followZoomBoost = (if (isPov) 0.62f else 0.50f) + extentBoost
+            val clampedOff = config.mapZoomOffset.coerceIn(
+                VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
+                VideoExportConfig.MAX_MAP_ZOOM_OFFSET
+            )
+            (ovZoom + followZoomBoost + clampedOff).toInt().coerceIn(5, 16)
+        }
     }
 
     LazyColumn(

@@ -992,6 +992,267 @@ class NavigationSimulationTest {
         assertEquals("content://media/external/video/media/99", restoredVideo.exportGalleryUri)
     }
 
+    @Test
+    fun `overview zoom is scale invariant across preview 720p 1080p and tracks route extent`() {
+        // Build 3 loops of very different geographic extents around Tuscany
+        fun makeLoop(dLat: Double, dLon: Double): List<TrackPointEntity> = (0..120).map { i ->
+            val theta = (i.toDouble() / 120.0) * 2.0 * Math.PI
+            TrackPointEntity(
+                trackId = 10L,
+                segmentIndex = 0,
+                lat = 43.82 + dLat * kotlin.math.cos(theta),
+                lon = 10.95 + dLon * kotlin.math.sin(theta),
+                ele = 180.0 + 100.0 * kotlin.math.sin(theta),
+                timeMs = 1_700_000_000_000L + i * 30_000L,
+                speedMs = 4.0f,
+                accuracyM = 4.0f
+            )
+        }
+        val shortHike = makeLoop(0.008, 0.011)   // ~2.5 km
+        val medLoop = makeLoop(0.027, 0.038)     // ~23 km Montalbano-like loop from screenshot
+        val longTour = makeLoop(0.18, 0.25)      // ~110 km extended tour
+
+        val ovShort = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+            GeoUtils.computeBoundingBox(shortHike)!!, shortHike, 1920, 1080, 1f, 24f, 0.545f
+        )
+        val ovMed1080 = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+            GeoUtils.computeBoundingBox(medLoop)!!, medLoop, 1920, 1080, 1f, 24f, 0.545f
+        )
+        val ovMed720 = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+            GeoUtils.computeBoundingBox(medLoop)!!, medLoop, 1280, 720, 720f / 1080f, 24f, 0.545f
+        )
+        val ovMedPreview = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+            GeoUtils.computeBoundingBox(medLoop)!!, medLoop, 1000, 562, 562f / 1080f, 24f, 0.545f
+        )
+        val ovLong = com.example.video.ReliveFrameRenderer.computeOverviewFitZoom(
+            GeoUtils.computeBoundingBox(longTour)!!, longTour, 1920, 1080, 1f, 24f, 0.545f
+        )
+
+        // Track extent strictly drives overview zoom
+        assertTrue("Short hike ($ovShort) must zoom closer than 23km loop ($ovMed1080)", ovShort > ovMed1080 + 1.0f)
+        assertTrue("23km loop ($ovMed1080) must zoom closer than 110km tour ($ovLong)", ovMed1080 > ovLong + 1.5f)
+
+        // Scale invariance: Preview, 720p, and 1080p must compute the EXACT same framing zoom
+        assertEquals("720p overview zoom must match 1080p", ovMed1080, ovMed720, 0.03f)
+        assertEquals("Preview overview zoom must match 1080p", ovMed1080, ovMedPreview, 0.04f)
+
+        // Verify the 23km loop actually fills the preview frame (NOT a tiny ~24% speck!)
+        val medBbox = GeoUtils.computeBoundingBox(medLoop)!!
+        val (cWx, cWy) = GeoUtils.latLonToWorldNormalized((medBbox.minLat + medBbox.maxLat) / 2.0, (medBbox.minLon + medBbox.maxLon) / 2.0)
+        val scalePrev = 562f / 1080f
+        val pivotX = 500f
+        val pivotY = 562f * 0.545f
+        val persp = com.example.maps.Map3DCamera.buildPerspectiveMatrix(
+            pivotX, pivotY, 0f, 24f, 1000f, 562f, 1f + 0.14f * (24f / 46f), 1.24f
+        )
+        val mv = FloatArray(9).also { persp.getValues(it) }
+        val worldPx = (256.0 * Math.pow(2.0, ovMedPreview.toDouble()) * scalePrev).toFloat()
+        var minY = Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (pt in medLoop) {
+            val (wx, wy) = GeoUtils.latLonToWorldNormalized(pt.lat, pt.lon)
+            val hp = com.example.maps.Map3DCamera.projectHomogeneous(
+                mv,
+                pivotX + ((wx - cWx) * worldPx).toFloat(),
+                pivotY + ((wy - cWy) * worldPx).toFloat()
+            )
+            assertTrue(hp.isInFront)
+            val sy = hp.y / hp.w
+            if (sy < minY) minY = sy
+            if (sy > maxY) maxY = sy
+        }
+        val heightFrac = (maxY - minY) / 562f
+        assertTrue("23km loop in 16:9 preview should fill >= 55% of frame height, got $heightFrac", heightFrac >= 0.55f)
+        assertTrue("23km loop top ($minY) must clear top stats ribbon", minY >= 150f * scalePrev)
+    }
+
+    @Test
+    fun `backup v2 round-trip restores custom maps orientation nav flags and video session after clean wipe`() = runBlocking {
+        val db1 = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.SentieroDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val db2 = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.SentieroDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = com.example.data.PreferencesStore(context)
+        val backupFile = java.io.File(context.cacheDir, "cairn_v2_test_backup.json")
+        try {
+            // Seed custom map source with ?apikey= template (e.g. optional Thunderforest-style map)
+            val customSrc = com.example.data.MapSourceEntity(
+                id = "custom_tf_outdoors",
+                name = "Thunderforest Custom",
+                type = com.example.data.SourceType.XYZ.name,
+                urlTemplate = "https://tile.thunderforest.com/outdoors/{z}/{x}/{y}.png?apikey=DEMO_KEY",
+                attribution = "Thunderforest",
+                isPreset = false
+            )
+            db1.mapSourceDao().upsert(customSrc)
+
+            val trackPts = buildSegment(44.10, 10.90, 44.12, 10.92, 12)
+            val startedMs = 1_735_000_000_000L
+            val origTrackId = db1.trackDao().insertTrack(
+                com.example.data.TrackEntity(
+                    title = "Anello Backup",
+                    activityProfile = ActivityProfile.BIKE.displayName,
+                    startedAtMs = startedMs,
+                    endedAtMs = startedMs + 60_000L,
+                    durationMs = 60_000L,
+                    distanceMeters = 2_800.0,
+                    elevationGainM = 120.0,
+                    elevationLossM = 120.0,
+                    maxAltitudeM = 620.0,
+                    maxSpeedKmh = 28.0,
+                    pointCount = trackPts.size,
+                    segmentCount = 1,
+                    gpxFilePath = ""
+                )
+            )
+            db1.trackDao().insertPoints(trackPts.map { it.copy(trackId = origTrackId) })
+            db1.viewpointDao().insert(
+                com.example.data.ViewpointEntity(
+                    name = "Passo Test",
+                    note = "Ottima vista",
+                    category = com.example.data.ViewpointCategory.PANORAMA.name,
+                    lat = 44.11,
+                    lon = 10.91,
+                    ele = 620.0,
+                    createdAtMs = startedMs + 10_000L
+                )
+            )
+
+            // Save user map choices, orientation, nav flags, camera, and active video session
+            prefs.restorePreferences(
+                com.example.data.UserMapPreferences(
+                    baseSourceId = customSrc.id,
+                    overlaySourceId = "waymarked_hiking",
+                    overlayOpacity = 0.65f,
+                    activityProfile = ActivityProfile.BIKE,
+                    hasSavedCamera = true,
+                    lastMapLat = 44.1123,
+                    lastMapLon = 10.9145,
+                    lastMapZoom = 13.5f,
+                    recordCameraMode = com.example.data.CameraOrientationMode.POV,
+                    mapOrientationMode = com.example.data.MapOrientationMode.POV_3D,
+                    navAvoidRoads = false,
+                    navVoiceEnabled = false
+                )
+            )
+            val savedCfg = com.example.data.VideoExportConfig(
+                format = com.example.data.VideoAspectFormat.LANDSCAPE_16_9,
+                resolution = com.example.data.VideoResolution.FHD_1080,
+                durationSeconds = 32,
+                baseDurationSeconds = 32,
+                bitrateMbps = 6,
+                bitrateKbps = 6_000,
+                mapZoomOffset = 2.0f,
+                cameraMode = com.example.data.CameraOrientationMode.POV
+            )
+            prefs.saveVideoSession(
+                com.example.data.SavedVideoSession(
+                    trackId = origTrackId,
+                    baseSourceId = "esri_imagery",
+                    overlaySourceId = customSrc.id,
+                    config = savedCfg,
+                    photoPins = listOf(
+                        com.example.data.PhotoPinItem(
+                            id = "bp1",
+                            uriString = "content://media/external/images/media/7",
+                            fileName = "cima.jpg",
+                            progress = 0.6f,
+                            noteText = "Vetta"
+                        )
+                    ),
+                    photoFilter = com.example.data.PhotoPlacementFilter.EXIF_GPS,
+                    photoAddMode = com.example.data.PhotoAddMode.AUTO_EXIF,
+                    exportFilePath = "/tmp/old_install.mp4",
+                    exportGalleryUri = "content://media/old/video"
+                )
+            )
+
+            // Export v2 backup JSON
+            val exportUri = android.net.Uri.fromFile(backupFile)
+            val exportRes = com.example.data.BackupManager.exportToUri(context, db1, prefs, exportUri)
+            assertTrue("Backup export failed: ${exportRes.exceptionOrNull()}", exportRes.isSuccess)
+            val rawJson = org.json.JSONObject(backupFile.readText(Charsets.UTF_8))
+            assertEquals(2, rawJson.getInt("formatVersion"))
+
+            // Simulate uninstall + reinstall (reset prefs + clear video session + fresh empty DB db2)
+            prefs.restorePreferences(com.example.data.UserMapPreferences())
+            prefs.clearVideoSession()
+            // Insert a dummy track in db2 so the restored track gets a DIFFERENT Room ID
+            db2.trackDao().insertTrack(
+                com.example.data.TrackEntity(
+                    title = "Traccia Preesistente",
+                    activityProfile = ActivityProfile.HIKE.displayName,
+                    startedAtMs = 1_600_000_000_000L,
+                    endedAtMs = 1_600_000_010_000L,
+                    durationMs = 10_000L,
+                    distanceMeters = 500.0,
+                    elevationGainM = 20.0,
+                    elevationLossM = 10.0,
+                    maxAltitudeM = 300.0,
+                    maxSpeedKmh = 5.0,
+                    pointCount = 2,
+                    segmentCount = 1,
+                    gpxFilePath = ""
+                )
+            )
+
+            val restoreRes = com.example.data.BackupManager.restoreFromFileUri(
+                context = context,
+                db = db2,
+                prefsStore = prefs,
+                sourceUri = exportUri,
+                restoreSettings = true
+            )
+            assertTrue("Backup restore failed: ${restoreRes.exceptionOrNull()}", restoreRes.isSuccess)
+            val summary = restoreRes.getOrThrow()
+            assertEquals(1, summary.restoredMapSources)
+            assertEquals(1, summary.restoredTracks)
+            assertEquals(1, summary.restoredViewpoints)
+            assertTrue(summary.restoredSettings)
+
+            // Verify custom map source restored with ?apikey= intact
+            val restoredSrc = db2.mapSourceDao().getAll().find { it.id == customSrc.id }
+            assertNotNull(restoredSrc)
+            assertTrue(restoredSrc!!.urlTemplate.contains("?apikey=DEMO_KEY"))
+
+            // Verify map preferences, orientation mode, and nav flags restored
+            val restoredPrefs = prefs.readFastPrefsSnapshot()
+            assertEquals(customSrc.id, restoredPrefs.baseSourceId)
+            assertEquals("waymarked_hiking", restoredPrefs.overlaySourceId)
+            assertEquals(0.65f, restoredPrefs.overlayOpacity, 1e-4f)
+            assertEquals(com.example.data.MapOrientationMode.POV_3D, restoredPrefs.mapOrientationMode)
+            assertFalse(restoredPrefs.navAvoidRoads)
+            assertFalse(restoredPrefs.navVoiceEnabled)
+            assertTrue(restoredPrefs.hasSavedCamera)
+            assertEquals(44.1123, restoredPrefs.lastMapLat, 1e-5)
+            assertEquals(10.9145, restoredPrefs.lastMapLon, 1e-5)
+            assertEquals(13.5f, restoredPrefs.lastMapZoom, 1e-4f)
+
+            // Verify activeVideoSession re-linked to the NEW track ID in db2
+            val newTrack = db2.trackDao().getCompletedTracks().first { it.title == "Anello Backup" }
+            assertTrue("Expected restored track to receive a different Room ID", newTrack.id != origTrackId)
+            val restoredVideo = prefs.readVideoSession()
+            assertNotNull(restoredVideo)
+            assertEquals(newTrack.id, restoredVideo!!.trackId)
+            assertEquals("esri_imagery", restoredVideo.baseSourceId)
+            assertEquals(customSrc.id, restoredVideo.overlaySourceId)
+            assertEquals(com.example.data.VideoAspectFormat.LANDSCAPE_16_9, restoredVideo.config.format)
+            assertEquals(com.example.data.VideoResolution.FHD_1080, restoredVideo.config.resolution)
+            assertEquals(2.0f, restoredVideo.config.mapZoomOffset, 1e-4f)
+            assertEquals(com.example.data.PhotoPlacementFilter.EXIF_GPS, restoredVideo.photoFilter)
+            assertEquals(1, restoredVideo.photoPins.size)
+            assertEquals("Vetta", restoredVideo.photoPins.first().noteText)
+            assertEquals(null, restoredVideo.exportFilePath)
+            assertEquals(null, restoredVideo.exportGalleryUri)
+        } finally {
+            backupFile.delete()
+            db1.close()
+            db2.close()
+        }
+    }
+
     private fun buildSegment(
         lat0: Double,
         lon0: Double,

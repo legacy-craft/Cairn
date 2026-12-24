@@ -411,11 +411,11 @@ object ReliveFrameRenderer {
         val (wx2, wy2) = GeoUtils.latLonToWorldNormalized(bbox.minLat, bbox.maxLon)
         val dx = max(abs(wx2 - wx1), 0.0001)
         val dy = max(abs(wy2 - wy1), 0.0001)
-        val targetW = viewW * 0.72
-        val targetH = viewH * 0.50
+        val targetW = viewW * 0.80
+        val targetH = viewH * 0.66
         val zX = ln(targetW / (dx * 256.0)) / ln(2.0)
         val zY = ln(targetH / (dy * 256.0)) / ln(2.0)
-        return min(zX, zY).toFloat().coerceIn(4.5f, 16.0f)
+        return min(zX, zY).toFloat().coerceIn(3.5f, 16.5f)
     }
 
     fun chooseBestZoom(bbox: BoundingBox, viewW: Int, viewH: Int): Int {
@@ -432,16 +432,26 @@ object ReliveFrameRenderer {
         overviewPivotY: Float,
         depthFactor: Float = 1.24f
     ): Float {
-        var candZoom = exactFitZoom(bbox, viewW, viewH) - 0.12f
-        if (points.isEmpty() || viewW <= 0 || viewH <= 0) return candZoom.coerceIn(4.0f, 16.5f)
+        val safeScale = scale.coerceAtLeast(0.05f)
+        if (viewW <= 0 || viewH <= 0) return 12.0f
+        // Normalize into canonical 1080p reference space so Preview, 720p, and 1080p match identically
+        val refW = (viewW / safeScale).roundToInt().coerceAtLeast(100)
+        val refH = (viewH / safeScale).roundToInt().coerceAtLeast(100)
+        val roughZoom = exactFitZoom(bbox, refW, refH)
+        if (points.isEmpty()) return roughZoom.coerceIn(3.5f, 16.2f)
 
         val centerLat = (bbox.minLat + bbox.maxLat) / 2.0
         val centerLon = (bbox.minLon + bbox.maxLon) / 2.0
         val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(centerLat, centerLon)
 
-        val deltas = ArrayList<Pair<Double, Double>>(52)
-        val stride = (points.size / 44).coerceAtLeast(1)
+        // Sample up to ~80 track points plus explicit extrema & start/end so every real point fits tightly
+        val deltas = ArrayList<Pair<Double, Double>>(92)
+        val stride = (points.size / 76).coerceAtLeast(1)
         var idx = 0
+        var minLatPt = points.first()
+        var maxLatPt = points.first()
+        var minLonPt = points.first()
+        var maxLonPt = points.first()
         while (idx < points.size) {
             val pt = points[idx]
             val (wx, wy) = GeoUtils.latLonToWorldNormalized(pt.lat, pt.lon)
@@ -449,22 +459,23 @@ object ReliveFrameRenderer {
             if (idx == points.lastIndex) break
             idx = (idx + stride).coerceAtMost(points.lastIndex)
         }
-        val corners = arrayOf(
-            bbox.maxLat to bbox.minLon,
-            bbox.maxLat to bbox.maxLon,
-            bbox.minLat to bbox.minLon,
-            bbox.minLat to bbox.maxLon
-        )
-        for ((lat, lon) in corners) {
-            val (wx, wy) = GeoUtils.latLonToWorldNormalized(lat, lon)
+        for (pt in points) {
+            if (pt.lat < minLatPt.lat) minLatPt = pt
+            if (pt.lat > maxLatPt.lat) maxLatPt = pt
+            if (pt.lon < minLonPt.lon) minLonPt = pt
+            if (pt.lon > maxLonPt.lon) maxLonPt = pt
+        }
+        for (pt in arrayOf(points.first(), points.last(), minLatPt, maxLatPt, minLonPt, maxLonPt)) {
+            val (wx, wy) = GeoUtils.latLonToWorldNormalized(pt.lat, pt.lon)
             deltas.add((wx - cWx) to (wy - cWy))
         }
 
         val pivotX = viewW / 2f
         val pivotY = viewH * overviewPivotY
-        val safeLeft = viewW * 0.09f
-        val safeRight = viewW * 0.91f
-        val safeTop = max(164f * scale, viewH * 0.135f)
+        val safeLeft = viewW * 0.085f
+        val safeRight = viewW * 0.915f
+        // Keep generous clearance below the top stats ribbon (38..122*scale) for the PARTENZA flag
+        val safeTop = max(172f * safeScale, viewH * 0.16f)
         val safeBottom = viewH * 0.88f
 
         val tiltFrac = (overviewTiltDeg / 46f).coerceIn(0f, 1f)
@@ -483,46 +494,32 @@ object ReliveFrameRenderer {
             FloatArray(9).also { m.getValues(it) }
         }
 
-        for (iter in 0 until 5) {
-            val worldPx = (256.0 * 2.0.pow(candZoom.toDouble()) * scale).toFloat()
-            var behindCamera = false
-            var maxRatio = 0f
+        fun fits(candZoom: Float): Boolean {
+            val worldPx = (256.0 * 2.0.pow(candZoom.toDouble()) * safeScale).toFloat()
             for (d in deltas) {
                 val sx0 = pivotX + (d.first * worldPx).toFloat()
                 val sy0 = pivotY + (d.second * worldPx).toFloat()
                 for (mv in orbitMats) {
                     val h = Map3DCamera.projectHomogeneous(mv, sx0, sy0)
-                    if (!h.isInFront) {
-                        behindCamera = true
-                        break
-                    }
+                    if (!h.isInFront) return false
                     val sx = h.x / h.w
                     val sy = h.y / h.w
-                    if (sx < safeLeft) {
-                        maxRatio = max(maxRatio, (pivotX - sx) / (pivotX - safeLeft).coerceAtLeast(1f))
-                    } else if (sx > safeRight) {
-                        maxRatio = max(maxRatio, (sx - pivotX) / (safeRight - pivotX).coerceAtLeast(1f))
-                    }
-                    if (sy < safeTop) {
-                        maxRatio = max(maxRatio, (pivotY - sy) / (pivotY - safeTop).coerceAtLeast(1f))
-                    } else if (sy > safeBottom) {
-                        maxRatio = max(maxRatio, (sy - pivotY) / (safeBottom - pivotY).coerceAtLeast(1f))
+                    if (sx < safeLeft || sx > safeRight || sy < safeTop || sy > safeBottom) {
+                        return false
                     }
                 }
-                if (behindCamera) break
             }
-            if (behindCamera) {
-                candZoom = (candZoom - 1.0f).coerceAtLeast(4.0f)
-                continue
-            }
-            if (maxRatio > 1.005f) {
-                val step = (ln(maxRatio.toDouble()) / ln(2.0)).toFloat() + 0.04f
-                candZoom = (candZoom - step).coerceAtLeast(4.0f)
-            } else {
-                break
-            }
+            return true
         }
-        return candZoom.coerceIn(4.0f, 16.5f)
+
+        // Bidirectional binary search finds the exact tightest zoom where the entire track fits
+        var lo = 3.5f
+        var hi = 16.5f
+        for (iter in 0 until 18) {
+            val mid = (lo + hi) * 0.5f
+            if (fits(mid)) lo = mid else hi = mid
+        }
+        return (lo - 0.06f).coerceIn(3.5f, 16.2f)
     }
 
     fun computeCameraBearing(
@@ -683,14 +680,13 @@ object ReliveFrameRenderer {
             overviewPivotY = overviewPivotY,
             depthFactor = depthFactor
         )
-        // Adaptive panoramic follow camera: scales gently closer on extended tours while always zooming
-        // all the way out to full-track overviewZoom at the end regardless of userZoomOffset.
-        val extentBoost = ((13.0f - overviewZoom) * 0.28f).coerceIn(0f, 1.45f)
+        // Adaptive panoramic follow camera anchored to overviewZoom: scales gently closer on extended tours
+        // while always zooming all the way out to full-track overviewZoom at the end regardless of userZoomOffset.
+        val extentBoost = ((13.5f - overviewZoom) * 0.30f).coerceIn(0f, 1.65f)
         val followZoomBoost = (if (isPov) 0.62f else 0.50f) + extentBoost
-        val baseFitZoom = exactFitZoom(bbox, config.format.width, config.format.height)
         val smoothPeakZoom = 0.18f * sample.peakBump
-        val followZoom = (baseFitZoom + followZoomBoost + smoothPeakZoom + userZoomOffset).coerceIn(5.0f, 18.5f)
-        val camZoom = (followZoom + (overviewZoom - followZoom) * closingOverviewWeight).coerceIn(4.0f, 18.5f)
+        val followZoom = (overviewZoom + followZoomBoost + smoothPeakZoom + userZoomOffset).coerceIn(4.5f, 18.0f)
+        val camZoom = (followZoom + (overviewZoom - followZoom) * closingOverviewWeight).coerceIn(3.5f, 18.0f)
         val scaleFactor = 2.0.pow((camZoom - tileZoom).toDouble()).toFloat()
         val tileSizePx = 256f * scaleFactor * scale
         val numTiles = 1 shl tileZoom
@@ -726,7 +722,7 @@ object ReliveFrameRenderer {
 
         // Crisp dynamic tile zoom selection: track camZoom accurately across both close follow-cam
         // and wide closing overview without forcing tiny high-zoom tiles during overview zoom-out.
-        val renderTileZoom = camZoom.roundToInt().coerceIn(4, (tileZoom + 2).coerceAtMost(16))
+        val renderTileZoom = camZoom.roundToInt().coerceIn(4, 16)
         val renderScaleFactor = 2.0.pow((camZoom - renderTileZoom).toDouble()).toFloat()
         val renderTileSizePx = 256f * renderScaleFactor * scale
         val renderNumTiles = 1 shl renderTileZoom

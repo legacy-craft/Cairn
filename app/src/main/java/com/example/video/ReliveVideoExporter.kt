@@ -76,17 +76,41 @@ object ReliveVideoExporter {
             val cumDist = GeoUtils.cumulativeDistances(trimmedPoints)
             val width = config.exportWidth
             val height = config.exportHeight
-            val baseZoom = ReliveFrameRenderer.chooseBestZoom(bbox, config.format.width, config.format.height)
+            val fmtW = config.format.width
+            val fmtH = config.format.height
+            val isPov = config.cameraMode == com.example.data.CameraOrientationMode.POV
+            val ovTilt = if (isPov) 28f else 24f
+            val ovPivotY = if (fmtW == fmtH || fmtW > fmtH) 0.545f else 0.525f
+            val ovZoom = ReliveFrameRenderer.computeOverviewFitZoom(
+                bbox = bbox,
+                points = trimmedPoints,
+                viewW = fmtW,
+                viewH = fmtH,
+                scale = 1f,
+                overviewTiltDeg = ovTilt,
+                overviewPivotY = ovPivotY
+            )
+            val extentBoost = ((13.5f - ovZoom) * 0.30f).coerceIn(0f, 1.65f)
+            val followZoomBoost = (if (isPov) 0.62f else 0.50f) + extentBoost
             val clampedZoomOff = config.mapZoomOffset.coerceIn(
                 com.example.data.VideoExportConfig.MIN_MAP_ZOOM_OFFSET,
                 com.example.data.VideoExportConfig.MAX_MAP_ZOOM_OFFSET
             )
-            val tileZoom = (baseZoom + clampedZoomOff.toInt()).coerceIn(5, 16)
+            val tileZoom = (ovZoom + followZoomBoost + clampedZoomOff).toInt().coerceIn(5, 16)
+            val aspect = fmtW.toFloat() / fmtH.toFloat().coerceAtLeast(1f)
             val allowNet = tileMode == TileMode.AUTO
 
-            // Step 1: Pre-load bounding box tiles before encoding starts
+            // Step 1: Pre-load full overview viewport + padded bbox + corridor tiles before encoding starts
             onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, 0, 0), 0.05f))
-            val baseTiles = tileEngine.preloadTrackTiles(baseSource, bbox, tileZoom, allowNet, trackPoints = trimmedPoints) { d, t ->
+            val baseTiles = tileEngine.preloadTrackTiles(
+                source = baseSource,
+                bbox = bbox,
+                zoom = tileZoom,
+                allowNetwork = allowNet,
+                trackPoints = trimmedPoints,
+                overviewZoom = ovZoom,
+                viewportAspect = aspect
+            ) { d, t ->
                 val f = if (t > 0) d.toFloat() / t else 1f
                 onProgress(ExportProgress(true, context.getString(R.string.export_preload_base, d, t), 0.05f + f * 0.22f))
             }

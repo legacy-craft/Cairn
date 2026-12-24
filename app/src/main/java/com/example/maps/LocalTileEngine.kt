@@ -365,6 +365,8 @@ class LocalTileEngine(
         zoom: Int,
         allowNetwork: Boolean,
         trackPoints: List<TrackPointEntity> = emptyList(),
+        overviewZoom: Float? = null,
+        viewportAspect: Float = 9f / 16f,
         onProgress: (Int, Int) -> Unit
     ): Map<String, Bitmap> = withContext(Dispatchers.IO) {
         // Expand bbox by 35% margin so diagonal POV rotation and overview frames stay covered
@@ -377,17 +379,57 @@ class LocalTileEngine(
             maxLon = (bbox.maxLon + lonPad).coerceAtMost(180.0)
         )
 
+        val centerLat = (bbox.minLat + bbox.maxLat) / 2.0
+        val centerLon = (bbox.minLon + bbox.maxLon) / 2.0
+        val coords = mutableListOf<Triple<Int, Int, Int>>()
+
+        // 0. Compute full aspect-aware viewport coverage bbox for closing overview + 3D tilt/orbit
+        //    so the entire frame (16:9, 1:1, or 9:16) is filled edge-to-edge with zero empty grid voids.
+        val ovZ = (overviewZoom ?: zoom.toFloat()).coerceIn(3.5f, 16.5f)
+        val safeAspect = viewportAspect.coerceIn(0.45f, 2.2f).toDouble()
+        val refW = if (safeAspect >= 1.0) 1080.0 * safeAspect else 1080.0
+        val refH = if (safeAspect >= 1.0) 1080.0 else 1080.0 / safeAspect
+        val ovWorldPx = 256.0 * Math.pow(2.0, ovZ.toDouble())
+        val (cWx, cWy) = GeoUtils.latLonToWorldNormalized(centerLat, centerLon)
+        val halfSpanX = (refW / ovWorldPx) * 0.82
+        val halfSpanY = (refH / ovWorldPx) * 0.82
+        val (nwLat, nwLon) = GeoUtils.worldNormalizedToLatLon(
+            (cWx - halfSpanX).coerceIn(0.0001, 0.9999),
+            (cWy - halfSpanY).coerceIn(0.0001, 0.9999)
+        )
+        val (seLat, seLon) = GeoUtils.worldNormalizedToLatLon(
+            (cWx + halfSpanX).coerceIn(0.0001, 0.9999),
+            (cWy + halfSpanY).coerceIn(0.0001, 0.9999)
+        )
+        val overviewViewportBbox = BoundingBox(
+            minLat = min(nwLat, seLat).coerceAtLeast(-85.0),
+            minLon = min(nwLon, seLon).coerceAtLeast(-180.0),
+            maxLat = max(nwLat, seLat).coerceAtMost(85.0),
+            maxLon = max(nwLon, seLon).coerceAtMost(180.0)
+        )
+
+        var ovCoverZ = kotlin.math.floor(ovZ).toInt().coerceIn(maxOf(4, source.minZoom), source.maxZoom)
+        while (ovCoverZ > maxOf(4, source.minZoom) && GeoUtils.estimateTileCount(overviewViewportBbox, ovCoverZ, ovCoverZ) > 40L) {
+            ovCoverZ -= 1
+        }
+        val ovFallbackMinZ = (ovCoverZ - 1).coerceAtLeast(maxOf(4, source.minZoom))
+        for (fz in ovFallbackMinZ..ovCoverZ) {
+            val (fx1, fy1) = GeoUtils.latLonToTileXY(overviewViewportBbox.maxLat, overviewViewportBbox.minLon, fz)
+            val (fx2, fy2) = GeoUtils.latLonToTileXY(overviewViewportBbox.minLat, overviewViewportBbox.maxLon, fz)
+            for (x in min(fx1, fx2)..max(fx1, fx2)) {
+                for (y in min(fy1, fy2)..max(fy1, fy2)) {
+                    coords.add(Triple(fz, x, y))
+                }
+            }
+        }
+
         // Pick the highest zoom <= requested zoom whose padded bbox fits cleanly within 49 tiles (no truncation!)
         var targetZ = zoom.coerceIn(source.minZoom, source.maxZoom)
         while (targetZ > source.minZoom && GeoUtils.estimateTileCount(padded, targetZ, targetZ) > 49L) {
             targetZ -= 1
         }
 
-        val centerLat = (bbox.minLat + bbox.maxLat) / 2.0
-        val centerLon = (bbox.minLon + bbox.maxLon) / 2.0
-        val coords = mutableListOf<Triple<Int, Int, Int>>()
-
-        // 1. Preload coarse fallback ancestor zooms (z-3..z-1) so closing overview & overzoom ALWAYS have coverage
+        // 1. Preload coarse fallback ancestor zooms (z-3..z-1) around the padded track bbox
         val minFallbackZ = (targetZ - 3).coerceAtLeast(maxOf(4, source.minZoom))
         val fallbackLevels = (minFallbackZ until targetZ).toList()
         for (fz in fallbackLevels) {
