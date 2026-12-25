@@ -16,7 +16,9 @@
   - Segment-local camera smoothing with adaptive windows scaled to track length so short walks remain responsive and long rides do not lag hairpins.
   - Unified mid-tone translucent HUD glass style with shorter opening title hold, tighter top-bar transition, and distance-proportional min/max bucketing for the elevation profile so sharp peaks are preserved on dense tracks.
 - **Explore Map UI:**
-  - Matched floating map buttons, top chips, overlay bars, banners, and the recording card to the translucent dark glass background used by the OpenStreetMap attribution badge.
+  - Matched floating map buttons (including top `Auto`, `GPS`, battery, and `Area` pills), overlay bars, navigation/planner banners, and the recording card (plus its inner control circles) to a darker translucent glass background (`80%` opacity) with a softer top scrim so controls stand out cleanly over bright maps.
+- **GPX File Opening & Sharing:**
+  - Registered Cairn in Android **Open with** (`ACTION_VIEW`, covering GPX MIME types, generic MIME types with `.gpx`/`.GPX` extensions, and no-MIME launches) and the **Share** sheet (`ACTION_SEND`). Opening or sharing a GPX imports it automatically and jumps straight to the **Tracks** tab.
 
 ### Upgrade (Unsigned APK)
 See *Upgrading Between Versions (Unsigned APK)* in `README.md`: verify or export your backup, uninstall the previous version, install `v0.8`, and restore from `Documents/Cairn` or the exported `.json` file.

@@ -1,8 +1,11 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.core.content.IntentCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -51,6 +54,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.data.L10n
 import com.example.ui.AppTab
 import com.example.ui.CairnIcons
@@ -64,23 +68,58 @@ import com.example.ui.theme.SentieroTheme
 import com.example.ui.theme.SlatePineSurface
 
 class MainActivity : ComponentActivity() {
+    private val pendingGpxUri = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            extractGpxUri(intent)?.let { pendingGpxUri.value = it }
+        }
         enableEdgeToEdge()
         setContent {
             SentieroTheme(darkTheme = true) {
-                SentieroRoot()
+                val incomingUri by pendingGpxUri.collectAsStateWithLifecycle()
+                SentieroRoot(
+                    incomingGpxUri = incomingUri,
+                    onIncomingGpxConsumed = { pendingGpxUri.value = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractGpxUri(intent)?.let { pendingGpxUri.value = it }
+    }
+
+    private fun extractGpxUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            else -> null
         }
     }
 }
 
 @Composable
-private fun SentieroRoot(viewModel: SentieroViewModel = viewModel()) {
+private fun SentieroRoot(
+    incomingGpxUri: Uri? = null,
+    onIncomingGpxConsumed: () -> Unit = {},
+    viewModel: SentieroViewModel = viewModel()
+) {
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val toast by viewModel.toastMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(incomingGpxUri) {
+        val uri = incomingGpxUri ?: return@LaunchedEffect
+        onIncomingGpxConsumed()
+        viewModel.importGpxUri(uri, switchToTracksTab = true)
+    }
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->

@@ -1276,7 +1276,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     }
 
     // --- Tracks & GPX ---
-    fun importGpxUri(uri: Uri) {
+    fun importGpxUri(uri: Uri, switchToTracksTab: Boolean = false) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1313,6 +1313,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             result.onSuccess {
+                if (switchToTracksTab) {
+                    _activeTab.value = AppTab.TRACKS
+                }
                 _toastMessage.value = app.getString(R.string.msg_gpx_imported)
                 scheduleAutoBackup()
             }.onFailure { err ->

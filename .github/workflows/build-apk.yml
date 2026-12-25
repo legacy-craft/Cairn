@@ -99,22 +99,12 @@ jobs:
           else
             GRADLE_VER=$(grep -E 'versionName[[:space:]]*=' app/build.gradle.kts | sed -nE 's/.*"([0-9]+\.[0-9]+(\.[0-9]+)?)".*/\1/p' | head -n 1 || true)
             if [ -n "$GRADLE_VER" ]; then
-              CANDIDATE_TAG="v${GRADLE_VER}"
-              EXISTING_TAG=$(git ls-remote --tags origin "refs/tags/${CANDIDATE_TAG}" || true)
-              if [ -z "$EXISTING_TAG" ]; then
-                APP_VERSION="$GRADLE_VER"
-                TAG_LABEL="$CANDIDATE_TAG"
-                CREATE_RELEASE="true"
-                echo "New version detected: $CANDIDATE_TAG (tag does not exist yet on origin)"
-              else
-                APP_VERSION="${GRADLE_VER}-${REF_NAME}"
-                TAG_LABEL="$REF_NAME"
-                echo "Tag $CANDIDATE_TAG already exists; building branch artifact only."
-              fi
+              APP_VERSION="${GRADLE_VER}-${REF_NAME}"
             else
               APP_VERSION="0.1-${REF_NAME}"
-              TAG_LABEL="$REF_NAME"
             fi
+            TAG_LABEL="$REF_NAME"
+            echo "Branch/manual run detected; building APK artifact only (no automatic GitHub Release)."
           fi
 
           SAFE_TAG="${TAG_LABEL//[^a-zA-Z0-9._-]/_}"
