@@ -26,7 +26,11 @@ import java.io.File
  */
 object NavigationController {
     private const val ACTIVE_ROUTE_FILE = "active_nav_route.json"
-    private const val REROUTE_COOLDOWN_MS = 22_000L
+    private const val REROUTE_BASE_COOLDOWN_MS = 18_000L
+    private const val REROUTE_MAX_COOLDOWN_MS = 120_000L
+    private const val OFF_ROUTE_INITIAL_REPEAT_MS = 60_000L
+    private const val OFF_ROUTE_MAX_REPEAT_MS = 300_000L
+    private const val POSITIONING_TOLERANCE_M = 12.0
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val routingClient = OsmRoutingClient()
@@ -45,8 +49,13 @@ object NavigationController {
     private val announcedPreSteps = mutableSetOf<Int>()
     private val announcedNowSteps = mutableSetOf<Int>()
     private var consecutiveOffRoute = 0
+    private var consecutiveBackOnRoute = 0
+    private var isOffRouteConfirmed = false
     private var consecutiveWrongWay = 0
     private var lastRerouteMs = 0L
+    private var rerouteEvalWaitMs = REROUTE_BASE_COOLDOWN_MS
+    private var lastOffRouteSpokenMs = 0L
+    private var offRouteRepeatIntervalMs = 0L
     private var offRouteSpoken = false
     private var wrongWaySpoken = false
     private var joinedTrackSpoken = false
@@ -811,12 +820,12 @@ object NavigationController {
         val ve = voiceEngine ?: return
         val text = if (snap.hasArrived) {
             appContext?.getString(R.string.nav_dir_arrive) ?: ""
-        } else if (snap.distanceToNextM <= immediateThreshold(snap.route?.profile ?: ActivityProfile.BIKE) * 1.4) {
+        } else if (snap.distanceToNextM <= immediateThreshold(snap.route?.profile ?: ActivityProfile.BIKE, lastSpeedMs) * 1.4) {
             ve.formatActionText(step)
         } else {
             ve.formatUpcomingSpeech(step, snap.distanceToNextM)
         }
-        ve.speak(text)
+        ve.speak(text, flush = true)
     }
 
     fun currentNotificationSummary(): String? {
@@ -833,7 +842,8 @@ object NavigationController {
         lat: Double,
         lon: Double,
         bearingDeg: Float? = null,
-        speedMs: Float? = null
+        speedMs: Float? = null,
+        accuracyM: Float? = null
     ) {
         if (speedMs != null && speedMs.isFinite()) {
             lastSpeedMs = speedMs
@@ -848,11 +858,19 @@ object NavigationController {
         val pts = route.points
         if (pts.size < 2) return
 
-        val offRouteThreshold = when (route.profile) {
-            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 50.0
-            ActivityProfile.BIKE -> 55.0
-            ActivityProfile.MOTO, ActivityProfile.DRIVE -> 80.0
+        val safeAcc = accuracyM?.takeIf { it.isFinite() && it >= 0f } ?: 0f
+        // OsmAnd RoutingHelper posTolerance pattern: profile base + live GPS accuracy, times deviation multiplier
+        val basePosTol = when (route.profile) {
+            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 28.0
+            ActivityProfile.BIKE -> 32.0
+            ActivityProfile.MOTO, ActivityProfile.DRIVE -> 42.0
         }
+        val posTolerance = basePosTol + safeAcc.coerceIn(0f, 35f)
+        val offRouteThreshold = posTolerance * 1.75
+        val isReliableFix = safeAcc <= 45f
+        val activeSpeed = speedMs?.takeIf { it.isFinite() } ?: 0f
+        val activeBearing = bearingDeg?.takeIf { it.isFinite() && activeSpeed >= 1.5f }
+            ?.let { ((it % 360f) + 360f) % 360f }
 
         val prevMatched = lastMatchedIndex
         // Prefer a local window around lastMatchedIndex so closed loops / out-and-backs
@@ -867,26 +885,56 @@ object NavigationController {
             0
         }
         val winStart = (lastMatchedIndex - 4).coerceAtLeast(minWindowIdx)
-        val winEnd = (lastMatchedIndex + 35).coerceAtMost(pts.lastIndex)
+        val winEnd = (lastMatchedIndex + 50).coerceAtMost(pts.lastIndex)
         var bestIdx = winStart
         var bestDistM = Double.MAX_VALUE
         var bestScore = Double.MAX_VALUE
+        // Measure perpendicular distance to each segment (not just vertices!) so sparse straight roads stay matched.
+        // Add a soft OsmAnd-style heading tie-breaker so overlapping out-and-back / hairpin segments stay locked
+        // to the side traveling in the user's direction.
         for (i in winStart..winEnd) {
-            val d = GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
-            val score = d + if (i < lastMatchedIndex) 8.0 else 0.0
+            val dSeg = if (i < pts.lastIndex) {
+                GeoUtils.pointToSegmentMeters(lat, lon, pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)
+            } else {
+                GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
+            }
+            var headingPenalty = 0.0
+            if (activeBearing != null && i < pts.lastIndex) {
+                val segLen = GeoUtils.haversineMeters(pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)
+                if (segLen >= 4.0) {
+                    val segBrg = GeoUtils.bearingDegrees(pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)
+                    val hDiff = GeoUtils.angleDiffDegrees(activeBearing, segBrg)
+                    if (hDiff > 90f) {
+                        headingPenalty = ((hDiff - 90f) / 90f) * 14.0
+                    }
+                }
+            }
+            val score = dSeg + (if (i < lastMatchedIndex) 8.0 else 0.0) + headingPenalty
             if (score < bestScore) {
                 bestScore = score
-                bestDistM = d
+                bestDistM = dSeg
                 bestIdx = i
+            }
+        }
+        // When standing directly on the end vertex of the matched segment (e.g., join point or finish),
+        // advance to that vertex cleanly instead of lingering on the preceding segment.
+        if (bestIdx < pts.lastIndex) {
+            val dEnd = GeoUtils.haversineMeters(lat, lon, pts[bestIdx + 1].lat, pts[bestIdx + 1].lon)
+            if (dEnd <= 6.0 && bestIdx + 1 <= winEnd) {
+                bestIdx++
             }
         }
         if (bestDistM > offRouteThreshold) {
             var globalIdx = 0
             var globalDist = Double.MAX_VALUE
             for (i in pts.indices) {
-                val d = GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
-                if (d < globalDist) {
-                    globalDist = d
+                val dSeg = if (i < pts.lastIndex) {
+                    GeoUtils.pointToSegmentMeters(lat, lon, pts[i].lat, pts[i].lon, pts[i + 1].lat, pts[i + 1].lon)
+                } else {
+                    GeoUtils.haversineMeters(lat, lon, pts[i].lat, pts[i].lon)
+                }
+                if (dSeg < globalDist) {
+                    globalDist = dSeg
                     globalIdx = i
                 }
             }
@@ -964,26 +1012,30 @@ object NavigationController {
             return
         }
 
-        // Detect wrong-way travel while moving (heading opposite to matched route tangent >= 130°)
-        val activeSpeed = speedMs ?: 0f
-        val activeBearing = bearingDeg?.takeIf { it.isFinite() && activeSpeed >= 1.8f }
+        // Detect wrong-way travel while clearly moving (OsmAnd identifyUTurnIsNeeded >= 135°).
+        // Look ~20 m ahead along the route rather than fixed 2 vertices so tight GPX switchbacks don't false-fire.
+        val wrongWayBearing = activeBearing?.takeIf { activeSpeed >= 2.0f }
         var isWrongWayConfirmed = false
-        if (activeBearing != null && bestDistM <= offRouteThreshold && bestIdx < pts.lastIndex) {
-            val aheadIdx = (bestIdx + 2).coerceAtMost(pts.lastIndex)
-            if (aheadIdx > bestIdx) {
-                val segDist = GeoUtils.haversineMeters(pts[bestIdx].lat, pts[bestIdx].lon, pts[aheadIdx].lat, pts[aheadIdx].lon)
-                if (segDist >= 4.0) {
-                    val segBrg = GeoUtils.bearingDegrees(pts[bestIdx].lat, pts[bestIdx].lon, pts[aheadIdx].lat, pts[aheadIdx].lon)
-                    var diff = kotlin.math.abs(activeBearing - segBrg) % 360f
-                    if (diff > 180f) diff = 360f - diff
-                    if (diff >= 130f) {
-                        consecutiveWrongWay++
-                    } else {
-                        consecutiveWrongWay = 0
-                        wrongWaySpoken = false
-                    }
-                    isWrongWayConfirmed = consecutiveWrongWay >= 2
+        if (wrongWayBearing != null && bestDistM <= offRouteThreshold && bestIdx < pts.lastIndex) {
+            var aheadIdx = bestIdx
+            var aheadDist = 0.0
+            while (aheadIdx < pts.lastIndex && aheadDist < 20.0) {
+                aheadDist += GeoUtils.haversineMeters(
+                    pts[aheadIdx].lat, pts[aheadIdx].lon,
+                    pts[aheadIdx + 1].lat, pts[aheadIdx + 1].lon
+                )
+                aheadIdx++
+            }
+            if (aheadIdx > bestIdx && aheadDist >= 10.0) {
+                val segBrg = GeoUtils.bearingDegrees(pts[bestIdx].lat, pts[bestIdx].lon, pts[aheadIdx].lat, pts[aheadIdx].lon)
+                val diff = GeoUtils.angleDiffDegrees(wrongWayBearing, segBrg)
+                if (diff >= 135f) {
+                    consecutiveWrongWay++
+                } else {
+                    consecutiveWrongWay = 0
+                    wrongWaySpoken = false
                 }
+                isWrongWayConfirmed = consecutiveWrongWay >= 2
             }
         } else if (activeSpeed < 1.0f) {
             // Keep count when momentarily stopped at a light
@@ -992,39 +1044,83 @@ object NavigationController {
             wrongWaySpoken = false
         }
 
+        val nowMs = System.currentTimeMillis()
         if (isWrongWayConfirmed) {
             if (!route.isFollowTrack) {
-                val now = System.currentTimeMillis()
-                if (!snap.isRerouting && now - lastRerouteMs >= REROUTE_COOLDOWN_MS) {
-                    lastRerouteMs = now
+                if (!snap.isRerouting && nowMs - lastRerouteMs >= rerouteEvalWaitMs) {
+                    lastRerouteMs = nowMs
                     consecutiveWrongWay = 0
-                    triggerAutoReroute(lat, lon, route, force = false, startHeadingDeg = activeBearing)
+                    triggerAutoReroute(lat, lon, route, force = false, startHeadingDeg = wrongWayBearing)
                 }
             } else if (!wrongWaySpoken && snap.voiceEnabled) {
                 wrongWaySpoken = true
-                appContext?.getString(R.string.nav_dir_uturn)?.let { voiceEngine?.speak(it) }
+                appContext?.getString(R.string.nav_dir_uturn)?.let {
+                    voiceEngine?.speak(it, tag = "wrong_way")
+                }
             }
         }
 
+        // OsmAnd-style off-route hysteresis & recovery (#16571):
+        // Enter after 3 consecutive reliable fixes > offRouteThreshold;
+        // exit immediately at <= 0.65x threshold or after 2 reliable fixes <= threshold.
         val isOff = bestDistM > offRouteThreshold
         if (isOff) {
-            consecutiveOffRoute++
+            consecutiveBackOnRoute = 0
+            if (isReliableFix) {
+                consecutiveOffRoute++
+                if (consecutiveOffRoute >= 3) {
+                    isOffRouteConfirmed = true
+                }
+            }
         } else {
             consecutiveOffRoute = 0
-            offRouteSpoken = false
+            if (isOffRouteConfirmed) {
+                if (bestDistM <= offRouteThreshold * 0.65) {
+                    isOffRouteConfirmed = false
+                    consecutiveBackOnRoute = 0
+                } else if (isReliableFix) {
+                    consecutiveBackOnRoute++
+                    if (consecutiveBackOnRoute >= 2) {
+                        isOffRouteConfirmed = false
+                        consecutiveBackOnRoute = 0
+                    }
+                }
+            }
+            if (!isOffRouteConfirmed && offRouteSpoken) {
+                if (bestDistM <= offRouteThreshold * 0.45 && snap.voiceEnabled && route.isFollowTrack) {
+                    appContext?.getString(R.string.nav_tts_back_on_route)?.let {
+                        voiceEngine?.speak(it, tag = "route_status")
+                    }
+                }
+                offRouteSpoken = false
+                offRouteRepeatIntervalMs = 0L
+                lastOffRouteSpokenMs = 0L
+                rerouteEvalWaitMs = REROUTE_BASE_COOLDOWN_MS
+            }
         }
 
-        val confirmedOffRoute = consecutiveOffRoute >= 2
+        val confirmedOffRoute = isOffRouteConfirmed
         if (confirmedOffRoute) {
-            if (!offRouteSpoken && snap.voiceEnabled) {
-                offRouteSpoken = true
-                appContext?.getString(R.string.nav_tts_off_route)?.let { voiceEngine?.speak(it) }
+            if (snap.voiceEnabled) {
+                val shouldRepeat = !offRouteSpoken ||
+                    (offRouteRepeatIntervalMs > 0L && nowMs - lastOffRouteSpokenMs >= offRouteRepeatIntervalMs)
+                if (shouldRepeat) {
+                    offRouteSpoken = true
+                    lastOffRouteSpokenMs = nowMs
+                    offRouteRepeatIntervalMs = if (offRouteRepeatIntervalMs == 0L) {
+                        OFF_ROUTE_INITIAL_REPEAT_MS
+                    } else {
+                        (offRouteRepeatIntervalMs * 2.5).toLong().coerceAtMost(OFF_ROUTE_MAX_REPEAT_MS)
+                    }
+                    appContext?.getString(R.string.nav_tts_off_route)?.let {
+                        voiceEngine?.speak(it, tag = "route_status")
+                    }
+                }
             }
             // Do NOT auto-reroute GPX follow-track: keep user strictly on their chosen GPX!
             if (!route.isFollowTrack) {
-                val now = System.currentTimeMillis()
-                if (!snap.isRerouting && now - lastRerouteMs >= REROUTE_COOLDOWN_MS) {
-                    lastRerouteMs = now
+                if (!snap.isRerouting && nowMs - lastRerouteMs >= rerouteEvalWaitMs) {
+                    lastRerouteMs = nowMs
                     triggerAutoReroute(
                         lat,
                         lon,
@@ -1041,7 +1137,7 @@ object NavigationController {
         while (nextIdx < route.steps.lastIndex && route.steps[nextIdx].startIndex <= bestIdx + 1) {
             val maneuverPt = pts[route.steps[nextIdx].startIndex]
             val distToTurn = GeoUtils.haversineMeters(lat, lon, maneuverPt.lat, maneuverPt.lon)
-            if (bestIdx >= route.steps[nextIdx].startIndex + 1 || distToTurn < 16.0) {
+            if (bestIdx >= route.steps[nextIdx].startIndex + 1 || distToTurn < 14.0) {
                 nextIdx++
             } else {
                 break
@@ -1067,16 +1163,43 @@ object NavigationController {
         )
 
         if (snap.voiceEnabled && !confirmedOffRoute && step.type != NavManeuverType.START) {
-            val preThresh = preAlertThreshold(route.profile)
-            val nowThresh = immediateThreshold(route.profile)
+            val speedForTiming = if (activeSpeed >= 0.8f) activeSpeed else lastSpeedMs
+            val nowThresh = immediateThreshold(route.profile, speedForTiming)
+            val preThresh = preAlertThreshold(route.profile, speedForTiming)
+
+            // OsmAnd VoiceRouter "then" chaining: if a real turn follows right after this one, speak both together
+            val followUpIdx = nextIdx + 1
+            val followUpCandidate = route.steps.getOrNull(followUpIdx)
+            val followUpGapM = if (followUpCandidate != null) {
+                computeDistanceAlongFrom(route, step.startIndex, followUpCandidate.startIndex)
+            } else {
+                Double.MAX_VALUE
+            }
+            val chainLimitM = (nowThresh + 25.0).coerceAtMost(75.0)
+            val followUpToChain = followUpCandidate?.takeIf {
+                it.type != NavManeuverType.START &&
+                    it.type != NavManeuverType.CONTINUE &&
+                    it.type != NavManeuverType.ARRIVE &&
+                    followUpGapM <= chainLimitM
+            }
 
             if (distToNext <= nowThresh && nextIdx !in announcedNowSteps) {
                 announcedNowSteps.add(nextIdx)
                 announcedPreSteps.add(nextIdx)
-                voiceEngine?.let { ve -> ve.speak(ve.formatActionText(step)) }
-            } else if (distToNext in (nowThresh + 15.0)..preThresh && nextIdx !in announcedPreSteps) {
+                if (followUpToChain != null) {
+                    announcedPreSteps.add(followUpIdx)
+                }
+                voiceEngine?.let { ve ->
+                    ve.speak(ve.formatChainedActionText(step, followUpToChain), tag = "turn_now_$nextIdx")
+                }
+            } else if (distToNext in (nowThresh + 10.0)..preThresh && nextIdx !in announcedPreSteps) {
                 announcedPreSteps.add(nextIdx)
-                voiceEngine?.let { ve -> ve.speak(ve.formatUpcomingSpeech(step, distToNext)) }
+                if (followUpToChain != null) {
+                    announcedPreSteps.add(followUpIdx)
+                }
+                voiceEngine?.let { ve ->
+                    ve.speak(ve.formatUpcomingSpeech(step, distToNext, followUpToChain), tag = "turn_pre_$nextIdx")
+                }
             }
         }
     }
@@ -1106,7 +1229,14 @@ object NavigationController {
                 startHeadingDeg = effectiveHeading
             )
             res.onSuccess { newRoute ->
+                val prevWaitMs = rerouteEvalWaitMs
                 resetAnnouncementState()
+                // OsmAnd RouteRecalculationHelper: gentle backoff on successive auto-reroutes (prevents flapping)
+                rerouteEvalWaitMs = if (force) {
+                    REROUTE_BASE_COOLDOWN_MS
+                } else {
+                    (prevWaitMs * 3L / 2L).coerceIn(REROUTE_BASE_COOLDOWN_MS, REROUTE_MAX_COOLDOWN_MS)
+                }
                 saveRouteToDisk(ctx, newRoute)
                 val firstStepIdx = if (newRoute.steps.size > 1 && newRoute.steps[0].type == NavManeuverType.START) 1 else 0
                 val distNext = computeDistanceAlongFrom(newRoute, 0, newRoute.steps[firstStepIdx].startIndex)
@@ -1128,6 +1258,8 @@ object NavigationController {
                     }
                 }
             }.onFailure { err ->
+                // OsmAnd RouteRecalculationHelper Issue #3899: exponential backoff up to 2 min when offline
+                rerouteEvalWaitMs = (rerouteEvalWaitMs * 3L / 2L).coerceIn(REROUTE_BASE_COOLDOWN_MS, REROUTE_MAX_COOLDOWN_MS)
                 _state.value = _state.value.copy(
                     isRerouting = false,
                     errorMessage = if (force) ctx.getString(R.string.nav_error_route, err.message ?: "offline") else null
@@ -1136,16 +1268,47 @@ object NavigationController {
         }
     }
 
-    private fun preAlertThreshold(profile: ActivityProfile): Double = when (profile) {
-        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 90.0
-        ActivityProfile.BIKE -> 190.0
-        ActivityProfile.MOTO, ActivityProfile.DRIVE -> 380.0
+    /** OsmAnd AnnounceTimeDistances-based pre-alert distance (22 s lead scaled by live speed). */
+    internal fun preAlertThreshold(profile: ActivityProfile, speedMs: Float = 0f): Double {
+        val defaultSpeed = defaultProfileSpeedMs(profile)
+        val effSpeed: Double = if (speedMs.isFinite() && speedMs >= 0.8f) speedMs.toDouble() else defaultSpeed
+        val nowThresh = immediateThreshold(profile, effSpeed.toFloat())
+        val baseTurnIn = defaultSpeed * 22.0
+        val scaled = maxOf(baseTurnIn, (effSpeed / defaultSpeed) * baseTurnIn)
+        return when (profile) {
+            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> scaled.coerceIn(65.0, 120.0)
+            ActivityProfile.BIKE -> scaled.coerceIn(110.0, 280.0)
+            ActivityProfile.MOTO, ActivityProfile.DRIVE -> scaled.coerceIn(220.0, 520.0)
+        }.coerceAtLeast(nowThresh + 30.0)
     }
 
-    private fun immediateThreshold(profile: ActivityProfile): Double = when (profile) {
-        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 22.0
-        ActivityProfile.BIKE -> 40.0
-        ActivityProfile.MOTO, ActivityProfile.DRIVE -> 65.0
+    /**
+     * OsmAnd AnnounceTimeDistances TURN_NOW formula with Issue #17376 low-speed scaling:
+     * base = max(POSITIONING_TOLERANCE_M, defaultSpeed * min(sqrt(defaultSpeed * 3.6), 8))
+     * Scales smoothly down toward 12 m when climbing slowly and up when descending fast.
+     */
+    internal fun immediateThreshold(profile: ActivityProfile, speedMs: Float = 0f): Double {
+        val defaultSpeed = defaultProfileSpeedMs(profile)
+        val effSpeed: Double = if (speedMs.isFinite() && speedMs >= 0.8f) speedMs.toDouble() else defaultSpeed
+        val leadSec = kotlin.math.min(kotlin.math.sqrt(defaultSpeed * 3.6), 8.0)
+        val baseTurnNow = maxOf(POSITIONING_TOLERANCE_M, defaultSpeed * leadSec)
+        val scaled = if (effSpeed < defaultSpeed) {
+            maxOf(POSITIONING_TOLERANCE_M, (effSpeed / defaultSpeed) * baseTurnNow)
+        } else {
+            maxOf(baseTurnNow, (effSpeed / defaultSpeed) * baseTurnNow)
+        }
+        return when (profile) {
+            ActivityProfile.HIKE, ActivityProfile.CUSTOM -> scaled.coerceIn(POSITIONING_TOLERANCE_M, 30.0)
+            ActivityProfile.BIKE -> scaled.coerceIn(POSITIONING_TOLERANCE_M, 65.0)
+            ActivityProfile.MOTO, ActivityProfile.DRIVE -> scaled.coerceIn(35.0, 110.0)
+        }
+    }
+
+    private fun defaultProfileSpeedMs(profile: ActivityProfile): Double = when (profile) {
+        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> 1.25
+        ActivityProfile.BIKE -> 4.8
+        ActivityProfile.MOTO -> 13.5
+        ActivityProfile.DRIVE -> 16.0
     }
 
     private fun computeDistanceAlongFrom(route: NavRoute, fromIdx: Int, toIdx: Int): Double {
@@ -1186,7 +1349,12 @@ object NavigationController {
         announcedPreSteps.clear()
         announcedNowSteps.clear()
         consecutiveOffRoute = 0
+        consecutiveBackOnRoute = 0
+        isOffRouteConfirmed = false
         consecutiveWrongWay = 0
+        rerouteEvalWaitMs = REROUTE_BASE_COOLDOWN_MS
+        lastOffRouteSpokenMs = 0L
+        offRouteRepeatIntervalMs = 0L
         offRouteSpoken = false
         wrongWaySpoken = false
         joinedTrackSpoken = false

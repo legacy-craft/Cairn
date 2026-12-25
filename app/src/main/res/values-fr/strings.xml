@@ -428,6 +428,8 @@
     <string name="nav_tts_in_km">Dans %1$s kilomètres, %2$s</string>
     <string name="nav_tts_started">Navigation démarrée</string>
     <string name="nav_tts_off_route">Vous êtes hors itinéraire</string>
+    <string name="nav_tts_back_on_route">De retour sur l’itinéraire</string>
+    <string name="nav_tts_then">%1$s, puis %2$s</string>
     <string name="nav_tts_rerouted">Itinéraire mis à jour</string>
     <string name="nav_tts_follow_started">Suivi de trace démarré</string>
     <string name="nav_prefer_trails_label">Privilégier pistes &amp; sentiers</string>

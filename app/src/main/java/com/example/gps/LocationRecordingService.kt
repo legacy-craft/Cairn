@@ -84,6 +84,7 @@ class LocationRecordingService : Service() {
     private var currentSegmentIndex = 0
     private var activeSegmentStartMs = 0L
     private var accumulatedActiveMs = 0L
+    private var recordingStartedWallMs = 0L
     private var lastSavedEleRef: Double? = null
     private var lastPoint: TrackPointEntity? = null
     private val inMemoryPoints = mutableListOf<TrackPointEntity>()
@@ -180,6 +181,7 @@ class LocationRecordingService : Service() {
         acquireWakeLock()
         val app = application as SentieroApp
         val now = System.currentTimeMillis()
+        recordingStartedWallMs = now
         activeSegmentStartMs = now
         accumulatedActiveMs = 0L
         currentSegmentIndex = 0
@@ -389,7 +391,8 @@ class LocationRecordingService : Service() {
             lat = location.latitude,
             lon = location.longitude,
             bearingDeg = navBearing,
-            speedMs = rawSpeedMs
+            speedMs = rawSpeedMs,
+            accuracyM = if (location.hasAccuracy()) location.accuracy else null
         )
 
         // Warm standby (not recording): just keep live puck & notification warm without saving a track
@@ -417,11 +420,19 @@ class LocationRecordingService : Service() {
 
         if (snap.phase != RecordingPhase.RECORDING) return
 
-        // Tighter GPS accuracy filter so tracks hug roads cleanly (relaxes to 65 m only after 15 s without a fix)
+        // Reject stale cached fixes (e.g., hours-old lastKnownLocation from another town)
+        val wallNow = System.currentTimeMillis()
+        if (location.time > 0L && wallNow - location.time > 20_000L) {
+            return
+        }
+
+        // Tighter GPS accuracy filter so initial start & recorded tracks never jump onto cell towers
+        val waitSinceStartMs = (wallNow - recordingStartedWallMs).coerceAtLeast(0L)
         val staleMs = lastPoint?.let { fixTime - it.timeMs } ?: 0L
         val maxRecordAcc = when {
-            lastPoint == null -> 50f
-            staleMs >= 15_000L -> 65f
+            lastPoint == null && waitSinceStartMs >= 12_000L -> 38f
+            lastPoint == null -> 28f
+            staleMs >= 15_000L -> 55f
             else -> 30f
         }
         if (location.hasAccuracy() && location.accuracy > maxRecordAcc) {
@@ -452,6 +463,20 @@ class LocationRecordingService : Service() {
                     hasGpsLock = true
                 )
                 return
+            }
+            // Reject impossible teleport spikes (e.g. 20 km jump in a few seconds from cell/cached fix)
+            if (prev.segmentIndex == currentSegmentIndex && dist > 120.0) {
+                val dtSec = ((fixTime - prev.timeMs) / 1000.0).coerceAtLeast(0.5)
+                val impliedKmh = (dist / dtSec) * 3.6
+                val maxReasonableKmh = when (currentProfile) {
+                    ActivityProfile.HIKE -> 35.0
+                    ActivityProfile.BIKE -> 95.0
+                    ActivityProfile.MOTO, ActivityProfile.DRIVE -> 230.0
+                    ActivityProfile.CUSTOM -> 160.0
+                }
+                if (impliedKmh > maxReasonableKmh) {
+                    return
+                }
             }
         }
 

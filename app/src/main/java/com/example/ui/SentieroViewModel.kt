@@ -1501,12 +1501,13 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             )
 
             // Convert quick field notes/photos recorded along this track into Video Editor pins
+            val trackCumDist = if (pts.size >= 2) GeoUtils.cumulativeDistances(pts) else DoubleArray(0)
             val notePins = fieldNotes.map { note ->
                 val progress = if (pts.size >= 2) {
                     val bestIdx = pts.indices.minByOrNull { i ->
                         GeoUtils.haversineMeters(pts[i].lat, pts[i].lon, note.lat, note.lon)
                     } ?: 0
-                    (bestIdx.toFloat() / pts.lastIndex.toFloat()).coerceIn(0.03f, 0.96f)
+                    GeoUtils.distanceProgressForIndex(bestIdx, trackCumDist, pts.size).coerceIn(0.03f, 0.96f)
                 } else 0.5f
                 val hasPhoto = !note.photoUriString.isNullOrBlank()
                 PhotoPinItem(

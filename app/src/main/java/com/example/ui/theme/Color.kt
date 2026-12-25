@@ -21,6 +21,7 @@ val SlatePineCard = Color(0xFF19231F)
 val SlatePineElevated = Color(0xFF212E29)
 val SlatePineOutline = Color(0xFF31423B)
 val SlatePineOutlineSubtle = Color(0xFF24332D)
+val MapOverlayGlass = Color(0xCC0A110E)
 
 val PaperWhite = Color(0xFFF1F5F2)
 val SageMuted = Color(0xFF9FB0A8)

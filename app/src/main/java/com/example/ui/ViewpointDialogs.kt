@@ -151,7 +151,6 @@ fun MapLongPressDialog(
     gpsLon: Double?,
     onMeasureBeeline: () -> Unit,
     onNavigate: () -> Unit,
-    onAvoidRoad: () -> Unit,
     onAddPlannerPoint: () -> Unit,
     onSaveViewpoint: () -> Unit,
     onDismiss: () -> Unit
@@ -223,15 +222,6 @@ fun MapLongPressDialog(
                     Icon(CairnIcons.Straighten, contentDescription = null, tint = SummitGold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.beeline_measure_btn), color = SummitGold)
-                }
-                OutlinedButton(
-                    onClick = onAvoidRoad,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("longpress_avoid_road_button")
-                ) {
-                    Text(stringResource(R.string.nav_avoid_road_point_btn), color = SignalRed)
                 }
                 Button(
                     onClick = onSaveViewpoint,

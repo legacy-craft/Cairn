@@ -473,25 +473,26 @@ fun VideoEditorScreen(
                         }
                     }
 
-                    // Interactive Elevation Profile Scrubber synced with video playhead
-                    val maxSpeedProgress = remember(trimmedPoints) {
-                        ReliveFrameRenderer.findMaxSpeedProgress(trimmedPoints)
+                    // Interactive Elevation Profile Scrubber synced with video playhead (distance-proportional)
+                    val maxSpeedProgress = remember(trimmedPoints, cumDist) {
+                        ReliveFrameRenderer.findMaxSpeedProgress(trimmedPoints, cumDist)
                     }
-                    val sample = remember(playheadT, photoPins, stats, trimmedPoints, maxSpeedProgress, config) {
-                        val peakP = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
-                            (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
+                    val peakP = remember(stats.peakIndex, cumDist, trimmedPoints.size) {
+                        if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
+                            GeoUtils.distanceProgressForIndex(stats.peakIndex, cumDist, trimmedPoints.size)
                         } else 0.5f
+                    }
+                    val sample = remember(playheadT, photoPins, peakP, maxSpeedProgress, config) {
                         ReliveFrameRenderer.sampleTimeline(playheadT, photoPins, peakP, maxSpeedProgress, config)
                     }
-                    val scrubbedIdx = if (trimmedPoints.size > 1) {
-                        (sample.routeProgress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)
-                    } else 0
+                    val scrubbedInterp = remember(trimmedPoints, cumDist, sample.routeProgress) {
+                        ReliveFrameRenderer.interpolateAlongTrack(trimmedPoints, cumDist, sample.routeProgress)
+                    }
+                    val scrubbedIdx = scrubbedInterp.segmentIndex.coerceIn(0, (trimmedPoints.size - 1).coerceAtLeast(0))
                     val scrubbedPt = trimmedPoints.getOrNull(scrubbedIdx)
-                    val scrubbedDist = if (cumDist.isNotEmpty()) cumDist[scrubbedIdx] else 0.0
+                    val scrubbedDist = scrubbedInterp.distanceTraveled
+                    val scrubbedEle = scrubbedInterp.ele
                     val scrubbedSpeedKmh = scrubbedPt?.let { (it.speedMs * 3.6).coerceAtLeast(0.0) } ?: 0.0
-                    val peakP = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
-                        (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
-                    } else 0.5f
 
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -519,7 +520,7 @@ fun VideoEditorScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${GeoUtils.formatDistance(scrubbedDist)} • ${scrubbedPt?.ele?.toInt() ?: 0} m • ${String.format(Locale.US, "%.1f km/h", scrubbedSpeedKmh)}",
+                                    text = "${GeoUtils.formatDistance(scrubbedDist)} • ${scrubbedEle.toInt()} m • ${String.format(Locale.US, "%.1f km/h", scrubbedSpeedKmh)}",
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
@@ -562,19 +563,15 @@ fun VideoEditorScreen(
                                     val padY = 8f
                                     val h = size.height - padY * 2f
                                     val w = size.width
-                                    val step = (trimmedPoints.size / 140).coerceAtLeast(1)
+                                    val bucketed = GeoUtils.bucketElevationProfile(trimmedPoints, cumDist, 140)
 
                                     val areaPath = Path().apply {
                                         moveTo(0f, size.height)
-                                        var idx = 0
-                                        while (idx < trimmedPoints.size) {
-                                            val x = (idx.toFloat() / trimmedPoints.lastIndex.toFloat()) * w
-                                            val normY = ((trimmedPoints[idx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                        bucketed.forEach { bp ->
+                                            val x = bp.xFrac * w
+                                            val normY = ((bp.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
                                             lineTo(x, size.height - padY - normY * h)
-                                            idx += step
                                         }
-                                        val lastNorm = ((trimmedPoints.last().ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
-                                        lineTo(w, size.height - padY - lastNorm * h)
                                         lineTo(w, size.height)
                                         close()
                                     }
@@ -585,18 +582,19 @@ fun VideoEditorScreen(
                                         )
                                     )
 
-                                    var prevX = 0f
-                                    var prevY = size.height - padY - (((trimmedPoints[0].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * h
-                                    var idx = step
-                                    while (idx < trimmedPoints.size) {
-                                        val x = (idx.toFloat() / trimmedPoints.lastIndex.toFloat()) * w
-                                        val normY = ((trimmedPoints[idx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
-                                        val y = size.height - padY - normY * h
-                                        val segCol = Color(GeoUtils.metricColorArgb(metricData.values[idx], config.routeColorMode))
-                                        drawLine(segCol, Offset(prevX, prevY), Offset(x, y), strokeWidth = 4f, cap = StrokeCap.Round)
-                                        prevX = x
-                                        prevY = y
-                                        idx += step
+                                    if (bucketed.isNotEmpty()) {
+                                        var prevX = bucketed.first().xFrac * w
+                                        var prevY = size.height - padY - (((bucketed.first().ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)) * h
+                                        for (k in 1 until bucketed.size) {
+                                            val bp = bucketed[k]
+                                            val x = bp.xFrac * w
+                                            val normY = ((bp.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                            val y = size.height - padY - normY * h
+                                            val segCol = Color(GeoUtils.metricColorArgb(metricData.values[bp.sourceIndex], config.routeColorMode))
+                                            drawLine(segCol, Offset(prevX, prevY), Offset(x, y), strokeWidth = 4f, cap = StrokeCap.Round)
+                                            prevX = x
+                                            prevY = y
+                                        }
                                     }
 
                                     // Peak dot
@@ -606,15 +604,15 @@ fun VideoEditorScreen(
 
                                     // Photo & field note pins
                                     photoPins.forEach { pin ->
-                                        val pIdx = (pin.progress * trimmedPoints.lastIndex).roundToInt().coerceIn(0, trimmedPoints.lastIndex)
-                                        val pNorm = ((trimmedPoints[pIdx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                        val pinInterp = ReliveFrameRenderer.interpolateAlongTrack(trimmedPoints, cumDist, pin.progress)
+                                        val pNorm = ((pinInterp.ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
                                         val pCol = if (pin.matchSource.startsWith("EXIF")) tealColor else if (pin.noteText != null) goldColor else accentColor
-                                        drawCircle(pCol, radius = 5.5f, center = Offset(pin.progress * w, size.height - padY - pNorm * h))
+                                        drawCircle(pCol, radius = 5.5f, center = Offset(pin.progress.coerceIn(0f, 1f) * w, size.height - padY - pNorm * h))
                                     }
 
                                     // Active playhead vertical line + knob
                                     val playX = sample.routeProgress * w
-                                    val curNorm = ((trimmedPoints[scrubbedIdx].ele - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
+                                    val curNorm = ((scrubbedEle - minEle) / eleSpan).toFloat().coerceIn(0f, 1f)
                                     drawLine(Color.White.copy(alpha = 0.85f), Offset(playX, 0f), Offset(playX, size.height), strokeWidth = 2.5f)
                                     drawCircle(Color.White, radius = 7.5f, center = Offset(playX, size.height - padY - curNorm * h))
                                     drawCircle(accentColor, radius = 4.5f, center = Offset(playX, size.height - padY - curNorm * h))
@@ -827,7 +825,7 @@ fun VideoEditorScreen(
                 }
                 val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                 val peakProgress = if (stats.peakIndex >= 0 && trimmedPoints.size > 1) {
-                    (stats.peakIndex.toFloat() / trimmedPoints.lastIndex.toFloat()).coerceIn(0f, 1f)
+                    GeoUtils.distanceProgressForIndex(stats.peakIndex, cumDist, trimmedPoints.size)
                 } else 0.5f
 
                 EditorSectionCard(stringResource(R.string.video_photos_section)) {

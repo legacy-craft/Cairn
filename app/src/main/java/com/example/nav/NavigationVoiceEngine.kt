@@ -19,7 +19,7 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
     private var tts: TextToSpeech? = null
     @Volatile
     private var isReady = false
-    private var pendingSpeech: String? = null
+    private val pendingSpeeches = ArrayDeque<String>()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
 
@@ -66,9 +66,9 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
             }
         })
         isReady = true
-        pendingSpeech?.let {
-            pendingSpeech = null
-            speak(it)
+        while (pendingSpeeches.isNotEmpty()) {
+            val queued = pendingSpeeches.removeFirst()
+            speak(queued)
         }
     }
 
@@ -98,24 +98,45 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
         }
     }
 
-    fun speak(text: String) {
+    private var lastSpokenText: String = ""
+    private var lastSpokenMs: Long = 0L
+    private var lastSpokenTag: String? = null
+
+    fun speak(text: String, flush: Boolean = false, tag: String? = null) {
         if (text.isBlank()) return
         val engine = tts ?: return
         if (!isReady) {
-            pendingSpeech = text
+            if (flush) pendingSpeeches.clear()
+            if (pendingSpeeches.size < 3 && pendingSpeeches.lastOrNull() != text) {
+                pendingSpeeches.addLast(text)
+            }
             return
         }
+        val now = System.currentTimeMillis()
+        if (!flush) {
+            val sameTextSoon = text == lastSpokenText && now - lastSpokenMs < 3500L
+            val sameTagSoon = tag != null && tag == lastSpokenTag && now - lastSpokenMs < 4000L
+            if (sameTextSoon || sameTagSoon) return
+        }
+        lastSpokenText = text
+        lastSpokenMs = now
+        lastSpokenTag = tag
         requestDuckFocus()
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "cairn_nav_${System.currentTimeMillis()}")
+        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        engine.speak(text, mode, null, "cairn_nav_$now")
     }
 
     fun stop() {
+        pendingSpeeches.clear()
+        lastSpokenText = ""
+        lastSpokenMs = 0L
+        lastSpokenTag = null
         runCatching { tts?.stop() }
         abandonFocus()
     }
 
     fun shutdown() {
-        pendingSpeech = null
+        pendingSpeeches.clear()
         abandonFocus()
         runCatching {
             tts?.stop()
@@ -147,8 +168,23 @@ class NavigationVoiceEngine(private val context: Context) : TextToSpeech.OnInitL
         return context.getString(resId)
     }
 
-    fun formatUpcomingSpeech(step: NavStep, distanceMeters: Double): String {
-        val action = formatActionText(step)
+    /** Combines a maneuver with an immediately following turn ("Gira a destra, poi gira a sinistra"). */
+    fun formatChainedActionText(step: NavStep, nextStep: NavStep?): String {
+        val first = formatActionText(step)
+        if (nextStep == null ||
+            nextStep.type == NavManeuverType.START ||
+            nextStep.type == NavManeuverType.CONTINUE ||
+            nextStep.type == NavManeuverType.ARRIVE
+        ) {
+            return first
+        }
+        val secondRaw = formatActionText(nextStep)
+        val second = secondRaw.replaceFirstChar { it.lowercase(Locale.getDefault()) }
+        return context.getString(R.string.nav_tts_then, first, second)
+    }
+
+    fun formatUpcomingSpeech(step: NavStep, distanceMeters: Double, followUpStep: NavStep? = null): String {
+        val action = formatChainedActionText(step, followUpStep)
         val roundedM = when {
             distanceMeters >= 1000.0 -> {
                 val km = (distanceMeters / 100.0).toInt() / 10.0

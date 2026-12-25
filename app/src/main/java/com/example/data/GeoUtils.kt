@@ -35,6 +35,34 @@ object GeoUtils {
         return EARTH_RADIUS_M * c
     }
 
+    /** Perpendicular distance in meters from (lat, lon) to the geodesic segment A->B. */
+    fun pointToSegmentMeters(
+        lat: Double,
+        lon: Double,
+        latA: Double,
+        lonA: Double,
+        latB: Double,
+        lonB: Double
+    ): Double {
+        val segLen = haversineMeters(latA, lonA, latB, lonB)
+        if (segLen < 0.5) return haversineMeters(lat, lon, latA, lonA)
+        val refLatRad = Math.toRadians((latA + latB) * 0.5)
+        val mPerDegLat = 111_132.92
+        val mPerDegLon = 111_319.49 * cos(refLatRad).coerceAtLeast(0.01)
+        val ax = (lonA - lon) * mPerDegLon
+        val ay = (latA - lat) * mPerDegLat
+        val bx = (lonB - lon) * mPerDegLon
+        val by = (latB - lat) * mPerDegLat
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        if (lenSq < 1e-6) return sqrt(ax * ax + ay * ay)
+        val t = (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0)
+        val px = ax + t * dx
+        val py = ay + t * dy
+        return sqrt(px * px + py * py)
+    }
+
     /** Forward azimuth bearing in degrees [0..360) from point 1 to point 2 */
     fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
         val phi1 = Math.toRadians(lat1)
@@ -48,11 +76,20 @@ object GeoUtils {
 
     /** Smoothly interpolates between two compass angles taking the shortest circular arc */
     fun lerpAngleDegrees(current: Float, target: Float, alpha: Float): Float {
-        var delta = (target - current) % 360f
-        if (delta > 180f) delta -= 360f
-        if (delta < -180f) delta += 360f
+        val delta = signedAngleDiffDegrees(current, target)
         return ((current + delta * alpha) + 360f) % 360f
     }
+
+    /** Signed shortest angular difference (target - from) normalized to [-180, 180]. */
+    fun signedAngleDiffDegrees(fromDeg: Float, targetDeg: Float): Float {
+        var delta = (targetDeg - fromDeg) % 360f
+        if (delta > 180f) delta -= 360f
+        if (delta < -180f) delta += 360f
+        return delta
+    }
+
+    /** Unsigned shortest angular difference between two compass headings in [0, 180]. */
+    fun angleDiffDegrees(aDeg: Float, bDeg: Float): Float = abs(signedAngleDiffDegrees(aDeg, bDeg))
 
     fun cardinalDirection(bearingDeg: Float): String {
         val intl = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
@@ -231,9 +268,6 @@ object GeoUtils {
         }
 
         var distM = 0.0
-        var gainM = 0.0
-        var lossM = 0.0
-        var lastEleRef = smoothedEle[0]
         var maxAlt = smoothedEle[0]
         var minAlt = smoothedEle[0]
         var peakIdx = 0
@@ -267,15 +301,10 @@ object GeoUtils {
                         speedSamples.add(reportedKmh)
                     }
                 }
-                val diffEle = e - lastEleRef
-                if (abs(diffEle) >= 3.5) {
-                    if (diffEle > 0) gainM += diffEle else lossM += abs(diffEle)
-                    lastEleRef = e
-                }
-            } else {
-                lastEleRef = e
             }
         }
+
+        val (gainM, lossM) = computeElevationGainLoss(points, smoothedEle)
 
         val maxSpeed = if (speedSamples.isEmpty()) 0.0 else {
             val sorted = speedSamples.sorted()
@@ -299,6 +328,186 @@ object GeoUtils {
             peakLat = peak.lat,
             peakLon = peak.lon
         )
+    }
+
+    /**
+     * OsmAnd-inspired 2-stage elevation gain/loss analyzer per <trkseg>:
+     * 1. ElevationApproximator: keeps monotonic pivot points and drops vertical spikes > 70% slope.
+     * 2. ElevationDiffsCalculator: Douglas-Peucker simplification with 7.0 m threshold in
+     *    true cumulative (distanceM, elevationM) space (fixing OsmAnd's delta-distance quirk).
+     * Falls back cleanly to smoothed hysteresis (>= 3.5 m) for very short segments.
+     */
+    internal fun computeElevationGainLoss(
+        points: List<TrackPointEntity>,
+        smoothedEle: DoubleArray? = null
+    ): Pair<Double, Double> {
+        if (points.size < 2) return 0.0 to 0.0
+        val eleSrc = smoothedEle ?: DoubleArray(points.size) { i ->
+            when (i) {
+                0 -> points[0].ele
+                points.lastIndex -> points[i].ele
+                else -> (points[i - 1].ele * 0.25 + points[i].ele * 0.5 + points[i + 1].ele * 0.25)
+            }
+        }
+        var totalGain = 0.0
+        var totalLoss = 0.0
+
+        var segStart = 0
+        while (segStart < points.size) {
+            val segId = points[segStart].segmentIndex
+            var segEnd = segStart
+            while (segEnd + 1 < points.size && points[segEnd + 1].segmentIndex == segId) {
+                segEnd++
+            }
+            val (sg, sl) = computeSegmentGainLoss(points, eleSrc, segStart, segEnd)
+            totalGain += sg
+            totalLoss += sl
+            segStart = segEnd + 1
+        }
+        return totalGain to totalLoss
+    }
+
+    private fun computeSegmentGainLoss(
+        points: List<TrackPointEntity>,
+        eleSrc: DoubleArray,
+        startIdx: Int,
+        endIdx: Int
+    ): Pair<Double, Double> {
+        val count = endIdx - startIdx + 1
+        if (count < 2) return 0.0 to 0.0
+
+        // Build cumulative distance along this segment
+        val cumDist = DoubleArray(count)
+        for (k in 1 until count) {
+            val a = points[startIdx + k - 1]
+            val b = points[startIdx + k]
+            cumDist[k] = cumDist[k - 1] + haversineMeters(a.lat, a.lon, b.lat, b.lon)
+        }
+
+        // Stage 1: ElevationApproximator — keep monotonic pivots & reject > 70% vertical spikes
+        val slopeThreshold = 70.0
+        val eleThreshold = 7.0
+        val survived = BooleanArray(count)
+        var approxSuccess = false
+
+        if (count >= 4) {
+            var lastSurvived = 0
+            var survivedCount = 0
+            for (k in 1 until count - 1) {
+                val prevEle = eleSrc[startIdx + lastSurvived]
+                val ele = eleSrc[startIdx + k]
+                val nextEle = eleSrc[startIdx + k + 1]
+                if ((ele - prevEle) * (nextEle - ele) > 0.0) {
+                    survived[k] = true
+                    lastSurvived = k
+                    survivedCount++
+                }
+            }
+            if (survivedCount >= 2) {
+                lastSurvived = 0
+                survivedCount = 0
+                for (k in 1 until count - 1) {
+                    if (!survived[k]) continue
+                    val dist = cumDist[k] - cumDist[lastSurvived]
+                    val ele = eleSrc[startIdx + k]
+                    val prevEle = eleSrc[startIdx + lastSurvived]
+                    if (dist < 1.0 || abs((ele - prevEle) * 100.0 / dist) > slopeThreshold) {
+                        survived[k] = false
+                        continue
+                    }
+                    lastSurvived = k
+                    survivedCount++
+                }
+                if (survivedCount >= 2) {
+                    survived[0] = true
+                    survived[count - 1] = true
+                    approxSuccess = true
+                }
+            }
+        }
+
+        if (!approxSuccess) {
+            // Fallback for short tracks (< 4 pts) or near-flat oscillating segments: use 7.0 m threshold for real segments
+            val fallbackThresh = if (count >= 4) eleThreshold else 3.5
+            var g = 0.0
+            var l = 0.0
+            var refEle = eleSrc[startIdx]
+            for (k in 1 until count) {
+                val e = eleSrc[startIdx + k]
+                val diff = e - refEle
+                if (abs(diff) >= fallbackThresh) {
+                    if (diff > 0) g += diff else l += abs(diff)
+                    refEle = e
+                }
+            }
+            return g to l
+        }
+
+        // Collect surviving points in true cumulative (distanceM, elevationM) space
+        val approxDistList = ArrayList<Double>(count)
+        val approxEleList = ArrayList<Double>(count)
+        for (k in 0 until count) {
+            if (survived[k]) {
+                approxDistList.add(cumDist[k])
+                approxEleList.add(eleSrc[startIdx + k])
+            }
+        }
+        val m = approxDistList.size
+        if (m < 2) return 0.0 to 0.0
+
+        // Stage 2: ElevationDiffsCalculator (iterative Douglas-Peucker stack to avoid recursion overflow on long tracks)
+        val keep = BooleanArray(m)
+        keep[0] = true
+        keep[m - 1] = true
+        val stack = ArrayDeque<Pair<Int, Int>>()
+        stack.addLast(0 to (m - 1))
+        while (stack.isNotEmpty()) {
+            val (s, e) = stack.removeLast()
+            if (e - s <= 1) continue
+            val sx = approxDistList[s]
+            val sy = approxEleList[s]
+            val ex = approxDistList[e]
+            val ey = approxEleList[e]
+            val dx = ex - sx
+            val dy = ey - sy
+            val lenSq = dx * dx + dy * dy
+
+            var maxIdx = s
+            var maxDiff = eleThreshold
+            for (i in (s + 1) until e) {
+                val px = approxDistList[i]
+                val py = approxEleList[i]
+                val distProj = if (lenSq < 1e-9) {
+                    sqrt((px - sx) * (px - sx) + (py - sy) * (py - sy))
+                } else {
+                    val t = (((px - sx) * dx + (py - sy) * dy) / lenSq).coerceIn(0.0, 1.0)
+                    val qx = sx + t * dx
+                    val qy = sy + t * dy
+                    sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy))
+                }
+                if (distProj > maxDiff) {
+                    maxDiff = distProj
+                    maxIdx = i
+                }
+            }
+            if (maxIdx != s) {
+                keep[maxIdx] = true
+                stack.addLast(s to maxIdx)
+                stack.addLast(maxIdx to e)
+            }
+        }
+
+        var gain = 0.0
+        var loss = 0.0
+        var prevKeepEle = approxEleList[0]
+        for (i in 1 until m) {
+            if (!keep[i]) continue
+            val curEle = approxEleList[i]
+            val delta = curEle - prevKeepEle
+            if (delta > 0.0) gain += delta else loss -= delta
+            prevKeepEle = curEle
+        }
+        return gain to loss
     }
 
     /** Hides start & end distance meters for privacy on both map preview and exported video */
@@ -326,6 +535,97 @@ object GeoUtils {
         }
         return cum
     }
+
+    /** Wraps longitude into [-180, 180). */
+    fun normalizeLng(lng: Double): Double {
+        if (!lng.isFinite()) return 0.0
+        return ((lng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+    }
+
+    /** Shortest signed longitude delta from [from] to [to] in [-180, 180). */
+    fun shortestLngDelta(from: Double, to: Double): Double {
+        return ((to - from + 540.0) % 360.0) - 180.0
+    }
+
+    /** Converts a track point index into a true distance-proportional fraction in 0..1. */
+    fun distanceProgressForIndex(index: Int, cumDistances: DoubleArray, pointCount: Int): Float {
+        if (pointCount <= 1) return 0f
+        val clamped = index.coerceIn(0, pointCount - 1)
+        val total = if (cumDistances.size == pointCount) cumDistances[pointCount - 1] else 0.0
+        return if (total > 0.0) {
+            (cumDistances[clamped] / total).toFloat().coerceIn(0f, 1f)
+        } else {
+            (clamped.toFloat() / (pointCount - 1).toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    data class ElevationBucketPoint(
+        val xFrac: Float,
+        val ele: Double,
+        val sourceIndex: Int
+    )
+
+    /**
+     * Downsamples an elevation profile proportionally by cumulative distance while keeping
+     * both the local minimum and maximum of each bucket in chronological order so sharp
+     * peaks and valleys are preserved on dense GPS tracks.
+     */
+    fun bucketElevationProfile(
+        points: List<TrackPointEntity>,
+        cumDistances: DoubleArray,
+        maxBuckets: Int
+    ): List<ElevationBucketPoint> {
+        if (points.isEmpty()) return emptyList()
+        if (points.size == 1) return listOf(ElevationBucketPoint(0f, points[0].ele, 0))
+        val dists = if (cumDistances.size == points.size) cumDistances else cumulativeDistances(points)
+        val total = dists.last()
+        val lastIdx = points.lastIndex
+        fun xOf(i: Int): Float = if (total > 0.0) {
+            (dists[i] / total).toFloat().coerceIn(0f, 1f)
+        } else {
+            (i.toFloat() / lastIdx.toFloat()).coerceIn(0f, 1f)
+        }
+
+        val buckets = maxBuckets.coerceAtLeast(2)
+        if (points.size <= buckets * 2) {
+            return points.indices.map { i -> ElevationBucketPoint(xOf(i), points[i].ele, i) }
+        }
+
+        val out = ArrayList<ElevationBucketPoint>(buckets * 2 + 2)
+        out.add(ElevationBucketPoint(xOf(0), points[0].ele, 0))
+
+        var cursor = 0
+        for (b in 0 until buckets) {
+            val bucketEnd = if (total > 0.0) {
+                total * (b + 1).toDouble() / buckets.toDouble()
+            } else {
+                lastIdx.toDouble() * (b + 1).toDouble() / buckets.toDouble()
+            }
+            var minIdx = -1
+            var maxIdx = -1
+            while (cursor < points.size) {
+                val metric = if (total > 0.0) dists[cursor] else cursor.toDouble()
+                if (metric > bucketEnd && b < buckets - 1) break
+                if (minIdx == -1 || points[cursor].ele < points[minIdx].ele) minIdx = cursor
+                if (maxIdx == -1 || points[cursor].ele > points[maxIdx].ele) maxIdx = cursor
+                cursor++
+            }
+            if (minIdx == -1) continue
+            val first = kotlin.math.min(minIdx, maxIdx)
+            val second = kotlin.math.max(minIdx, maxIdx)
+            if (first != out.last().sourceIndex) {
+                out.add(ElevationBucketPoint(xOf(first), points[first].ele, first))
+            }
+            if (second != first && second != out.last().sourceIndex) {
+                out.add(ElevationBucketPoint(xOf(second), points[second].ele, second))
+            }
+        }
+        if (out.last().sourceIndex != lastIdx) {
+            out.add(ElevationBucketPoint(xOf(lastIdx), points[lastIdx].ele, lastIdx))
+        }
+        return out
+    }
+
 
     /** Computes smoothed per-point metric values (normalized 0..1) and min/max legend labels */
     fun computeRouteMetrics(points: List<TrackPointEntity>, mode: RouteColorMode): RouteMetricData {

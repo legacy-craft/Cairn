@@ -76,6 +76,7 @@ import com.example.nav.PlaceSearchResult
 import com.example.ui.theme.AlpineOrange
 import com.example.ui.theme.GlacierTeal
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MapOverlayGlass
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SlatePineCard
 import com.example.ui.theme.SlatePineElevated
@@ -104,7 +105,7 @@ fun NavigationHudBanner(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = SlatePineElevated.copy(alpha = 0.96f),
+        color = MapOverlayGlass,
         border = BorderStroke(1.5.dp, accent),
         modifier = modifier
             .fillMaxWidth()
@@ -128,27 +129,32 @@ fun NavigationHudBanner(
                 }
             }
         } else if (route != null && step != null) {
-            Row(
-                modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // Crisp vector maneuver arrow (no extra icon pack dependency)
-                Box(
+                // Row 1: full-width maneuver icon, distance & complete instruction (zero crowding/truncation)
+                Row(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.18f)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ManeuverArrowGlyph(
-                        type = if (navState.hasArrived) NavManeuverType.ARRIVE else step.type,
-                        color = accent,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ManeuverArrowGlyph(
+                            type = if (navState.hasArrived) NavManeuverType.ARRIVE else step.type,
+                            color = accent,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
 
-                Column(modifier = Modifier.weight(1f)) {
                     val primaryText = when {
                         navState.hasArrived -> stringResource(R.string.nav_dir_arrive)
                         navState.isRerouting -> stringResource(R.string.nav_rerouting)
@@ -156,8 +162,9 @@ fun NavigationHudBanner(
                         else -> stepLabel(step)
                     }
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (!navState.hasArrived) {
                             Text(
@@ -165,7 +172,7 @@ fun NavigationHudBanner(
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontFamily = JetBrainsMonoFontFamily,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 18.sp
+                                    fontSize = 19.sp
                                 ),
                                 color = accent,
                                 maxLines = 1
@@ -173,80 +180,89 @@ fun NavigationHudBanner(
                         }
                         Text(
                             text = primaryText,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    val etaMin = (navState.remainingDurationSec / 60.0).roundToInt().coerceAtLeast(1)
-                    val metaText = if (navState.hasArrived) {
-                        route.destLabel
-                    } else {
-                        val avoidTag = if (route.avoidRoads && route.profile == ActivityProfile.BIKE) {
-                            " • ${stringResource(R.string.nav_avoid_roads_short)}"
-                        } else ""
-                        val approachTag = if (navState.isOnApproach) {
-                            " • ${stringResource(R.string.follow_badge_approach)}"
-                        } else ""
-                        val revTag = if (route.isFollowTrack && route.isReversed) {
-                            " • ${stringResource(R.string.follow_badge_reversed)}"
-                        } else ""
-                        "${GeoUtils.formatDistance(navState.remainingDistanceM)} • ${etaMin} min$avoidTag$approachTag$revTag"
-                    }
-                    Text(
-                        text = metaText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                if (route.isFollowTrack && !navState.hasArrived && onReverseTrack != null) {
+                // Row 2: full remaining distance/ETA on left + compact 48.dp touch-target actions on right
+                val etaMin = (navState.remainingDurationSec / 60.0).roundToInt().coerceAtLeast(1)
+                val metaText = if (navState.hasArrived) {
+                    route.destLabel
+                } else {
+                    val avoidTag = if (route.avoidRoads && route.profile == ActivityProfile.BIKE) {
+                        " • ${stringResource(R.string.nav_avoid_roads_short)}"
+                    } else ""
+                    val approachTag = if (navState.isOnApproach) {
+                        " • ${stringResource(R.string.follow_badge_approach)}"
+                    } else ""
+                    val revTag = if (route.isFollowTrack && route.isReversed) {
+                        " • ${stringResource(R.string.follow_badge_reversed)}"
+                    } else ""
+                    "${GeoUtils.formatDistance(navState.remainingDistanceM)} • ${etaMin} min$avoidTag$approachTag$revTag"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp)
+                    )
+                    if (route.isFollowTrack && !navState.hasArrived && onReverseTrack != null) {
+                        IconButton(
+                            onClick = onReverseTrack,
+                            modifier = Modifier.testTag("nav_reverse_track_button")
+                        ) {
+                            ReverseGlyph(
+                                color = if (route.isReversed) AlpineOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = onReverseTrack,
-                        modifier = Modifier.testTag("nav_reverse_track_button")
+                        onClick = onRepeatVoice,
+                        modifier = Modifier.testTag("nav_repeat_voice_button")
                     ) {
-                        ReverseGlyph(
-                            color = if (route.isReversed) AlpineOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = stringResource(R.string.nav_cd_repeat_voice),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-                IconButton(
-                    onClick = onRepeatVoice,
-                    modifier = Modifier.testTag("nav_repeat_voice_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = stringResource(R.string.nav_cd_repeat_voice),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onToggleVoice,
-                    modifier = Modifier.testTag("nav_toggle_voice_button")
-                ) {
-                    VoiceGlyph(
-                        enabled = navState.voiceEnabled,
-                        color = if (navState.voiceEnabled) GlacierTeal else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onStopNavigation,
-                    modifier = Modifier.testTag("nav_stop_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.nav_cd_stop),
-                        tint = SignalRed,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    IconButton(
+                        onClick = onToggleVoice,
+                        modifier = Modifier.testTag("nav_toggle_voice_button")
+                    ) {
+                        VoiceGlyph(
+                            enabled = navState.voiceEnabled,
+                            color = if (navState.voiceEnabled) GlacierTeal else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onStopNavigation,
+                        modifier = Modifier.testTag("nav_stop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.nav_cd_stop),
+                            tint = SignalRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -742,7 +758,7 @@ fun RoutePlannerBar(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = SlatePineElevated.copy(alpha = 0.94f),
+        color = MapOverlayGlass,
         border = BorderStroke(1.5.dp, plannerViolet),
         modifier = modifier
             .fillMaxWidth()

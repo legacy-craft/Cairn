@@ -1,18 +1,39 @@
 # Changelog
 
+## v0.8
+
+### Highlights & Improvements
+- **Navigation & Turn Guidance (inspired by BRouter & OsmAnd):**
+  - Smarter GPX turn extraction with calibrated angle bands, plateau-peak detection, non-overlapping wiggle cancellation, sweeping-curve detection, and trailing arc-shoulder merging to avoid missed or duplicated junctions.
+  - Adaptive off-route tolerance combining base activity tolerance with live GPS accuracy, soft heading tie-breaking for overlapping out-and-backs, and wrong-way detection.
+  - Off-route hysteresis (requires consecutive reliable fixes to enter/exit), back-on-route voice cue, and exponential backoff for repeated off-route reminders and automatic rerouting.
+  - Speed-adaptive turn announcement timing with low-speed scaling down to 12 m, chained close-turn prompts (`then ...`), FIFO voice queue with category deduplication, and full non-truncating two-row HUD banner.
+  - Rejected stale cached GPS fixes before recording starts, fixed Valhalla maneuver JSON parsing guards, and removed the non-functional long-press roadblock pin.
+- **Elevation Accuracy:**
+  - Two-stage elevation gain/loss filtering per track segment (monotonic approximation rejecting >70% slope spikes followed by Douglas-Peucker simplification with a 7 m elevation threshold in true cumulative distance space).
+- **Video Studio (inspired by travelback):**
+  - Switched animation progress, photo/summit/max-speed pin placement, and the interactive elevation scrubber to true **cumulative distance interpolation** with duplicate-plateau bearing recovery, antimeridian-safe longitude deltas, and strict segment-break isolation.
+  - Segment-local camera smoothing with adaptive windows scaled to track length so short walks remain responsive and long rides do not lag hairpins.
+  - Unified mid-tone translucent HUD glass style with shorter opening title hold, tighter top-bar transition, and distance-proportional min/max bucketing for the elevation profile so sharp peaks are preserved on dense tracks.
+- **Explore Map UI:**
+  - Matched floating map buttons, top chips, overlay bars, banners, and the recording card to the translucent dark glass background used by the OpenStreetMap attribution badge.
+
+### Upgrade (Unsigned APK)
+See *Upgrading Between Versions (Unsigned APK)* in `README.md`: verify or export your backup, uninstall the previous version, install `v0.8`, and restore from `Documents/Cairn` or the exported `.json` file.
+
 ## v0.7
 
-### Novità e miglioramenti
-- **Backup v2 ottimizzato per cambio versione (disinstallazione/reinstallazione):** ora include anche modalità di orientamento mappa, impostazioni di navigazione e sessione attiva del Video Studio (ricollegata automaticamente alla traccia importata). Ripristina le mappe personalizzate prima delle preferenze, seleziona automaticamente il backup più recente nella cartella collegata e applica tutto subito senza riavvio.
-- **Persistenza stato al cambio app:** mappe scelte, opacità, posizione camera, scheda attiva e sessione del Video Editor vengono mantenute in modo affidabile quando si passa ad altre app e si rientra.
+### Highlights & Improvements
+- **Backup v2 optimized for unsigned APK upgrades (uninstall/reinstall):** now also saves map orientation mode, navigation preferences, and the active Video Studio session (automatically re-linked to the restored track). Restores custom map sources before preferences, picks the newest backup in a linked folder, and applies all settings immediately without restarting the app.
+- **State persistence across app switching:** selected maps, overlay opacity, camera position, active tab, and the Video Editor session are now reliably preserved when switching to other apps and returning.
 - **Video Studio:**
-  - Gestione risoluzioni **1080p** e **720p** (rimosso 480p), con bitrate predefinito **720p a 3 Mbps**.
-  - Zoom panoramico finale adattivo e indipendente dalla risoluzione (Preview / 720p / 1080p) e dallo zoom di inseguimento, calibrato sull'estensione reale della traccia.
-  - Precaricamento tile sull'intero viewport (`9:16`, `1:1`, `16:9`) per evitare bordi vuoti durante le rotazioni e nella vista finale.
-- **Mappe e affidabilità:**
-  - Mantenuta la predisposizione per aggiungere mappe personalizzate con chiave API (`?apikey=`, es. Thunderforest) rimuovendo i preset non gratuiti.
-  - Corretti rilascio executor GPS, pausa audio/loop del Video Editor in background e rinnovo orario del WakeLock per escursioni lunghe a schermo spento.
-- **Documentazione:** aggiornato `README.md` con la procedura completa di aggiornamento per APK senza firma, elenco mappe e opzioni video aggiornate.
+  - Export resolutions streamlined to **1080p** and **720p** (480p removed), with **720p defaulting to 3 Mbps**.
+  - Scale-invariant adaptive closing overview zoom (consistent across Preview / 720p / 1080p) driven by actual route extent, independent of the follow zoom offset.
+  - Full-viewport tile preloading for `9:16`, `1:1`, and `16:9` frames to avoid empty borders during camera rotation and overview zoom-out.
+- **Maps & Reliability:**
+  - Preserved support for custom API-key map sources (`?apikey=`, e.g. Thunderforest) while removing non-free built-in presets.
+  - Fixed GPS executor shutdown cleanup, Video Editor audio/render loop pause in background, and hourly WakeLock renewal for long screen-off hikes.
+- **Documentation:** updated `README.md` with step-by-step unsigned APK upgrade instructions, updated map presets, and video export details.
 
-### Upgrade (APK senza firma)
-Vedi la sezione *Upgrading Between Versions (Unsigned APK)* nel `README.md`: verifica/esporta il backup, disinstalla la versione precedente, installa la `v0.7` e ripristina da `Documents/Cairn` o dal file `.json`.
+### Upgrade (Unsigned APK)
+See *Upgrading Between Versions (Unsigned APK)* in `README.md`: verify or export your backup, uninstall the previous version, install `v0.7`, and restore from `Documents/Cairn` or the exported `.json` file.

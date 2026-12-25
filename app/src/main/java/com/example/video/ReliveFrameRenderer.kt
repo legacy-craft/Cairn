@@ -60,6 +60,35 @@ object ReliveFrameRenderer {
         HIKER
     }
 
+    private const val HUD_TOP_Y = 38f
+    private const val HUD_BAR_HEIGHT = 80f
+    private const val HUD_BG_R = 26
+    private const val HUD_BG_G = 35
+    private const val HUD_BG_B = 31
+    private const val HUD_BG_ALPHA = 172
+    private const val HUD_BORDER_ALPHA = 84
+
+    private fun drawHudGlassSurface(
+        canvas: Canvas,
+        rect: RectF,
+        cornerRadius: Float,
+        strokeWidth: Float,
+        alpha: Float
+    ) {
+        val clamped = alpha.coerceIn(0f, 1f)
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb((clamped * HUD_BG_ALPHA).roundToInt(), HUD_BG_R, HUD_BG_G, HUD_BG_B)
+        }
+        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, fillPaint)
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            this.strokeWidth = strokeWidth
+            color = Color.argb((clamped * HUD_BORDER_ALPHA).roundToInt(), 255, 255, 255)
+        }
+        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
+    }
+
     private val bgPaint = Paint().apply { color = Color.parseColor("#141F1B") }
     private val lineHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -89,11 +118,217 @@ object ReliveFrameRenderer {
     }
     private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
+    private const val MAX_SEGMENT_JUMP_METERS = 2500.0
+
+    data class TrackInterpolation(
+        val lat: Double,
+        val lon: Double,
+        val ele: Double,
+        val bearingDeg: Float,
+        val segmentIndex: Int,
+        val frac: Float,
+        val distanceTraveled: Double,
+        val totalDist: Double
+    )
+
+    private fun isSameContiguousSegment(a: TrackPointEntity, b: TrackPointEntity): Boolean {
+        if (a.segmentIndex != b.segmentIndex) return false
+        return GeoUtils.haversineMeters(a.lat, a.lon, b.lat, b.lon) <= MAX_SEGMENT_JUMP_METERS
+    }
+
+    /**
+     * Resolves the inclusive index range of the contiguous segment containing [pointIndex],
+     * splitting on both `segmentIndex` transitions and implausible GPS jumps (> 2500 m).
+     */
+    internal fun findSegmentBounds(
+        points: List<TrackPointEntity>,
+        pointIndex: Int,
+        segmentStarts: IntArray? = null
+    ): IntRange {
+        if (points.isEmpty()) return 0..0
+        val lastIdx = points.lastIndex
+        val idx = pointIndex.coerceIn(0, lastIdx)
+        val starts = segmentStarts ?: computeSegmentStarts(points)
+        var lo = 0
+        var hi = starts.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (starts[mid] <= idx) lo = mid + 1 else hi = mid
+        }
+        val start = if (lo > 0) starts[lo - 1] else 0
+        val end = if (lo < starts.size) starts[lo] - 1 else lastIdx
+        return start..end
+    }
+
+    private fun computeSegmentStarts(points: List<TrackPointEntity>): IntArray {
+        val list = ArrayList<Int>()
+        for (i in 1 until points.size) {
+            if (!isSameContiguousSegment(points[i - 1], points[i])) {
+                list.add(i)
+            }
+        }
+        return list.toIntArray()
+    }
+
+    private fun findFirstDistanceGreaterThan(
+        cumDistances: DoubleArray,
+        targetDistance: Double,
+        startIndex: Int,
+        endIndex: Int
+    ): Int {
+        var lo = startIndex.coerceAtLeast(0)
+        var hi = endIndex.coerceAtMost(cumDistances.lastIndex) + 1
+        val boundedEnd = hi - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cumDistances[mid] > targetDistance) hi = mid else lo = mid + 1
+        }
+        return if (lo <= boundedEnd) lo else -1
+    }
+
+    private fun findLastDistanceLessThan(
+        cumDistances: DoubleArray,
+        targetDistance: Double,
+        startIndex: Int,
+        endIndex: Int
+    ): Int {
+        val boundedStart = startIndex.coerceAtLeast(0)
+        var lo = boundedStart
+        var hi = endIndex.coerceAtMost(cumDistances.lastIndex) + 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cumDistances[mid] < targetDistance) lo = mid + 1 else hi = mid
+        }
+        val res = lo - 1
+        return if (res >= boundedStart) res else -1
+    }
+
+    private fun indexedSegmentBearing(
+        points: List<TrackPointEntity>,
+        cumDistances: DoubleArray,
+        pointIndex: Int,
+        bounds: IntRange,
+        preferForward: Boolean
+    ): Float {
+        val pt = points[pointIndex]
+        val ptDist = cumDistances[pointIndex]
+        fun forward(): Float? {
+            val candIdx = findFirstDistanceGreaterThan(cumDistances, ptDist, pointIndex + 1, bounds.last)
+            if (candIdx < 0) return null
+            val cand = points[candIdx]
+            if (cand.lat == pt.lat && cand.lon == pt.lon) return null
+            return GeoUtils.bearingDegrees(pt.lat, pt.lon, cand.lat, cand.lon)
+        }
+        fun backward(): Float? {
+            val candIdx = findLastDistanceLessThan(cumDistances, ptDist, bounds.first, pointIndex - 1)
+            if (candIdx < 0) return null
+            val cand = points[candIdx]
+            if (cand.lat == pt.lat && cand.lon == pt.lon) return null
+            return GeoUtils.bearingDegrees(cand.lat, cand.lon, pt.lat, pt.lon)
+        }
+        return (if (preferForward) forward() ?: backward() else backward() ?: forward()) ?: 0f
+    }
+
+    /**
+     * Distance-proportional interpolation along the track using binary search over
+     * cumulative distances. Guards against segment breaks, > 2500 m jumps, duplicate-point
+     * plateaus, and antimeridian longitude crossings.
+     */
+    fun interpolateAlongTrack(
+        points: List<TrackPointEntity>,
+        cumDistances: DoubleArray,
+        progress: Float,
+        segmentStarts: IntArray? = null
+    ): TrackInterpolation {
+        if (points.isEmpty()) {
+            return TrackInterpolation(0.0, 0.0, 0.0, 0f, 0, 0f, 0.0, 0.0)
+        }
+        if (points.size == 1) {
+            val p = points[0]
+            return TrackInterpolation(p.lat, p.lon, p.ele, 0f, 0, 0f, 0.0, 0.0)
+        }
+
+        val dists = if (cumDistances.size == points.size) cumDistances else GeoUtils.cumulativeDistances(points)
+        val clamped = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val total = dists[dists.lastIndex].coerceAtLeast(0.0)
+        val starts = segmentStarts ?: computeSegmentStarts(points)
+
+        if (total <= 0.0) {
+            val idx = if (clamped >= 1f) points.lastIndex
+            else (clamped * points.size).toInt().coerceIn(0, points.lastIndex)
+            val p = points[idx]
+            return TrackInterpolation(p.lat, p.lon, p.ele, 0f, idx, 0f, 0.0, 0.0)
+        }
+
+        if (clamped <= 0f) {
+            val p = points[0]
+            val bounds = findSegmentBounds(points, 0, starts)
+            return TrackInterpolation(
+                lat = p.lat, lon = p.lon, ele = p.ele,
+                bearingDeg = indexedSegmentBearing(points, dists, 0, bounds, preferForward = true),
+                segmentIndex = 0, frac = 0f, distanceTraveled = dists[0], totalDist = total
+            )
+        }
+        if (clamped >= 1f) {
+            val last = points.lastIndex
+            val p = points[last]
+            val bounds = findSegmentBounds(points, last, starts)
+            return TrackInterpolation(
+                lat = p.lat, lon = p.lon, ele = p.ele,
+                bearingDeg = indexedSegmentBearing(points, dists, last, bounds, preferForward = false),
+                segmentIndex = last, frac = 0f, distanceTraveled = total, totalDist = total
+            )
+        }
+
+        val targetDist = clamped.toDouble() * total
+        var lo = 0
+        var hi = dists.lastIndex
+        while (lo < hi - 1) {
+            val mid = (lo + hi) ushr 1
+            if (dists[mid] <= targetDist) lo = mid else hi = mid
+        }
+        val segIdx = lo
+        val nextIdx = (segIdx + 1).coerceAtMost(points.lastIndex)
+        val a = points[segIdx]
+        val b = points[nextIdx]
+        val sameSeg = isSameContiguousSegment(a, b)
+        val segStart = dists[segIdx]
+        val segEnd = dists[nextIdx]
+        val segLen = segEnd - segStart
+        val t = if (sameSeg && segLen > 0.0) {
+            ((targetDist - segStart) / segLen).coerceIn(0.0, 1.0)
+        } else {
+            0.0
+        }
+
+        val lat = a.lat + (b.lat - a.lat) * t
+        val lon = GeoUtils.normalizeLng(a.lon + GeoUtils.shortestLngDelta(a.lon, b.lon) * t)
+        val ele = a.ele + (b.ele - a.ele) * t
+        val bearing = if (sameSeg && (a.lat != b.lat || a.lon != b.lon)) {
+            GeoUtils.bearingDegrees(a.lat, a.lon, b.lat, b.lon)
+        } else {
+            val bounds = findSegmentBounds(points, segIdx, starts)
+            indexedSegmentBearing(points, dists, segIdx, bounds, preferForward = false)
+        }
+
+        return TrackInterpolation(
+            lat = lat,
+            lon = lon,
+            ele = ele,
+            bearingDeg = bearing,
+            segmentIndex = segIdx,
+            frac = t.toFloat(),
+            distanceTraveled = targetDist,
+            totalDist = total
+        )
+    }
+
     private class SmoothedTrackCurve(
         val key: Int,
         val camLats: DoubleArray,
         val camLons: DoubleArray,
-        val unwrappedBearingsDeg: FloatArray
+        val unwrappedBearingsDeg: FloatArray,
+        val segmentStarts: IntArray
     )
 
     @Volatile
@@ -103,114 +338,137 @@ object ReliveFrameRenderer {
         points: List<TrackPointEntity>,
         cumDistances: DoubleArray
     ): SmoothedTrackCurve {
-        val key = points.size * 31 +
-            (points.first().lat * 1e5).toInt() * 17 +
-            (points.last().lon * 1e5).toInt()
+        val n = points.size
+        val dists = if (cumDistances.size == n) cumDistances else GeoUtils.cumulativeDistances(points)
+        val totalDist = dists.lastOrNull()?.coerceAtLeast(1.0) ?: 1.0
+        val mid = points[n / 2]
+        val key = listOf(
+            n,
+            (totalDist * 10.0).toInt(),
+            (points.first().lat * 1e5).toInt(),
+            (points.first().lon * 1e5).toInt(),
+            (mid.lat * 1e5).toInt(),
+            (mid.lon * 1e5).toInt(),
+            (points.last().lat * 1e5).toInt(),
+            (points.last().lon * 1e5).toInt(),
+            points.first().segmentIndex,
+            points.last().segmentIndex
+        ).hashCode()
         val existing = cachedCurve
-        if (existing != null && existing.key == key && existing.camLats.size == points.size) {
+        if (existing != null && existing.key == key && existing.camLats.size == n) {
             return existing
         }
 
-        val n = points.size
-        val dists = if (cumDistances.size == n) cumDistances else DoubleArray(n).also { arr ->
-            for (i in 1 until n) {
-                arr[i] = arr[i - 1] + GeoUtils.haversineMeters(
-                    points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon
-                )
-            }
-        }
-        val totalDist = dists.lastOrNull()?.coerceAtLeast(1.0) ?: 1.0
+        val segmentStarts = computeSegmentStarts(points)
 
-        // 1. Gaussian-smoothed camera target coordinates (eliminates GPS micro-jitter)
-        val posSigma = (totalDist * 0.022).coerceIn(18.0, 140.0)
+        // Scale smoothing windows gently so short walks aren't frozen and long rides don't lag hairpins
+        val posSigma = (totalDist * 0.020).coerceIn(8.0, 120.0)
+        val lookAheadDist = (totalDist * 0.045).coerceIn(25.0, 260.0)
+        val brgSigma = (totalDist * 0.10).coerceIn(35.0, 650.0)
+
         val camLats = DoubleArray(n)
         val camLons = DoubleArray(n)
-        for (i in 0 until n) {
-            val di = dists[i]
-            var wSum = 0.0
-            var latSum = 0.0
-            var lonSum = 0.0
-            // Walk outward within 3 sigma
-            var j = i
-            while (j >= 0 && di - dists[j] <= posSigma * 3.0) {
-                val u = (di - dists[j]) / posSigma
-                val w = kotlin.math.exp(-0.5 * u * u)
-                latSum += points[j].lat * w
-                lonSum += points[j].lon * w
-                wSum += w
-                j--
-            }
-            j = i + 1
-            while (j < n && dists[j] - di <= posSigma * 3.0) {
-                val u = (dists[j] - di) / posSigma
-                val w = kotlin.math.exp(-0.5 * u * u)
-                latSum += points[j].lat * w
-                lonSum += points[j].lon * w
-                wSum += w
-                j++
-            }
-            camLats[i] = if (wSum > 0.0) latSum / wSum else points[i].lat
-            camLons[i] = if (wSum > 0.0) lonSum / wSum else points[i].lon
-        }
-
-        // 2. Smooth look-ahead bearings computed from the smoothed curve, then unwrapped
-        val lookAheadDist = (totalDist * 0.045).coerceIn(60.0, 260.0)
         val rawBrg = FloatArray(n)
-        var aheadIdx = 0
-        for (i in 0 until n) {
-            if (aheadIdx < i) aheadIdx = i
-            val targetD = (dists[i] + lookAheadDist).coerceAtMost(totalDist)
-            while (aheadIdx < n - 1 && dists[aheadIdx] < targetD) {
-                aheadIdx++
-            }
-            val backTarget = (dists[i] - lookAheadDist * 0.35).coerceAtLeast(0.0)
-            var backIdx = i
-            while (backIdx > 0 && dists[backIdx] > backTarget) {
-                backIdx--
-            }
-            rawBrg[i] = if (aheadIdx > backIdx &&
-                GeoUtils.haversineMeters(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx]) >= 2.0
-            ) {
-                GeoUtils.bearingDegrees(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx])
-            } else if (i > 0) rawBrg[i - 1] else 0f
-        }
-
         val unwrapped = FloatArray(n)
-        unwrapped[0] = rawBrg[0]
-        for (i in 1 until n) {
-            var delta = (rawBrg[i] - rawBrg[i - 1]) % 360f
-            if (delta > 180f) delta -= 360f
-            if (delta < -180f) delta += 360f
-            unwrapped[i] = unwrapped[i - 1] + delta
-        }
-
-        // 3. Wide physical-distance Gaussian smoothing over unwrapped bearing (silky cinematic drone, no jerky spins)
-        val brgSigma = (totalDist * 0.12).coerceIn(220.0, 950.0)
         val smoothBrg = FloatArray(n)
-        for (i in 0 until n) {
-            val di = dists[i]
-            var wSum = 0.0
-            var bSum = 0.0
-            var j = i
-            while (j >= 0 && di - dists[j] <= brgSigma * 3.0) {
-                val u = (di - dists[j]) / brgSigma
-                val w = kotlin.math.exp(-0.5 * u * u)
-                bSum += unwrapped[j] * w
-                wSum += w
-                j--
+
+        var segCursor = 0
+        while (segCursor <= segmentStarts.size) {
+            val segStart = if (segCursor == 0) 0 else segmentStarts[segCursor - 1]
+            val segEnd = if (segCursor < segmentStarts.size) segmentStarts[segCursor] - 1 else n - 1
+            segCursor++
+            if (segStart > segEnd) continue
+
+            // 1. Segment-local Gaussian-smoothed camera target (uses shortest lng delta around anchor)
+            val anchorLon = points[segStart].lon
+            for (i in segStart..segEnd) {
+                val di = dists[i]
+                var wSum = 0.0
+                var latSum = 0.0
+                var lonDeltaSum = 0.0
+                var j = i
+                while (j >= segStart && di - dists[j] <= posSigma * 3.0) {
+                    val u = (di - dists[j]) / posSigma
+                    val w = kotlin.math.exp(-0.5 * u * u)
+                    latSum += points[j].lat * w
+                    lonDeltaSum += GeoUtils.shortestLngDelta(anchorLon, points[j].lon) * w
+                    wSum += w
+                    j--
+                }
+                j = i + 1
+                while (j <= segEnd && dists[j] - di <= posSigma * 3.0) {
+                    val u = (dists[j] - di) / posSigma
+                    val w = kotlin.math.exp(-0.5 * u * u)
+                    latSum += points[j].lat * w
+                    lonDeltaSum += GeoUtils.shortestLngDelta(anchorLon, points[j].lon) * w
+                    wSum += w
+                    j++
+                }
+                camLats[i] = if (wSum > 0.0) latSum / wSum else points[i].lat
+                camLons[i] = if (wSum > 0.0) GeoUtils.normalizeLng(anchorLon + lonDeltaSum / wSum) else points[i].lon
             }
-            j = i + 1
-            while (j < n && dists[j] - di <= brgSigma * 3.0) {
-                val u = (dists[j] - di) / brgSigma
-                val w = kotlin.math.exp(-0.5 * u * u)
-                bSum += unwrapped[j] * w
-                wSum += w
-                j++
+
+            // 2. Segment-local look-ahead bearings clamped inside [segStart, segEnd]
+            val segEndDist = dists[segEnd]
+            val segStartDist = dists[segStart]
+            var aheadIdx = segStart
+            for (i in segStart..segEnd) {
+                if (aheadIdx < i) aheadIdx = i
+                val targetD = (dists[i] + lookAheadDist).coerceAtMost(segEndDist)
+                while (aheadIdx < segEnd && dists[aheadIdx] < targetD) {
+                    aheadIdx++
+                }
+                val backTarget = (dists[i] - lookAheadDist * 0.35).coerceAtLeast(segStartDist)
+                var backIdx = i
+                while (backIdx > segStart && dists[backIdx] > backTarget) {
+                    backIdx--
+                }
+                rawBrg[i] = if (aheadIdx > backIdx &&
+                    GeoUtils.haversineMeters(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx]) >= 2.0
+                ) {
+                    GeoUtils.bearingDegrees(camLats[backIdx], camLons[backIdx], camLats[aheadIdx], camLons[aheadIdx])
+                } else if (i > segStart) {
+                    rawBrg[i - 1]
+                } else {
+                    indexedSegmentBearing(points, dists, i, segStart..segEnd, preferForward = true)
+                }
             }
-            smoothBrg[i] = if (wSum > 0.0) (bSum / wSum).toFloat() else unwrapped[i]
+
+            // 3. Unwrap bearings strictly inside the segment so breaks never wind 360°
+            unwrapped[segStart] = rawBrg[segStart]
+            for (i in (segStart + 1)..segEnd) {
+                var delta = (rawBrg[i] - rawBrg[i - 1]) % 360f
+                if (delta > 180f) delta -= 360f
+                if (delta < -180f) delta += 360f
+                unwrapped[i] = unwrapped[i - 1] + delta
+            }
+
+            // 4. Segment-local Gaussian bearing smoothing
+            for (i in segStart..segEnd) {
+                val di = dists[i]
+                var wSum = 0.0
+                var bSum = 0.0
+                var j = i
+                while (j >= segStart && di - dists[j] <= brgSigma * 3.0) {
+                    val u = (di - dists[j]) / brgSigma
+                    val w = kotlin.math.exp(-0.5 * u * u)
+                    bSum += unwrapped[j] * w
+                    wSum += w
+                    j--
+                }
+                j = i + 1
+                while (j <= segEnd && dists[j] - di <= brgSigma * 3.0) {
+                    val u = (dists[j] - di) / brgSigma
+                    val w = kotlin.math.exp(-0.5 * u * u)
+                    bSum += unwrapped[j] * w
+                    wSum += w
+                    j++
+                }
+                smoothBrg[i] = if (wSum > 0.0) (bSum / wSum).toFloat() else unwrapped[i]
+            }
         }
 
-        val built = SmoothedTrackCurve(key, camLats, camLons, smoothBrg)
+        val built = SmoothedTrackCurve(key, camLats, camLons, smoothBrg, segmentStarts)
         cachedCurve = built
         return built
     }
@@ -255,29 +513,29 @@ object ReliveFrameRenderer {
             else -> smoothStep(routeEnd, (routeEnd + 0.075f).coerceAtMost(overviewEnd), t)
         }
 
-        val overviewRibbonAlpha = if (t < routeEnd + 0.015f) {
+        val overviewRibbonAlpha = if (t < routeEnd + 0.020f) {
             0f
         } else {
-            smoothStep(routeEnd + 0.015f, routeEnd + 0.06f, t)
+            smoothStep(routeEnd + 0.020f, routeEnd + 0.045f, t)
         }
 
-        // 0:00 - 0:03 Opening title sequence (holds clearly before route & photo stops kick in)
+        // Snappy opening title sequence (~1.3-2.0s hold before fading cleanly into route play)
         val openingTitleAlpha = when {
-            t < 0.075f -> 1f
-            t < 0.115f -> 1f - smoothStep(0.075f, 0.115f, t)
+            t < 0.045f -> 1f
+            t < 0.080f -> 1f - smoothStep(0.045f, 0.080f, t)
             else -> 0f
         }
 
-        // Compact top-left elevation strip fades in after title, fades out at overview zoom-out
+        // Compact top elevation strip fades in as title exits, exits quickly before stats ribbon enters
         val topBarAlpha = when {
-            t < 0.075f -> 0f
-            t < 0.115f -> smoothStep(0.075f, 0.115f, t)
-            t > routeEnd -> (1f - smoothStep(routeEnd, routeEnd + 0.04f, t)).coerceIn(0f, 1f)
+            t < 0.045f -> 0f
+            t < 0.080f -> smoothStep(0.045f, 0.080f, t)
+            t > routeEnd -> (1f - smoothStep(routeEnd, routeEnd + 0.022f, t)).coerceIn(0f, 1f)
             else -> 1f
         }
 
-        // Smooth route progress from 0 to 1 during [0.07..routeEnd] with C1 ease-in from standstill
-        val playStart = 0.07f
+        // Smooth route progress from 0 to 1 during [0.042..routeEnd] with C1 ease-in from standstill
+        val playStart = 0.042f
         val linearBaseP = ((t - playStart) / (routeEnd - playStart).coerceAtLeast(0.1f)).coerceIn(0f, 1f)
         val easeWidth = 0.06f
         val baseP = (if (linearBaseP < easeWidth) {
@@ -314,7 +572,7 @@ object ReliveFrameRenderer {
                     // TRUE FREEZE: track tip, cursor, camera, distance & elevation stay 100% stopped here
                     routeP = pinP
                     val localFrac = ((baseP - stopStart) / pauseSpan.coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
-                    if (overviewWeight < 0.12f && openingTitleAlpha < 0.05f && t >= 0.115f) {
+                    if (overviewWeight < 0.12f && openingTitleAlpha < 0.05f && t >= 0.080f) {
                         activePhoto = pin
                         activePhotoProgress = localFrac
                         activePhotoAlpha = when {
@@ -338,7 +596,7 @@ object ReliveFrameRenderer {
         } else {
             for (pin in photoPins) {
                 val d = abs(routeP - pin.progress)
-                if (d < 0.068f && overviewWeight < 0.12f && openingTitleAlpha < 0.05f && t >= 0.13f) {
+                if (d < 0.068f && overviewWeight < 0.12f && openingTitleAlpha < 0.05f && t >= 0.095f) {
                     val a = (1f - d / 0.068f).coerceIn(0f, 1f)
                     val eased = smoothStep(0f, 0.72f, a)
                     if (eased > activePhotoAlpha) {
@@ -392,7 +650,10 @@ object ReliveFrameRenderer {
         config: VideoExportConfig
     ): FrameSample = sampleTimeline(rawT, photoPins, peakProgress, 0.5f, config)
 
-    fun findMaxSpeedProgress(points: List<TrackPointEntity>): Float {
+    fun findMaxSpeedProgress(
+        points: List<TrackPointEntity>,
+        cumDistances: DoubleArray = DoubleArray(0)
+    ): Float {
         if (points.size < 2) return 0.5f
         var maxSpd = 0f
         var bestIdx = points.size / 2
@@ -403,7 +664,8 @@ object ReliveFrameRenderer {
                 bestIdx = i
             }
         }
-        return (bestIdx.toFloat() / points.lastIndex.toFloat()).coerceIn(0f, 1f)
+        val dists = if (cumDistances.size == points.size) cumDistances else GeoUtils.cumulativeDistances(points)
+        return GeoUtils.distanceProgressForIndex(bestIdx, dists, points.size)
     }
 
     fun exactFitZoom(bbox: BoundingBox, viewW: Int, viewH: Int): Float {
@@ -553,20 +815,17 @@ object ReliveFrameRenderer {
         photoPins: List<PhotoPinItem>,
         config: VideoExportConfig
     ): Float {
+        val dists = if (cumDistances.size == points.size) cumDistances else GeoUtils.cumulativeDistances(points)
         val peakProgress = if (stats.peakIndex >= 0) {
-            (stats.peakIndex.toFloat() / points.lastIndex.toFloat()).coerceIn(0f, 1f)
+            GeoUtils.distanceProgressForIndex(stats.peakIndex, dists, points.size)
         } else 0.5f
-        val sample = sampleTimeline(rawT, photoPins, peakProgress, findMaxSpeedProgress(points), config)
-        val curIdxF = sample.routeProgress * points.lastIndex
-        val curIdx = curIdxF.toInt().coerceIn(0, points.lastIndex)
+        val sample = sampleTimeline(rawT, photoPins, peakProgress, findMaxSpeedProgress(points, dists), config)
+        val curve = getOrBuildCurve(points, dists)
+        val interp = interpolateAlongTrack(points, dists, sample.routeProgress, curve.segmentStarts)
+        val curIdx = interp.segmentIndex
         val nextIdx = (curIdx + 1).coerceAtMost(points.lastIndex)
-        val frac = if (
-            points[curIdx].segmentIndex != points[nextIdx].segmentIndex ||
-            GeoUtils.haversineMeters(points[curIdx].lat, points[curIdx].lon, points[nextIdx].lat, points[nextIdx].lon) > 2500.0
-        ) 0f else curIdxF - curIdx
-        val curve = getOrBuildCurve(points, cumDistances)
         val smoothUnwrappedHeading = curve.unwrappedBearingsDeg[curIdx] +
-            (curve.unwrappedBearingsDeg[nextIdx] - curve.unwrappedBearingsDeg[curIdx]) * frac
+            (curve.unwrappedBearingsDeg[nextIdx] - curve.unwrappedBearingsDeg[curIdx]) * interp.frac
         return computeCameraBearing(
             smoothUnwrappedHeading = smoothUnwrappedHeading,
             rawT = rawT,
@@ -599,31 +858,29 @@ object ReliveFrameRenderer {
 
         if (points.size < 2) return
 
+        val dists = if (cumDistances.size == points.size) cumDistances else GeoUtils.cumulativeDistances(points)
         val peakProgress = if (stats.peakIndex >= 0) {
-            (stats.peakIndex.toFloat() / points.lastIndex.toFloat()).coerceIn(0f, 1f)
+            GeoUtils.distanceProgressForIndex(stats.peakIndex, dists, points.size)
         } else 0.5f
 
-        val maxSpeedProgress = findMaxSpeedProgress(points)
+        val maxSpeedProgress = findMaxSpeedProgress(points, dists)
         val sample = sampleTimeline(rawT, photoPins, peakProgress, maxSpeedProgress, config)
 
-        val curIdxF = sample.routeProgress * points.lastIndex
-        val curIdx = curIdxF.toInt().coerceIn(0, points.lastIndex)
+        // Precompute/reuse segment-local smoothed drone curve & distance-based interpolation
+        val curve = getOrBuildCurve(points, dists)
+        val interp = interpolateAlongTrack(points, dists, sample.routeProgress, curve.segmentStarts)
+        val curIdx = interp.segmentIndex
         val nextIdx = (curIdx + 1).coerceAtMost(points.lastIndex)
-        val frac = if (
-            points[curIdx].segmentIndex != points[nextIdx].segmentIndex ||
-            GeoUtils.haversineMeters(points[curIdx].lat, points[curIdx].lon, points[nextIdx].lat, points[nextIdx].lon) > 2500.0
-        ) 0f else curIdxF - curIdx
-        val tipLat = points[curIdx].lat + (points[nextIdx].lat - points[curIdx].lat) * frac
-        val tipLon = points[curIdx].lon + (points[nextIdx].lon - points[curIdx].lon) * frac
-        val curEle = points[curIdx].ele + (points[nextIdx].ele - points[curIdx].ele) * frac
-        val curDist = if (cumDistances.size == points.size) {
-            cumDistances[curIdx] + (cumDistances[nextIdx] - cumDistances[curIdx]) * frac
-        } else stats.distanceMeters * sample.routeProgress
+        val frac = interp.frac
+        val tipLat = interp.lat
+        val tipLon = interp.lon
+        val curEle = interp.ele
+        val curDist = interp.distanceTraveled
 
-        // Precompute/reuse smoothed drone curve for silky camera tracking & zero switchback jitter
-        val curve = getOrBuildCurve(points, cumDistances)
         val smoothCamLat = curve.camLats[curIdx] + (curve.camLats[nextIdx] - curve.camLats[curIdx]) * frac
-        val smoothCamLon = curve.camLons[curIdx] + (curve.camLons[nextIdx] - curve.camLons[curIdx]) * frac
+        val smoothCamLon = GeoUtils.normalizeLng(
+            curve.camLons[curIdx] + GeoUtils.shortestLngDelta(curve.camLons[curIdx], curve.camLons[nextIdx]) * frac
+        )
         val smoothUnwrappedHeading = curve.unwrappedBearingsDeg[curIdx] +
             (curve.unwrappedBearingsDeg[nextIdx] - curve.unwrappedBearingsDeg[curIdx]) * frac
 
@@ -637,7 +894,9 @@ object ReliveFrameRenderer {
             else -> smoothCamLat
         }
         val camLon = when {
-            closingOverviewWeight > 0f -> smoothCamLon + (bboxCenterLon - smoothCamLon) * closingOverviewWeight.toDouble()
+            closingOverviewWeight > 0f -> GeoUtils.normalizeLng(
+                smoothCamLon + GeoUtils.shortestLngDelta(smoothCamLon, bboxCenterLon) * closingOverviewWeight.toDouble()
+            )
             else -> smoothCamLon
         }
 
@@ -1018,9 +1277,8 @@ object ReliveFrameRenderer {
         }
 
         if (stats.maxSpeedKmh >= 15.0) {
-            val spdIdx = (maxSpeedProgress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
-            val spdPt = points[spdIdx]
-            projectGroundOrNull(spdPt.lat, spdPt.lon)?.let { (sx, sy) ->
+            val spdPos = interpolateAlongTrack(points, dists, maxSpeedProgress, curve.segmentStarts)
+            projectGroundOrNull(spdPos.lat, spdPos.lon)?.let { (sx, sy) ->
                 if (isPinOnScreen(sx, sy)) {
                     val ds = depthPinScale(sy)
                     val spdVisited = sample.routeProgress >= maxSpeedProgress - 0.02f || closingOverviewWeight > 0.25f
@@ -1040,9 +1298,8 @@ object ReliveFrameRenderer {
         }
 
         for (pin in photoPins) {
-            val pinIdx = (pin.progress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
-            val pinPt = points[pinIdx]
-            projectGroundOrNull(pinPt.lat, pinPt.lon)?.let { (phX, phY) ->
+            val pinPos = interpolateAlongTrack(points, dists, pin.progress, curve.segmentStarts)
+            projectGroundOrNull(pinPos.lat, pinPos.lon)?.let { (phX, phY) ->
                 if (isPinOnScreen(phX, phY)) {
                     val ds = depthPinScale(phY)
                     val isVisited = sample.routeProgress >= pin.progress - 0.015f || closingOverviewWeight > 0.25f
@@ -1100,11 +1357,20 @@ object ReliveFrameRenderer {
 
         // Metric legend pill ONLY while actively tracing a metric-colored route (hidden during photos, title & closing overview)
         if (config.routeColorMode != RouteColorMode.SOLID &&
-            sample.openingTitleAlpha < 0.2f &&
+            sample.topBarAlpha > 0.05f &&
             sample.activePhotoAlpha < 0.1f &&
-            sample.overviewRibbonAlpha < 0.1f
+            sample.overviewRibbonAlpha < 0.05f
         ) {
-            drawMetricLegend(canvas, scale, 40f * scale, 138f * scale, config.routeColorMode, metricData.minLabel, metricData.maxLabel)
+            drawMetricLegend(
+                canvas = canvas,
+                scale = scale,
+                left = 40f * scale,
+                top = (HUD_TOP_Y + HUD_BAR_HEIGHT + 18f) * scale,
+                mode = config.routeColorMode,
+                minLabel = metricData.minLabel,
+                maxLabel = metricData.maxLabel,
+                alpha = sample.topBarAlpha * (1f - sample.activePhotoAlpha * 2f).coerceIn(0f, 1f)
+            )
         }
 
         // 7. Cinematic Photo Stop / Slide
@@ -1155,6 +1421,8 @@ object ReliveFrameRenderer {
                 width = width,
                 scale = scale,
                 points = points,
+                cumDistances = dists,
+                segmentStarts = curve.segmentStarts,
                 stats = stats,
                 photoPins = photoPins,
                 peakProgress = peakProgress,
@@ -1573,6 +1841,8 @@ object ReliveFrameRenderer {
         width: Int,
         scale: Float,
         points: List<TrackPointEntity>,
+        cumDistances: DoubleArray,
+        segmentStarts: IntArray,
         stats: TrackStats,
         photoPins: List<PhotoPinItem>,
         peakProgress: Float,
@@ -1582,22 +1852,14 @@ object ReliveFrameRenderer {
         alpha: Float
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        val topY = 38f * scale
-        val height = 78f * scale
+        val topY = HUD_TOP_Y * scale
+        val height = HUD_BAR_HEIGHT * scale
         val barW = min(width - 64f * scale, 1016f * scale)
         val padX = (width - barW) / 2f
         val rect = RectF(padX, topY, padX + barW, topY + height)
 
-        // Sleek translucent glass capsule
-        cardBgPaint.color = Color.argb((alpha * 198).roundToInt(), 14, 19, 17)
-        canvas.drawRoundRect(rect, 20f * scale, 20f * scale, cardBgPaint)
-
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * scale
-            color = Color.argb((alpha * 55).roundToInt(), 255, 255, 255)
-        }
-        canvas.drawRoundRect(rect, 20f * scale, 20f * scale, border)
+        // Unified mid-tone translucent glass capsule (matches closing stats ribbon & metric legend)
+        drawHudGlassSurface(canvas, rect, 20f * scale, 1.6f * scale, alpha)
 
         // Left Cairn brand badge (dark pine medallion, white mountain silhouette & alpine-orange trail)
         val badgeCx = rect.left + 36f * scale
@@ -1655,33 +1917,45 @@ object ReliveFrameRenderer {
         }
         canvas.drawCircle(badgeCx, badgeCy, badgeR, badgeRing)
 
-        // Center Elevation Silhouette Sparkline
+        // Center Elevation Silhouette Sparkline (distance-proportional X + min/max bucket peak preservation)
         val graphLeft = rect.left + 74f * scale
         val graphRight = rect.right - 210f * scale
         val graphTop = topY + 14f * scale
         val graphBottom = topY + height - 14f * scale
+        val graphW = (graphRight - graphLeft).coerceAtLeast(1f)
+        val graphH = (graphBottom - graphTop).coerceAtLeast(1f)
         val eleSpan = max(stats.maxAltitudeM - stats.minAltitudeM, 20.0)
+        val maxBuckets = (graphW / (2.5f * scale)).roundToInt().coerceIn(48, 320)
+        val profile = GeoUtils.bucketElevationProfile(points, cumDistances, maxBuckets)
 
         val fullPath = Path()
         val activePath = Path()
         val filledPath = Path()
-        val activeEnd = (progress * points.lastIndex).toInt().coerceIn(1, points.lastIndex)
+        val dotFy = ((curEleM - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
+        val dotX = graphLeft + progress * graphW
+        val dotY = graphBottom - dotFy * graphH
+        var hasActivePoint = false
 
-        for (i in points.indices) {
-            val fx = i.toFloat() / points.lastIndex.toFloat()
-            val fy = ((points[i].ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
-            val px = graphLeft + fx * (graphRight - graphLeft)
-            val py = graphBottom - fy * (graphBottom - graphTop)
-            if (i == 0) {
+        profile.forEachIndexed { idx, samplePt ->
+            val fy = ((samplePt.ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
+            val px = graphLeft + samplePt.xFrac * graphW
+            val py = graphBottom - fy * graphH
+            if (idx == 0) {
                 fullPath.moveTo(px, py)
                 activePath.moveTo(px, py)
                 filledPath.moveTo(px, graphBottom)
                 filledPath.lineTo(px, py)
+                hasActivePoint = true
             } else {
                 fullPath.lineTo(px, py)
-                if (i <= activeEnd) activePath.lineTo(px, py)
                 filledPath.lineTo(px, py)
+                if (samplePt.xFrac <= progress) {
+                    activePath.lineTo(px, py)
+                }
             }
+        }
+        if (hasActivePoint) {
+            activePath.lineTo(dotX, dotY)
         }
         filledPath.lineTo(graphRight, graphBottom)
         filledPath.close()
@@ -1714,28 +1988,24 @@ object ReliveFrameRenderer {
         }
         canvas.drawPath(activePath, pAct)
 
-        // Mini milestone markers on sparkline (photo pins & summit)
+        // Mini milestone markers on sparkline (photo pins & summit) at exact interpolated distance/elevation
         for (pin in photoPins) {
-            val pinX = graphLeft + pin.progress * (graphRight - graphLeft)
-            val pinIdx = (pin.progress * points.lastIndex).toInt().coerceIn(0, points.lastIndex)
-            val pinFy = ((points[pinIdx].ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
-            val pinY = graphBottom - pinFy * (graphBottom - graphTop)
+            val pinPos = interpolateAlongTrack(points, cumDistances, pin.progress, segmentStarts)
+            val pinX = graphLeft + pin.progress.coerceIn(0f, 1f) * graphW
+            val pinFy = ((pinPos.ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
+            val pinY = graphBottom - pinFy * graphH
             val isPassed = progress >= pin.progress
             cardBgPaint.color = if (isPassed) Color.parseColor("#FFDD00") else Color.WHITE
             canvas.drawCircle(pinX, pinY, 3.5f * scale, cardBgPaint)
         }
 
         if (stats.peakIndex >= 0) {
-            val peakX = graphLeft + peakProgress * (graphRight - graphLeft)
+            val peakX = graphLeft + peakProgress * graphW
             cardBgPaint.color = Color.parseColor("#FFDD00")
             canvas.drawCircle(peakX, graphTop + 2f * scale, 4f * scale, cardBgPaint)
         }
 
         // Live traveling marker dot
-        val curFy = ((points[activeEnd].ele - stats.minAltitudeM) / eleSpan).toFloat().coerceIn(0f, 1f)
-        val dotX = graphLeft + progress * (graphRight - graphLeft)
-        val dotY = graphBottom - curFy * (graphBottom - graphTop)
-
         cardBgPaint.color = Color.argb((alpha * 90).roundToInt(), 255, 221, 0)
         canvas.drawCircle(dotX, dotY, 9f * scale, cardBgPaint)
         canvas.drawCircle(dotX, dotY, 5f * scale, whitePaint)
@@ -1766,24 +2036,17 @@ object ReliveFrameRenderer {
         labels: VideoLabels
     ) {
         val aInt = (alpha * 255).roundToInt().coerceIn(0, 255)
-        val topY = 38f * scale
-        val height = 84f * scale
+        val topY = HUD_TOP_Y * scale
+        val height = HUD_BAR_HEIGHT * scale
         val barW = min(width - 64f * scale, 1016f * scale)
         val padX = (width - barW) / 2f
         val rect = RectF(padX, topY, padX + barW, topY + height)
 
-        cardBgPaint.color = Color.argb((alpha * 204).roundToInt(), 14, 19, 17)
-        canvas.drawRoundRect(rect, 20f * scale, 20f * scale, cardBgPaint)
-
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * scale
-            color = Color.argb((alpha * 65).roundToInt(), 255, 255, 255)
-        }
-        canvas.drawRoundRect(rect, 20f * scale, 20f * scale, border)
+        // Exact same mid-tone translucent glass capsule as the top elevation strip
+        drawHudGlassSurface(canvas, rect, 20f * scale, 1.6f * scale, alpha)
 
         val colW = rect.width() / 4f
-        val statY = topY + 58f * scale
+        val statY = topY + 56f * scale
 
         drawStatColumn(canvas, rect.left + colW * 0.5f, statY, scale * 0.78f, labels.distance, GeoUtils.formatDistance(stats.distanceMeters), Color.WHITE, aInt)
         drawStatColumn(canvas, rect.left + colW * 1.5f, statY, scale * 0.78f, labels.time, GeoUtils.formatDuration(stats.durationMs), Color.parseColor("#E6F4F0"), aInt)
@@ -2082,23 +2345,27 @@ object ReliveFrameRenderer {
         top: Float,
         mode: RouteColorMode,
         minLabel: String,
-        maxLabel: String
+        maxLabel: String,
+        alpha: Float = 1f
     ) {
+        val aInt = (alpha.coerceIn(0f, 1f) * 255).roundToInt()
         val barW = 210f * scale
         val barH = 12f * scale
         val bgRect = RectF(left, top, left + barW + 34f * scale, top + 72f * scale)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 14, 22, 18) }
-        canvas.drawRoundRect(bgRect, 14f * scale, 14f * scale, bg)
+        drawHudGlassSurface(canvas, bgRect, 14f * scale, 1.4f * scale, alpha)
         val colors = if (mode == RouteColorMode.GRADE) {
             intArrayOf(0xFF3B82F6.toInt(), 0xFF2ED3B7.toInt(), 0xFFF5C451.toInt(), 0xFFFF6B2C.toInt(), 0xFFFF3B5C.toInt())
         } else {
             intArrayOf(0xFF2ED3B7.toInt(), 0xFF4ADE80.toInt(), 0xFFF5C451.toInt(), 0xFFFF6B2C.toInt(), 0xFFFF3B5C.toInt())
         }
         val grad = LinearGradient(left + 17f * scale, 0f, left + 17f * scale + barW, 0f, colors, null, Shader.TileMode.CLAMP)
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = grad }
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = grad
+            this.alpha = aInt
+        }
         canvas.drawRoundRect(RectF(left + 17f * scale, top + 18f * scale, left + 17f * scale + barW, top + 18f * scale + barH), 6f * scale, 6f * scale, barPaint)
         labelPaint.textSize = 20f * scale
-        labelPaint.color = Color.argb(240, 232, 240, 235)
+        labelPaint.color = Color.argb((aInt * 0.96f).roundToInt(), 240, 246, 242)
         labelPaint.textAlign = Paint.Align.LEFT
         canvas.drawText(minLabel, left + 17f * scale, top + 56f * scale, labelPaint)
         labelPaint.textAlign = Paint.Align.RIGHT
@@ -2117,7 +2384,7 @@ object ReliveFrameRenderer {
     ) {
         monoPaint.textAlign = Paint.Align.CENTER
         monoPaint.textSize = 19f * scale
-        monoPaint.color = Color.argb((alphaInt * 0.75f).roundToInt(), 159, 176, 168)
+        monoPaint.color = Color.argb((alphaInt * 0.90f).roundToInt(), 214, 224, 219)
         canvas.drawText(label, cx, baselineY - 38f * scale, monoPaint)
 
         monoPaint.textSize = 40f * scale

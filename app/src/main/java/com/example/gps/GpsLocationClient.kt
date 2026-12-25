@@ -55,8 +55,10 @@ class GpsLocationClient(
                 add(LocationManager.PASSIVE_PROVIDER)
             }
             var bestLast: Location? = null
+            val nowMs = System.currentTimeMillis()
             for (p in providers) {
                 val loc = runCatching { lm.getLastKnownLocation(p) }.getOrNull() ?: continue
+                if (loc.time > 0L && nowMs - loc.time > 300_000L) continue
                 if (isBetterLocation(loc, bestLast)) {
                     bestLast = loc
                 }

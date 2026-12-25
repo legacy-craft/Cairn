@@ -91,6 +91,7 @@ import com.example.maps.TileMapCanvas
 import com.example.ui.theme.AlpineOrange
 import com.example.ui.theme.GlacierTeal
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MapOverlayGlass
 import com.example.ui.theme.SignalRed
 import com.example.ui.theme.SlatePineCard
 import com.example.ui.theme.SlatePineElevated
@@ -298,14 +299,14 @@ fun RecordMapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Subtle top gradient scrim for legible floating pills
+        // Subtle top gradient scrim so translucent floating pills read cleanly over bright maps
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
+                .height(96.dp)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xC80C1210), Color.Transparent)
+                        colors = listOf(Color(0x4D0A110E), Color.Transparent)
                     )
                 )
         )
@@ -322,9 +323,9 @@ fun RecordMapScreen(
             Surface(
                 shape = CircleShape,
                 color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) {
-                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.94f)
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.80f)
                 } else {
-                    SlatePineCard.copy(alpha = 0.92f)
+                    MapOverlayGlass
                 },
                 border = BorderStroke(
                     1.dp,
@@ -372,7 +373,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = if (rec.isWarmStandby) SlatePineElevated.copy(alpha = 0.95f) else SlatePineCard.copy(alpha = 0.92f),
+                color = MapOverlayGlass,
                 border = BorderStroke(1.dp, gpsChipColor.copy(alpha = 0.72f)),
                 modifier = Modifier
                     .clip(CircleShape)
@@ -402,7 +403,7 @@ fun RecordMapScreen(
             // Battery optimization indicator chip
             Surface(
                 shape = CircleShape,
-                color = SlatePineCard.copy(alpha = 0.92f),
+                color = MapOverlayGlass,
                 border = BorderStroke(1.dp, if (isBatteryExempt) GlacierTeal.copy(alpha = 0.6f) else AlpineOrange.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .clip(CircleShape)
@@ -427,7 +428,7 @@ fun RecordMapScreen(
             // Offline Download Area toggle button
             Surface(
                 shape = CircleShape,
-                color = if (showDownloadSheet) GlacierTeal else SlatePineCard.copy(alpha = 0.92f),
+                color = if (showDownloadSheet) GlacierTeal.copy(alpha = 0.88f) else MapOverlayGlass,
                 border = BorderStroke(1.dp, if (showDownloadSheet) GlacierTeal else SlatePineOutline),
                 modifier = Modifier
                     .clip(CircleShape)
@@ -466,7 +467,7 @@ fun RecordMapScreen(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (navState.isActive) Color(0xFF38BDF8).copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                color = if (navState.isActive) Color(0xFF38BDF8).copy(alpha = 0.90f) else MapOverlayGlass,
                 border = BorderStroke(1.dp, if (navState.isActive) Color(0xFF38BDF8) else SlatePineOutline)
             ) {
                 IconButton(
@@ -487,7 +488,7 @@ fun RecordMapScreen(
                     MapOrientationMode.POV_3D -> AlpineOrange.copy(alpha = 0.94f)
                     MapOrientationMode.COMPASS_UP -> SignalRed.copy(alpha = 0.92f)
                     MapOrientationMode.COURSE_UP -> Color(0xFF38BDF8).copy(alpha = 0.92f)
-                    MapOrientationMode.NORTH_UP -> SlatePineCard.copy(alpha = 0.90f)
+                    MapOrientationMode.NORTH_UP -> MapOverlayGlass
                 },
                 border = BorderStroke(1.dp, if (isRotatedOr3d) Color.Transparent else SlatePineOutline)
             ) {
@@ -505,7 +506,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = SlatePineCard.copy(alpha = 0.90f),
+                color = MapOverlayGlass,
                 border = BorderStroke(1.dp, SlatePineOutline)
             ) {
                 IconButton(
@@ -517,7 +518,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = SlatePineCard.copy(alpha = 0.90f),
+                color = MapOverlayGlass,
                 border = BorderStroke(1.dp, SlatePineOutline)
             ) {
                 IconButton(
@@ -529,7 +530,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = if (prefs.showGhostTracks) GlacierTeal.copy(alpha = 0.92f) else SlatePineCard.copy(alpha = 0.90f),
+                color = if (prefs.showGhostTracks) GlacierTeal.copy(alpha = 0.90f) else MapOverlayGlass,
                 border = BorderStroke(1.dp, if (prefs.showGhostTracks) GlacierTeal else SlatePineOutline)
             ) {
                 IconButton(
@@ -546,7 +547,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = if (viewpoints.isNotEmpty()) SlatePineElevated.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                color = MapOverlayGlass,
                 border = BorderStroke(1.dp, if (viewpoints.isNotEmpty()) SummitGold.copy(alpha = 0.7f) else SlatePineOutline)
             ) {
                 IconButton(
@@ -563,7 +564,7 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = if (isFollowingGps) GlacierTeal.copy(alpha = 0.94f) else SlatePineCard.copy(alpha = 0.90f),
+                color = if (isFollowingGps) GlacierTeal.copy(alpha = 0.90f) else MapOverlayGlass,
                 border = BorderStroke(1.dp, if (isFollowingGps) GlacierTeal else SlatePineOutline)
             ) {
                 IconButton(
@@ -629,7 +630,7 @@ fun RecordMapScreen(
             if (attrText.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = Color(0xA60A110E)
+                    color = MapOverlayGlass
                 ) {
                     Text(
                         text = attrText,
@@ -645,7 +646,7 @@ fun RecordMapScreen(
             measuredPoint?.let { mp ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = SlatePineElevated.copy(alpha = 0.94f),
+                    color = MapOverlayGlass,
                     border = BorderStroke(1.dp, SummitGold),
                     modifier = Modifier.testTag("beeline_hud_banner")
                 ) {
@@ -720,7 +721,7 @@ fun RecordMapScreen(
             AnimatedVisibility(visible = rec.returnToStartAlert && rec.phase != RecordingPhase.IDLE) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = SlatePineElevated.copy(alpha = 0.96f),
+                    color = MapOverlayGlass,
                     border = BorderStroke(1.dp, SummitGold),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -770,7 +771,7 @@ fun RecordMapScreen(
             AnimatedVisibility(visible = rec.phase != RecordingPhase.IDLE && !showDownloadSheet && showExpandedDeck) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = SlatePineCard.copy(alpha = 0.90f),
+                    color = MapOverlayGlass,
                     border = BorderStroke(1.dp, SlatePineOutline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -822,7 +823,7 @@ fun RecordMapScreen(
             AnimatedVisibility(visible = showExpandedDeck || showDownloadSheet) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = SlatePineCard.copy(alpha = 0.94f),
+                    color = MapOverlayGlass,
                     border = BorderStroke(1.dp, SlatePineOutline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -927,7 +928,7 @@ fun RecordMapScreen(
                     val accent = if (isRecActive) SignalRed else SummitGold
                     Surface(
                         shape = CircleShape,
-                        color = SlatePineElevated.copy(alpha = 0.95f),
+                        color = MapOverlayGlass,
                         border = BorderStroke(1.5.dp, accent),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 48.dp)
@@ -960,7 +961,7 @@ fun RecordMapScreen(
                             )
                             Surface(
                                 shape = CircleShape,
-                                color = SlatePineCard,
+                                color = MapOverlayGlass,
                                 shadowElevation = 4.dp,
                                 border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f))
                             ) {
@@ -1267,10 +1268,6 @@ fun RecordMapScreen(
                     String.format(Locale.US, "%.4f, %.4f", pLat, pLon)
                 )
             },
-            onAvoidRoad = {
-                pendingLongPressLatLon = null
-                viewModel.addAvoidPoint(pLat, pLon)
-            },
             onAddPlannerPoint = {
                 pendingLongPressLatLon = null
                 if (!navState.isPlanning) viewModel.startRoutePlanner(useCurrentGpsAsStart = false)
@@ -1378,7 +1375,7 @@ private fun RecordingControlDeck(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = SlatePineCard.copy(alpha = 0.96f),
+        color = MapOverlayGlass,
         border = BorderStroke(
             1.dp,
             when (recPhase) {
@@ -1426,7 +1423,7 @@ private fun RecordingControlDeck(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = SlatePineElevated,
+                            color = MapOverlayGlass,
                             shadowElevation = 6.dp,
                             border = BorderStroke(1.5.dp, AlpineOrange.copy(alpha = 0.85f))
                         ) {
@@ -1634,7 +1631,7 @@ private fun DownloadAreaCard(
 
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = SlatePineCard.copy(alpha = 0.96f),
+        color = MapOverlayGlass,
         border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth()
     ) {

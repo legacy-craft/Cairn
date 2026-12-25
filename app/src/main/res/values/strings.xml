@@ -428,6 +428,8 @@
     <string name="nav_tts_in_km">In %1$s kilometers, %2$s</string>
     <string name="nav_tts_started">Navigation started</string>
     <string name="nav_tts_off_route">You are off route</string>
+    <string name="nav_tts_back_on_route">Back on route</string>
+    <string name="nav_tts_then">%1$s, then %2$s</string>
     <string name="nav_tts_rerouted">Route updated</string>
     <string name="nav_tts_follow_started">Following track</string>
     <string name="nav_prefer_trails_label">Prefer cycleways &amp; trails</string>

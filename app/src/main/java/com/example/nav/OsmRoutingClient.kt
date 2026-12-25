@@ -389,16 +389,26 @@ class OsmRoutingClient {
                 throw IllegalStateException("Valhalla HTTP ${resp.code}")
             }
             val root = JSONObject(body)
-            val trip = root.getJSONObject("trip")
-            val summary = trip.getJSONObject("summary")
-            val legs = trip.getJSONArray("legs")
+            if (root.has("error") && !root.has("trip")) {
+                throw IllegalStateException(root.optString("error", "Valhalla error"))
+            }
+            val trip = root.optJSONObject("trip")
+                ?: throw IllegalStateException("Valhalla: missing trip")
+            if (trip.optInt("status", 0) != 0) {
+                throw IllegalStateException(trip.optString("status_message", "Valhalla routing failed"))
+            }
+            val summary = trip.optJSONObject("summary") ?: JSONObject()
+            val legs = trip.optJSONArray("legs")
+                ?: throw IllegalStateException("Valhalla: missing legs")
 
             val allPoints = ArrayList<NavRoutePoint>()
             val allSteps = ArrayList<NavStep>()
 
             for (legIdx in 0 until legs.length()) {
-                val leg = legs.getJSONObject(legIdx)
-                val legPts = PolylineDecoder.decode(leg.getString("shape"), 1e6)
+                val leg = legs.optJSONObject(legIdx) ?: continue
+                val shape = leg.optString("shape", "")
+                if (shape.isBlank()) continue
+                val legPts = PolylineDecoder.decode(shape, 1e6)
                 if (legPts.isEmpty()) continue
                 val baseOffset = if (allPoints.isEmpty()) {
                     allPoints.addAll(legPts)
@@ -409,9 +419,9 @@ class OsmRoutingClient {
                     prevLast
                 }
 
-                val maneuvers = leg.getJSONArray("maneuvers")
+                val maneuvers = leg.optJSONArray("maneuvers") ?: JSONArray()
                 for (mIdx in 0 until maneuvers.length()) {
-                    val m = maneuvers.getJSONObject(mIdx)
+                    val m = maneuvers.optJSONObject(mIdx) ?: continue
                     val vType = m.optInt("type", 0)
                     val mappedType = mapValhallaType(vType)
                     if (legIdx > 0 && mappedType == NavManeuverType.START) continue

@@ -15,6 +15,7 @@ import com.example.nav.NavStep
 import com.example.nav.NavigationController
 import com.example.nav.OsmRoutingClient
 import com.example.nav.PlannerWaypoint
+import com.example.video.ReliveFrameRenderer
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -114,26 +115,41 @@ class NavigationSimulationTest {
     }
 
     @Test
-    fun `off-route alert requires two consecutive fixes and recovers when back on track`() {
+    fun `off-route alert requires three consecutive reliable fixes and recovers when back on track`() {
         val line = buildSegment(43.9300, 10.9100, 43.9390, 10.9100, 40)
         NavigationController.startFollowTrack(context, "Line", ActivityProfile.BIKE, line, voiceEnabled = false)
 
         // On route
-        NavigationController.onLocationUpdate(line[2].lat, line[2].lon)
+        NavigationController.onLocationUpdate(line[2].lat, line[2].lon, accuracyM = 5f)
         assertFalse(NavigationController.state.value.isOffRoute)
 
-        // Single noisy fix ~120 m East -> should NOT flag off-route yet
-        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015)
-        assertFalse("Single noisy fix should not trigger off-route", NavigationController.state.value.isOffRoute)
+        // Noisy cell fix (> 45m accuracy) must NOT count as off-route
+        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015, accuracyM = 60f)
+        assertFalse("Inaccurate fix should not trigger off-route", NavigationController.state.value.isOffRoute)
 
-        // Second consecutive fix ~120 m East -> flags off-route (and keeps GPX route intact!)
-        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015)
-        assertTrue("Two consecutive off-route fixes should trigger isOffRoute", NavigationController.state.value.isOffRoute)
+        // 1st and 2nd reliable off-route fixes (~120 m East) -> should NOT flag off-route yet
+        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015, accuracyM = 6f)
+        assertFalse("1st off-route fix should not trigger off-route", NavigationController.state.value.isOffRoute)
+        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015, accuracyM = 6f)
+        assertFalse("2nd off-route fix should not trigger off-route", NavigationController.state.value.isOffRoute)
+
+        // 3rd consecutive reliable off-route fix -> flags off-route (and keeps GPX route intact!)
+        NavigationController.onLocationUpdate(line[2].lat, line[2].lon + 0.0015, accuracyM = 6f)
+        assertTrue("Three consecutive reliable off-route fixes should trigger isOffRoute", NavigationController.state.value.isOffRoute)
         assertTrue(NavigationController.state.value.route!!.isFollowTrack)
 
         // Return on route -> clears off-route
-        NavigationController.onLocationUpdate(line[3].lat, line[3].lon)
+        NavigationController.onLocationUpdate(line[3].lat, line[3].lon, accuracyM = 5f)
         assertFalse("Returning to track should clear isOffRoute", NavigationController.state.value.isOffRoute)
+    }
+
+    @Test
+    fun `segment projection keeps user on route halfway between sparse straight vertices`() {
+        // Two vertices ~300 m apart straight North (midpoint is ~150 m from either vertex, 0 m from segment!)
+        val midDist = GeoUtils.pointToSegmentMeters(43.93135, 10.9100, 43.9300, 10.9100, 43.9327, 10.9100)
+        assertTrue("Midpoint should project cleanly onto segment (<1m), was $midDist", midDist < 1.0)
+        val sideDist = GeoUtils.pointToSegmentMeters(43.93135, 10.91025, 43.9300, 10.9100, 43.9327, 10.9100)
+        assertTrue("Lateral offset ~20m should stay near 20m, was $sideDist", sideDist in 17.0..23.0)
     }
 
     @Test
@@ -1253,6 +1269,206 @@ class NavigationSimulationTest {
         }
     }
 
+    @Test
+    fun `sweeping multi-segment curve registers as a single right turn without duplicates`() {
+        // Straight North 120 m, then sweeping 90° curve (radius ~45 m, 9 segments of 10°), then straight East 120 m
+        val pts = ArrayList<TrackPointEntity>()
+        val startLat = 43.9300
+        val startLon = 10.9100
+        val mPerDegLat = 111_132.92
+        val mPerDegLon = 111_319.49 * kotlin.math.cos(Math.toRadians(startLat))
+        var t = 1_700_000_000_000L
+
+        fun addLocal(xM: Double, yM: Double) {
+            pts.add(
+                TrackPointEntity(
+                    trackId = 1L,
+                    segmentIndex = 0,
+                    lat = startLat + yM / mPerDegLat,
+                    lon = startLon + xM / mPerDegLon,
+                    ele = 100.0,
+                    timeMs = t,
+                    speedMs = 4.5f,
+                    accuracyM = 4f
+                )
+            )
+            t += 2_000L
+        }
+
+        for (y in 0..120 step 10) addLocal(0.0, y.toDouble())
+        val r = 45.0
+        for (deg in 10..90 step 10) {
+            val rad = Math.toRadians(deg.toDouble())
+            addLocal(r * (1.0 - kotlin.math.cos(rad)), 120.0 + r * kotlin.math.sin(rad))
+        }
+        for (x in 55..170 step 10) addLocal(x.toDouble(), 120.0 + r)
+
+        val route = GpxTurnExtractor.buildFollowRoute("Sweeping Curve", ActivityProfile.BIKE, pts)
+        assertNotNull(route)
+        val turns = route!!.steps.filter { it.type != NavManeuverType.START && it.type != NavManeuverType.ARRIVE }
+        assertEquals("Sweeping 90° curve should emit exactly 1 turn, got $turns", 1, turns.size)
+        assertEquals(NavManeuverType.RIGHT, turns.first().type)
+    }
+
+    @Test
+    fun `tight canceling wiggle produces zero bogus turn prompts`() {
+        val startLat = 43.9300
+        val startLon = 10.9100
+        val mPerDegLat = 111_132.92
+        val mPerDegLon = 111_319.49 * kotlin.math.cos(Math.toRadians(startLat))
+        val coords = listOf(
+            0.0 to 0.0, 0.0 to 30.0, 0.0 to 60.0,
+            4.0 to 70.0, 0.0 to 80.0, // brief 10m sideways wiggle (+22° then -22°)
+            0.0 to 110.0, 0.0 to 140.0, 0.0 to 170.0
+        )
+        val pts = coords.mapIndexed { i, (x, y) ->
+            TrackPointEntity(
+                trackId = 1L,
+                segmentIndex = 0,
+                lat = startLat + y / mPerDegLat,
+                lon = startLon + x / mPerDegLon,
+                ele = 100.0,
+                timeMs = 1_700_000_000_000L + i * 3_000L,
+                speedMs = 4.5f,
+                accuracyM = 4f
+            )
+        }
+        val route = GpxTurnExtractor.buildFollowRoute("Wiggle", ActivityProfile.BIKE, pts)
+        assertNotNull(route)
+        val turns = route!!.steps.filter { it.type != NavManeuverType.START && it.type != NavManeuverType.ARRIVE }
+        assertTrue("Canceling wiggle should produce zero turns, got $turns", turns.isEmpty())
+    }
+
+    @Test
+    fun `off-route hysteresis prevents boundary oscillation and clears cleanly on return`() {
+        val line = buildSegment(43.9300, 10.9100, 43.9390, 10.9100, 40)
+        NavigationController.startFollowTrack(context, "Hysteresis", ActivityProfile.BIKE, line, voiceEnabled = false)
+
+        val baseLat = line[5].lat
+        val baseLon = line[5].lon
+        val mPerDegLon = 111_319.49 * kotlin.math.cos(Math.toRadians(baseLat))
+        // BIKE at accuracy=6m: posTol=38m, offRouteThreshold=66.5m
+        // 3 reliable fixes at ~90 m East -> enter off-route
+        val farLon = baseLon + 90.0 / mPerDegLon
+        repeat(3) {
+            NavigationController.onLocationUpdate(baseLat, farLon, accuracyM = 6f)
+        }
+        assertTrue(NavigationController.state.value.isOffRoute)
+
+        // Single fix at ~52 m East (~0.78x threshold, inside 1.0x but outside 0.65x) -> MUST stay off-route (hysteresis!)
+        val edgeLon = baseLon + 52.0 / mPerDegLon
+        NavigationController.onLocationUpdate(baseLat, edgeLon, accuracyM = 6f)
+        assertTrue("Single borderline fix should stay off-route due to hysteresis", NavigationController.state.value.isOffRoute)
+
+        // Second consecutive reliable fix inside threshold -> exits off-route cleanly
+        NavigationController.onLocationUpdate(baseLat, edgeLon, accuracyM = 6f)
+        assertFalse("Two consecutive reliable fixes inside threshold should clear off-route", NavigationController.state.value.isOffRoute)
+
+        // Trigger off-route again, then jump straight onto route (<= 0.65x) -> immediate recovery
+        repeat(3) {
+            NavigationController.onLocationUpdate(baseLat, farLon, accuracyM = 6f)
+        }
+        assertTrue(NavigationController.state.value.isOffRoute)
+        NavigationController.onLocationUpdate(baseLat, baseLon + 10.0 / mPerDegLon, accuracyM = 6f)
+        assertFalse("Returning firmly onto track must clear off-route immediately", NavigationController.state.value.isOffRoute)
+    }
+
+    @Test
+    fun `speed-adaptive voice alert timing scales with speed and respects profile clamps`() {
+        val slowNow = NavigationController.immediateThreshold(ActivityProfile.BIKE, speedMs = 1.8f)
+        val fastNow = NavigationController.immediateThreshold(ActivityProfile.BIKE, speedMs = 10.0f)
+        assertTrue("Faster bike speed should give earlier immediate alert ($fastNow > $slowNow)", fastNow > slowNow)
+
+        val slowPre = NavigationController.preAlertThreshold(ActivityProfile.BIKE, speedMs = 1.8f)
+        val fastPre = NavigationController.preAlertThreshold(ActivityProfile.BIKE, speedMs = 10.0f)
+        assertTrue("Faster bike speed should give earlier pre-alert ($fastPre > $slowPre)", fastPre > slowPre)
+        assertTrue("Pre-alert stays within BIKE clamp [110..280], was $fastPre", fastPre in 110.0..280.0)
+        assertTrue("Slow pre-alert respects minimum floor >= 110m, was $slowPre", slowPre >= 110.0)
+    }
+
+    @Test
+    fun `chained voice engine formats rapid consecutive turns with then connector`() {
+        val engine = com.example.nav.NavigationVoiceEngine(context)
+        try {
+            val s1 = NavStep(NavManeuverType.RIGHT, 25.0, 1, 2)
+            val s2 = NavStep(NavManeuverType.LEFT, 100.0, 2, 5)
+            val chained = engine.formatChainedActionText(s1, s2)
+            assertTrue("Chained text should contain both directions, got '$chained'", chained.contains("right", ignoreCase = true) || chained.contains("destra", ignoreCase = true))
+            assertTrue("Chained text should contain second turn, got '$chained'", chained.contains("left", ignoreCase = true) || chained.contains("sinistra", ignoreCase = true))
+            assertTrue("Chained text should contain then/poi connector, got '$chained'", chained.contains("then", ignoreCase = true) || chained.contains("poi", ignoreCase = true))
+
+            val arriveNext = NavStep(NavManeuverType.ARRIVE, 0.0, 2, 2)
+            assertEquals(engine.formatActionText(s1), engine.formatChainedActionText(s1, arriveNext))
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun `osmand elevation analyzer suppresses flat gps jitter and rejects vertical spikes`() {
+        val mPerDegLat = 111_132.92
+        val startLat = 43.9300
+        val startLon = 10.9100
+
+        // 1. Flat 600 m walk with oscillating ±5 m GPS altitude noise -> gain/loss must stay near 0
+        val noisyFlat = (0..60).map { i ->
+            TrackPointEntity(
+                trackId = 1L,
+                segmentIndex = 0,
+                lat = startLat + (i * 10.0) / mPerDegLat,
+                lon = startLon,
+                ele = 200.0 + (if (i % 2 == 0) -5.0 else 5.0),
+                timeMs = 1_700_000_000_000L + i * 5_000L,
+                speedMs = 1.5f,
+                accuracyM = 6f
+            )
+        }
+        val flatStats = GeoUtils.computeStats(noisyFlat)
+        assertTrue(
+            "Flat noisy walk should not inflate elevation gain (${flatStats.elevationGainM} m)",
+            flatStats.elevationGainM < 5.0
+        )
+        assertTrue(
+            "Flat noisy walk should not inflate elevation loss (${flatStats.elevationLossM} m)",
+            flatStats.elevationLossM < 5.0
+        )
+
+        // 2. Steady 120 m climb (200 m -> 320 m over 1.2 km) with an impossible +180 m single-point spike
+        val climbWithSpike = (0..60).map { i ->
+            val baseEle = 200.0 + i * 2.0
+            val ele = if (i == 30) baseEle + 180.0 else baseEle
+            TrackPointEntity(
+                trackId = 1L,
+                segmentIndex = 0,
+                lat = startLat + (i * 20.0) / mPerDegLat,
+                lon = startLon,
+                ele = ele,
+                timeMs = 1_700_000_000_000L + i * 8_000L,
+                speedMs = 2.0f,
+                accuracyM = 5f
+            )
+        }
+        val climbStats = GeoUtils.computeStats(climbWithSpike)
+        assertTrue(
+            "Steady 120 m climb with spike should stay near ~120 m (got ${climbStats.elevationGainM} m)",
+            climbStats.elevationGainM in 105.0..135.0
+        )
+        assertTrue(
+            "Pure climb with rejected spike should have minimal loss (got ${climbStats.elevationLossM} m)",
+            climbStats.elevationLossM < 15.0
+        )
+    }
+
+    @Test
+    fun `osmand turn now threshold scales down to 12m positioning tolerance at slow climbing speed`() {
+        val slowClimb = NavigationController.immediateThreshold(ActivityProfile.BIKE, speedMs = 1.5f)
+        val cruising = NavigationController.immediateThreshold(ActivityProfile.BIKE, speedMs = 4.8f)
+        val fastDescent = NavigationController.immediateThreshold(ActivityProfile.BIKE, speedMs = 11.0f)
+        assertEquals(12.0, slowClimb, 0.5)
+        assertTrue("Cruising ($cruising) should exceed slow climb ($slowClimb)", cruising > slowClimb)
+        assertTrue("Fast descent ($fastDescent) should exceed cruising ($cruising)", fastDescent > cruising)
+    }
+
     private fun buildSegment(
         lat0: Double,
         lon0: Double,
@@ -1271,5 +1487,95 @@ class NavigationSimulationTest {
             speedMs = 4.5f,
             accuracyM = 4.0f
         )
+    }
+
+    @Test
+    fun interpolateAlongTrack_usesDistanceNotIndexOnUnevenDensity() {
+        val mPerDegLat = 111_132.0
+        val pts = mutableListOf<TrackPointEntity>()
+        // 11 dense points spanning first 100 m north
+        for (i in 0..10) {
+            pts.add(
+                TrackPointEntity(
+                    trackId = 1L, segmentIndex = 0,
+                    lat = 45.0 + (i * 10.0) / mPerDegLat, lon = 9.0,
+                    ele = 100.0 + i * 2.0, timeMs = 1_700_000_000_000L + i * 1_000L,
+                    speedMs = 2f, accuracyM = 4f
+                )
+            )
+        }
+        // Single sparse segment spanning the remaining 900 m north (total = 1000 m)
+        pts.add(
+            TrackPointEntity(
+                trackId = 1L, segmentIndex = 0,
+                lat = 45.0 + 1000.0 / mPerDegLat, lon = 9.0,
+                ele = 300.0, timeMs = 1_700_000_100_000L,
+                speedMs = 8f, accuracyM = 4f
+            )
+        )
+        val cum = GeoUtils.cumulativeDistances(pts)
+        val mid = ReliveFrameRenderer.interpolateAlongTrack(pts, cum, 0.5f)
+        assertTrue("Expected ~500m traveled, got ${mid.distanceTraveled}", kotlin.math.abs(mid.distanceTraveled - 500.0) < 2.0)
+        assertEquals(10, mid.segmentIndex)
+        assertTrue("Expected ele ~200m (400m into 120->300 climb), got ${mid.ele}", mid.ele in 198.0..202.0)
+    }
+
+    @Test
+    fun interpolateAlongTrack_recoversBearingAcrossDuplicatePlateau() {
+        val mPerDegLat = 111_132.0
+        val pts = listOf(
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0, lon = 9.0, ele = 100.0, timeMs = 1000L, speedMs = 3f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0 + 100.0 / mPerDegLat, lon = 9.0, ele = 110.0, timeMs = 2000L, speedMs = 0f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0 + 100.0 / mPerDegLat, lon = 9.0, ele = 110.0, timeMs = 3000L, speedMs = 0f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0 + 100.0 / mPerDegLat, lon = 9.0, ele = 110.0, timeMs = 4000L, speedMs = 0f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0 + 200.0 / mPerDegLat, lon = 9.0, ele = 120.0, timeMs = 5000L, speedMs = 3f, accuracyM = 4f)
+        )
+        val cum = GeoUtils.cumulativeDistances(pts)
+        val atPlateau = ReliveFrameRenderer.interpolateAlongTrack(pts, cum, 0.5f)
+        val diffFromNorth = GeoUtils.angleDiffDegrees(atPlateau.bearingDeg, 0f)
+        assertTrue("Expected bearing recovered near North (0°), got ${atPlateau.bearingDeg}", diffFromNorth < 2.0f)
+    }
+
+    @Test
+    fun interpolateAlongTrack_doesNotBlendAcrossSegmentBreak() {
+        val mPerDegLat = 111_132.0
+        val pts = listOf(
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0, lon = 9.0, ele = 100.0, timeMs = 1000L, speedMs = 3f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 0, lat = 45.0 + 100.0 / mPerDegLat, lon = 9.0, ele = 100.0, timeMs = 2000L, speedMs = 3f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 1, lat = 45.2, lon = 9.2, ele = 200.0, timeMs = 10_000L, speedMs = 3f, accuracyM = 4f),
+            TrackPointEntity(trackId = 1L, segmentIndex = 1, lat = 45.2 + 100.0 / mPerDegLat, lon = 9.2, ele = 200.0, timeMs = 11_000L, speedMs = 3f, accuracyM = 4f)
+        )
+        val cum = GeoUtils.cumulativeDistances(pts)
+        val atBreak = ReliveFrameRenderer.interpolateAlongTrack(pts, cum, 0.5f)
+        assertTrue("Must stay snapped to segment 0 end or segment 1 start, got lat=${atBreak.lat}", atBreak.lat < 45.01 || atBreak.lat > 45.19)
+    }
+
+    @Test
+    fun geoUtils_antimeridianShortestDeltaAndNormalize() {
+        assertEquals(2.0, GeoUtils.shortestLngDelta(179.0, -179.0), 1e-6)
+        assertEquals(-2.0, GeoUtils.shortestLngDelta(-179.0, 179.0), 1e-6)
+        assertEquals(-179.0, GeoUtils.normalizeLng(181.0), 1e-6)
+        assertEquals(179.0, GeoUtils.normalizeLng(-181.0), 1e-6)
+    }
+
+    @Test
+    fun geoUtils_bucketElevationProfilePreservesSharpPeak() {
+        val mPerDegLat = 111_132.0
+        val pts = (0 until 200).map { i ->
+            TrackPointEntity(
+                trackId = 1L,
+                segmentIndex = 0,
+                lat = 45.0 + (i * 10.0) / mPerDegLat,
+                lon = 9.0,
+                ele = if (i == 97) 500.0 else 100.0,
+                timeMs = 1_700_000_000_000L + i * 1_000L,
+                speedMs = 3f,
+                accuracyM = 4f
+            )
+        }
+        val cum = GeoUtils.cumulativeDistances(pts)
+        val bucketed = GeoUtils.bucketElevationProfile(pts, cum, maxBuckets = 10)
+        assertTrue("Downsampled profile should stay compact (${bucketed.size})", bucketed.size <= 22)
+        assertTrue("Sharp 500m peak must be preserved", bucketed.any { it.ele == 500.0 })
     }
 }

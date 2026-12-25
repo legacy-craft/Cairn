@@ -105,6 +105,8 @@ object ExifPhotoReader {
             return ((fallbackIndex + 1f) / (totalPicked + 1f)).coerceIn(0.08f, 0.92f) to "Manuale"
         }
 
+        val cumDist = GeoUtils.cumulativeDistances(trackPoints)
+
         // Priority 1: EXIF GPS coordinates matched to nearest point on track (within 5 km)
         if (lat != null && lon != null) {
             var bestIdx = 0
@@ -117,7 +119,7 @@ object ExifPhotoReader {
                 }
             }
             if (bestDist <= 5000.0) {
-                return (bestIdx.toFloat() / trackPoints.lastIndex.toFloat()).coerceIn(0.05f, 0.95f) to "EXIF GPS"
+                return GeoUtils.distanceProgressForIndex(bestIdx, cumDist, trackPoints.size).coerceIn(0.05f, 0.95f) to "EXIF GPS"
             }
         }
 
@@ -135,7 +137,7 @@ object ExifPhotoReader {
                         bestIdx = idx
                     }
                 }
-                return (bestIdx.toFloat() / trackPoints.lastIndex.toFloat()).coerceIn(0.05f, 0.95f) to "EXIF Ora"
+                return GeoUtils.distanceProgressForIndex(bestIdx, cumDist, trackPoints.size).coerceIn(0.05f, 0.95f) to "EXIF Ora"
             }
         }
 
