@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,11 +83,13 @@ fun TracksScreen(
 ) {
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
+    val notesCache by viewModel.trackNotesCache.collectAsStateWithLifecycle()
     val recState by viewModel.recordingState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingRenameTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingShareTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingFollowTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var viewingNotesTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
 
     // Zero-permission SAF GPX picker
@@ -226,6 +229,8 @@ fun TracksScreen(
                 TrackCard(
                     track = track,
                     points = ptsCache[track.id].orEmpty(),
+                    noteCount = notesCache[track.id]?.size ?: 0,
+                    onViewNotes = { viewingNotesTrack = track },
                     onFollowTrack = { pendingFollowTrack = track },
                     onOpenVideo = { viewModel.openTrackInVideo(track.id) },
                     onRename = { pendingRenameTrack = track },
@@ -240,6 +245,15 @@ fun TracksScreen(
         BackupRestoreDialog(
             viewModel = viewModel,
             onDismiss = { showBackupDialog = false }
+        )
+    }
+
+    viewingNotesTrack?.let { tr ->
+        TrackNotesDialog(
+            title = tr.title,
+            notes = notesCache[tr.id].orEmpty(),
+            onDeleteNote = { noteId -> viewModel.deleteFieldNote(noteId) },
+            onDismiss = { viewingNotesTrack = null }
         )
     }
 
@@ -379,6 +393,8 @@ fun TracksScreen(
 private fun TrackCard(
     track: TrackEntity,
     points: List<TrackPointEntity>,
+    noteCount: Int,
+    onViewNotes: () -> Unit,
     onFollowTrack: () -> Unit,
     onOpenVideo: () -> Unit,
     onRename: () -> Unit,
@@ -434,7 +450,10 @@ private fun TrackCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             text = "${track.segmentCount} seg",
                             style = MaterialTheme.typography.labelSmall,
@@ -445,6 +464,36 @@ private fun TrackCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (noteCount > 0) {
+                            Surface(
+                                onClick = onViewNotes,
+                                shape = RoundedCornerShape(8.dp),
+                                color = SummitGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, SummitGold.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("track_notes_chip_${track.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CairnIcons.Comment,
+                                        contentDescription = null,
+                                        tint = SummitGold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.tracks_notes_chip, noteCount),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SummitGold,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

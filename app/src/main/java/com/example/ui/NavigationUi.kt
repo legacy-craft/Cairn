@@ -20,15 +20,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -38,6 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -73,6 +79,9 @@ import com.example.nav.NavManeuverType
 import com.example.nav.NavState
 import com.example.nav.NavStep
 import com.example.nav.PlaceSearchResult
+import com.example.nav.ValhallaBicycleType
+import com.example.nav.ValhallaRoutingOptions
+import java.util.Locale
 import com.example.ui.theme.AlpineOrange
 import com.example.ui.theme.GlacierTeal
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -84,7 +93,7 @@ import com.example.ui.theme.SlatePineOutline
 import com.example.ui.theme.SummitGold
 import kotlin.math.roundToInt
 
-private val NavBlue = Color(0xFF38BDF8)
+internal val NavBlue = Color(0xFF38BDF8)
 
 @Composable
 fun NavigationHudBanner(
@@ -300,17 +309,22 @@ fun NavigationSearchDialog(
     onClearAvoidPoints: () -> Unit,
     onToggleAvoidRoads: (Boolean) -> Unit,
     onToggleVoice: (Boolean) -> Unit,
+    onUpdateRoutingOptions: (ValhallaRoutingOptions) -> Unit,
+    onResetRoutingOptions: (ActivityProfile) -> Unit,
     onSelectResult: (PlaceSearchResult) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.nav_dialog_title)) },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
@@ -414,6 +428,14 @@ fun NavigationSearchDialog(
                                 modifier = Modifier.testTag("nav_voice_switch")
                             )
                         }
+                        ValhallaAdvancedRoutingSection(
+                            activeProfile = activeProfile,
+                            options = navState.routingOptions,
+                            expanded = showAdvanced,
+                            onToggleExpanded = { showAdvanced = !showAdvanced },
+                            onCommitOptions = onUpdateRoutingOptions,
+                            onResetProfile = { onResetRoutingOptions(activeProfile) }
+                        )
                     }
                 }
 
@@ -455,13 +477,11 @@ fun NavigationSearchDialog(
                         CircularProgressIndicator(modifier = Modifier.size(26.dp), color = NavBlue, strokeWidth = 2.5.dp)
                     }
                 } else if (navState.searchResults.isNotEmpty()) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(navState.searchResults) { item ->
+                        navState.searchResults.forEach { item ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = SlatePineElevated,

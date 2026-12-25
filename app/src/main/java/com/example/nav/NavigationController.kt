@@ -65,7 +65,12 @@ object NavigationController {
     @Volatile
     private var lastSpeedMs: Float = 0f
 
-    fun init(context: Context, avoidRoads: Boolean, voiceEnabled: Boolean) {
+    fun init(
+        context: Context,
+        avoidRoads: Boolean,
+        voiceEnabled: Boolean,
+        routingOptions: ValhallaRoutingOptions = _state.value.routingOptions
+    ) {
         val ctx = context.applicationContext
         appContext = ctx
         if (voiceEngine == null) {
@@ -73,7 +78,8 @@ object NavigationController {
         }
         _state.value = _state.value.copy(
             avoidRoads = avoidRoads,
-            voiceEnabled = voiceEnabled
+            voiceEnabled = voiceEnabled,
+            routingOptions = routingOptions.sanitized()
         )
         if (_state.value.route == null) {
             restoreRouteFromDisk(ctx)
@@ -87,6 +93,10 @@ object NavigationController {
 
     fun setAvoidRoads(avoid: Boolean) {
         _state.value = _state.value.copy(avoidRoads = avoid)
+    }
+
+    fun setRoutingOptions(options: ValhallaRoutingOptions) {
+        _state.value = _state.value.copy(routingOptions = options.sanitized())
     }
 
     fun onProfileChanged(
@@ -404,7 +414,8 @@ object NavigationController {
                 destLabel = destLabel,
                 profile = profile,
                 avoidRoads = snap.avoidRoads,
-                avoidPoints = snap.avoidPoints
+                avoidPoints = snap.avoidPoints,
+                routingOptions = snap.routingOptions
             )
             res.onSuccess { route ->
                 _state.value = _state.value.copy(
@@ -530,6 +541,7 @@ object NavigationController {
             isOffRoute = false,
             voiceEnabled = voiceEnabled
         )
+        val routingOptions = _state.value.routingOptions
         routeJob = scope.launch {
             val res = routingClient.fetchRoute(
                 startLat = currentGpsLat,
@@ -539,7 +551,8 @@ object NavigationController {
                 destLabel = title,
                 profile = profile,
                 avoidRoads = avoidRoads,
-                avoidPoints = avoidPts
+                avoidPoints = avoidPts,
+                routingOptions = routingOptions
             )
             res.onSuccess { approach ->
                 val merged = mergeApproachWithFollowTrack(approach, trackRoute)
@@ -744,6 +757,7 @@ object NavigationController {
 
         val effectiveHeading = startHeadingDeg ?: lastMovingBearingDeg?.takeIf { lastSpeedMs >= 1.5f }
         val avoidPts = _state.value.avoidPoints
+        val routingOptions = _state.value.routingOptions
         routeJob = scope.launch {
             val res = routingClient.fetchRoute(
                 startLat = startLat,
@@ -754,7 +768,8 @@ object NavigationController {
                 profile = profile,
                 avoidRoads = avoidRoads,
                 avoidPoints = avoidPts,
-                startHeadingDeg = effectiveHeading
+                startHeadingDeg = effectiveHeading,
+                routingOptions = routingOptions
             )
             res.onSuccess { route ->
                 saveRouteToDisk(ctx, route)
@@ -1216,6 +1231,7 @@ object NavigationController {
         routeJob?.cancel()
         val effectiveHeading = startHeadingDeg ?: lastMovingBearingDeg?.takeIf { lastSpeedMs >= 1.5f }
         val avoidPts = _state.value.avoidPoints
+        val routingOptions = _state.value.routingOptions
         routeJob = scope.launch {
             val res = routingClient.fetchRoute(
                 startLat = lat,
@@ -1226,7 +1242,8 @@ object NavigationController {
                 profile = oldRoute.profile,
                 avoidRoads = oldRoute.avoidRoads,
                 avoidPoints = avoidPts,
-                startHeadingDeg = effectiveHeading
+                startHeadingDeg = effectiveHeading,
+                routingOptions = routingOptions
             )
             res.onSuccess { newRoute ->
                 val prevWaitMs = rerouteEvalWaitMs

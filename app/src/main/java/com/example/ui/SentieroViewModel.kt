@@ -2,10 +2,14 @@ package com.example.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -114,6 +118,11 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     val activeNotes: StateFlow<List<TrackNoteEntity>> = _activeNotes.asStateFlow()
     private var observedNoteTrackId: Long? = null
     private var noteObserverJob: Job? = null
+
+    val trackNotesCache: StateFlow<Map<Long, List<TrackNoteEntity>>> =
+        db.trackNoteDao().observeAllNotes()
+            .map { list -> list.groupBy { it.trackId } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val cacheUsage: StateFlow<List<SourceCacheUsage>> = combine(
         mapSources,
@@ -241,7 +250,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 _selectedProfile.value = initialPrefs.activityProfile
             }
             tileEngine.autoCacheLimitMb = initialPrefs.autoCacheLimitMb
-            com.example.nav.NavigationController.init(app, initialPrefs.navAvoidRoads, initialPrefs.navVoiceEnabled)
+            com.example.nav.NavigationController.init(
+                app,
+                initialPrefs.navAvoidRoads,
+                initialPrefs.navVoiceEnabled,
+                initialPrefs.navRoutingOptions
+            )
             if (initialPrefs.hasSavedCamera) {
                 _cameraLat.value = initialPrefs.lastMapLat
                 _cameraLon.value = initialPrefs.lastMapLon
@@ -497,7 +511,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     // --- Lightweight Online OSM Navigation + Offline TTS Voice ---
     fun searchPlaces(query: String) {
-        com.example.nav.NavigationController.init(app, prefs.value.navAvoidRoads, prefs.value.navVoiceEnabled)
+        com.example.nav.NavigationController.init(
+            app,
+            prefs.value.navAvoidRoads,
+            prefs.value.navVoiceEnabled,
+            prefs.value.navRoutingOptions
+        )
         val snap = recordingState.value
         com.example.nav.NavigationController.searchPlaces(
             query = query,
@@ -512,7 +531,29 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleNavAvoidRoads(avoid: Boolean? = null) {
         val next = avoid ?: !prefs.value.navAvoidRoads
+        val updatedOptions = prefs.value.navRoutingOptions.withAvoidRoadsPreset(_selectedProfile.value, next)
         com.example.nav.NavigationController.setAvoidRoads(next)
+        com.example.nav.NavigationController.setRoutingOptions(updatedOptions)
+        recalculateIfRoutingActive()
+        viewModelScope.launch {
+            prefsStore.setNavAvoidRoads(next)
+            prefsStore.setNavRoutingOptions(updatedOptions)
+        }
+    }
+
+    fun updateNavRoutingOptions(options: com.example.nav.ValhallaRoutingOptions) {
+        val sanitized = options.sanitized()
+        com.example.nav.NavigationController.setRoutingOptions(sanitized)
+        recalculateIfRoutingActive()
+        viewModelScope.launch { prefsStore.setNavRoutingOptions(sanitized) }
+    }
+
+    fun resetNavRoutingOptions(profile: ActivityProfile) {
+        val reset = prefs.value.navRoutingOptions.resetProfile(profile)
+        updateNavRoutingOptions(reset)
+    }
+
+    private fun recalculateIfRoutingActive() {
         val snap = recordingState.value
         val nSnap = navState.value
         if (nSnap.isPlanning && nSnap.plannerWaypoints.size >= 2) {
@@ -520,7 +561,6 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         } else if (nSnap.isActive && nSnap.route != null && !nSnap.hasArrived && !nSnap.route.isFollowTrack) {
             com.example.nav.NavigationController.onProfileChanged(_selectedProfile.value, snap.lastLat, snap.lastLon)
         }
-        viewModelScope.launch { prefsStore.setNavAvoidRoads(next) }
     }
 
     fun toggleNavVoice(enabled: Boolean? = null) {
@@ -974,7 +1014,9 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
             }
             uri.toString()
         }
+        val isFromCameraCapture = photoUri?.toString()?.contains("field_photos") == true
         viewModelScope.launch(Dispatchers.IO) {
+            var copiedToCamera = false
             val savedPath = if (persistedPhotoUri != null) {
                 runCatching {
                     val notesDir = File(app.filesDir, "field_notes").apply { mkdirs() }
@@ -982,7 +1024,14 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     app.contentResolver.openInputStream(photoUri)?.use { input ->
                         dst.outputStream().use { output -> input.copyTo(output) }
                     }
-                    if (dst.exists() && dst.length() > 0L) Uri.fromFile(dst).toString() else persistedPhotoUri
+                    if (dst.exists() && dst.length() > 0L) {
+                        if (isFromCameraCapture) {
+                            copiedToCamera = savePhotoToCameraGallery(dst, now)
+                        }
+                        Uri.fromFile(dst).toString()
+                    } else {
+                        persistedPhotoUri
+                    }
                 }.getOrDefault(persistedPhotoUri)
             } else null
             db.trackNoteDao().insertNote(
@@ -996,11 +1045,60 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                     photoUriString = savedPath
                 )
             )
-            _toastMessage.value = if (savedPath != null) {
-                app.getString(R.string.msg_note_photo_saved)
-            } else {
-                app.getString(R.string.msg_note_saved)
+            _toastMessage.value = when {
+                savedPath != null && copiedToCamera -> app.getString(R.string.msg_note_photo_saved_gallery)
+                savedPath != null -> app.getString(R.string.msg_note_photo_saved)
+                else -> app.getString(R.string.msg_note_saved)
             }
+        }
+    }
+
+    fun deleteFieldNote(noteId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.trackNoteDao().deleteNote(noteId)
+            _toastMessage.value = app.getString(R.string.msg_note_deleted)
+        }
+    }
+
+    /**
+     * Copies a captured JPEG (preserving original EXIF bytes) into the device's default
+     * DCIM/Camera folder using zero-permission MediaStore on Android 10+.
+     */
+    private fun savePhotoToCameraGallery(sourceFile: File, timeMs: Long): Boolean {
+        val fileName = "IMG_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timeMs))}.jpg"
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = app.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/Camera")
+                put(MediaStore.Images.Media.DATE_TAKEN, timeMs)
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            val ok = runCatching {
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    sourceFile.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("Cannot open MediaStore output stream")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(itemUri, values, null, null)
+            }.isSuccess
+            if (!ok) {
+                runCatching { resolver.delete(itemUri, null, null) }
+            }
+            ok
+        } else {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val cameraDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+                    "Camera"
+                ).apply { mkdirs() }
+                val dst = File(cameraDir, fileName)
+                sourceFile.copyTo(dst, overwrite = true)
+                dst.exists() && dst.length() > 0L
+            }.getOrDefault(false)
         }
     }
 
@@ -1159,7 +1257,12 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         if (restoredSettings) {
             tileEngine.autoCacheLimitMb = restoredPrefs.autoCacheLimitMb
             _selectedProfile.value = restoredPrefs.activityProfile
-            com.example.nav.NavigationController.init(app, restoredPrefs.navAvoidRoads, restoredPrefs.navVoiceEnabled)
+            com.example.nav.NavigationController.init(
+                app,
+                restoredPrefs.navAvoidRoads,
+                restoredPrefs.navVoiceEnabled,
+                restoredPrefs.navRoutingOptions
+            )
             if (restoredPrefs.hasSavedCamera) {
                 _cameraLat.value = restoredPrefs.lastMapLat
                 _cameraLon.value = restoredPrefs.lastMapLon

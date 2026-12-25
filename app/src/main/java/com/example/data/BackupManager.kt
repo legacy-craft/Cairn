@@ -292,6 +292,9 @@ object BackupManager {
                 warmGpsStandby = pObj.optBoolean("warmGpsStandby", current.warmGpsStandby),
                 navAvoidRoads = pObj.optBoolean("navAvoidRoads", current.navAvoidRoads),
                 navVoiceEnabled = pObj.optBoolean("navVoiceEnabled", current.navVoiceEnabled),
+                navRoutingOptions = pObj.optJSONObject("navRoutingOptions")?.let {
+                    com.example.nav.ValhallaRoutingOptions.fromJson(it)
+                } ?: current.navRoutingOptions,
                 backupTreeUri = current.backupTreeUri,
                 lastBackupMs = current.lastBackupMs
             )
@@ -574,6 +577,7 @@ object BackupManager {
             put("warmGpsStandby", prefs.warmGpsStandby)
             put("navAvoidRoads", prefs.navAvoidRoads)
             put("navVoiceEnabled", prefs.navVoiceEnabled)
+            put("navRoutingOptions", prefs.navRoutingOptions.sanitized().toJson())
         }
         root.put("preferences", prefObj)
 

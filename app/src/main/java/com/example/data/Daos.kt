@@ -127,6 +127,9 @@ interface TrackNoteDao {
     @Query("SELECT * FROM track_notes WHERE trackId = :trackId ORDER BY timeMs ASC")
     fun observeNotesForTrack(trackId: Long): Flow<List<TrackNoteEntity>>
 
+    @Query("SELECT * FROM track_notes ORDER BY timeMs ASC")
+    fun observeAllNotes(): Flow<List<TrackNoteEntity>>
+
     @Query("SELECT * FROM track_notes WHERE trackId = :trackId ORDER BY timeMs ASC")
     suspend fun getNotesForTrack(trackId: Long): List<TrackNoteEntity>
 

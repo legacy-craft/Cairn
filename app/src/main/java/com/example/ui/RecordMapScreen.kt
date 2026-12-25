@@ -148,6 +148,7 @@ fun RecordMapScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showCustomGpsDialog by remember { mutableStateOf(false) }
     var showFieldNoteDialog by remember { mutableStateOf(false) }
+    var showActiveNotesDialog by remember { mutableStateOf(false) }
     var isDeckMinimized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(rec.phase) {
         if (rec.phase == RecordingPhase.IDLE) {
@@ -1113,17 +1114,6 @@ fun RecordMapScreen(
 
     if (showFieldNoteDialog) {
         var noteText by remember { mutableStateOf("") }
-        var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
-        var pendingNotePhotoUri by remember { mutableStateOf<Uri?>(null) }
-        val noteCameraLauncher = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.TakePicture()
-        ) { success ->
-            val captured = pendingNotePhotoUri
-            pendingNotePhotoUri = null
-            if (success && captured != null) {
-                pickedPhotoUri = captured
-            }
-        }
 
         AlertDialog(
             onDismissRequest = { showFieldNoteDialog = false },
@@ -1144,33 +1134,35 @@ fun RecordMapScreen(
                             .fillMaxWidth()
                             .testTag("field_note_input")
                     )
-                    OutlinedButton(
-                        onClick = {
-                            runCatching {
-                                val dir = File(context.filesDir, "field_photos").apply { mkdirs() }
-                                val photoFile = File(dir, "cam_note_${System.currentTimeMillis()}.jpg")
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
-                                pendingNotePhotoUri = uri
-                                noteCameraLauncher.launch(uri)
-                            }.onFailure {
-                                pendingNotePhotoUri = null
-                                Toast.makeText(context, context.getString(R.string.msg_camera_unavailable), Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("field_note_pick_photo_button")
-                    ) {
-                        Icon(CairnIcons.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(if (pickedPhotoUri != null) R.string.dialog_note_change_photo else R.string.dialog_note_take_photo))
+                    if (activeNotes.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                showFieldNoteDialog = false
+                                showActiveNotesDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("view_active_notes_button")
+                        ) {
+                            Icon(
+                                imageVector = CairnIcons.Comment,
+                                contentDescription = null,
+                                tint = SummitGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.dialog_note_view_all, activeNotes.size),
+                                color = SummitGold
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.saveFieldNote(noteText, pickedPhotoUri)
+                        viewModel.saveFieldNote(noteText, null)
                         showFieldNoteDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SummitGold, contentColor = Color(0xFF1A1302)),
@@ -1182,6 +1174,15 @@ fun RecordMapScreen(
             dismissButton = {
                 TextButton(onClick = { showFieldNoteDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
+        )
+    }
+
+    if (showActiveNotesDialog) {
+        TrackNotesDialog(
+            title = rec.trackTitle,
+            notes = activeNotes,
+            onDeleteNote = { noteId -> viewModel.deleteFieldNote(noteId) },
+            onDismiss = { showActiveNotesDialog = false }
         )
     }
 
@@ -1234,6 +1235,8 @@ fun RecordMapScreen(
             onClearAvoidPoints = { viewModel.clearAvoidPoints() },
             onToggleAvoidRoads = { viewModel.toggleNavAvoidRoads(it) },
             onToggleVoice = { viewModel.toggleNavVoice(it) },
+            onUpdateRoutingOptions = { viewModel.updateNavRoutingOptions(it) },
+            onResetRoutingOptions = { viewModel.resetNavRoutingOptions(it) },
             onSelectResult = { res ->
                 showNavSearchDialog = false
                 viewModel.clearPlaceSearch()

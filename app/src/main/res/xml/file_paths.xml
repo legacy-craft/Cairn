@@ -3,5 +3,6 @@
     <files-path name="gpx_exports" path="gpx/" />
     <files-path name="video_exports" path="videos/" />
     <files-path name="field_photos" path="field_photos/" />
+    <files-path name="field_notes" path="field_notes/" />
     <cache-path name="shared_cache" path="share/" />
 </paths>

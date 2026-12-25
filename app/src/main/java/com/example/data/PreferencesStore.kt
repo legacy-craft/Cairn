@@ -36,6 +36,7 @@ data class UserMapPreferences(
     val warmGpsStandby: Boolean = false,
     val navAvoidRoads: Boolean = true,
     val navVoiceEnabled: Boolean = true,
+    val navRoutingOptions: com.example.nav.ValhallaRoutingOptions = com.example.nav.ValhallaRoutingOptions.DEFAULT,
     val backupTreeUri: String? = null,
     val lastBackupMs: Long = 0L
 )
@@ -76,6 +77,7 @@ class PreferencesStore(private val context: Context) {
         val WARM_GPS_STANDBY = booleanPreferencesKey("warm_gps_standby")
         val NAV_AVOID_ROADS = booleanPreferencesKey("nav_avoid_roads")
         val NAV_VOICE_ENABLED = booleanPreferencesKey("nav_voice_enabled")
+        val NAV_ROUTING_OPTIONS_JSON = stringPreferencesKey("nav_routing_options_json")
         val BACKUP_TREE_URI = stringPreferencesKey("backup_tree_uri")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
         val MIGRATED_DEFAULT_OSM_V1 = booleanPreferencesKey("migrated_default_osm_v1")
@@ -115,6 +117,7 @@ class PreferencesStore(private val context: Context) {
             warmGpsStandby = fp.getBoolean("warm_gps_standby", false),
             navAvoidRoads = fp.getBoolean("nav_avoid_roads", true),
             navVoiceEnabled = fp.getBoolean("nav_voice_enabled", true),
+            navRoutingOptions = com.example.nav.ValhallaRoutingOptions.fromJsonString(fp.getString("nav_routing_options_json", null)),
             backupTreeUri = fp.getString("backup_tree_uri", null)?.takeIf { it.isNotBlank() },
             lastBackupMs = fp.getLong("last_backup_ms", 0L)
         )
@@ -141,6 +144,7 @@ class PreferencesStore(private val context: Context) {
             .putBoolean("warm_gps_standby", prefs.warmGpsStandby)
             .putBoolean("nav_avoid_roads", prefs.navAvoidRoads)
             .putBoolean("nav_voice_enabled", prefs.navVoiceEnabled)
+            .putString("nav_routing_options_json", prefs.navRoutingOptions.sanitized().toJson().toString())
             .putString("backup_tree_uri", prefs.backupTreeUri)
             .putLong("last_backup_ms", prefs.lastBackupMs)
             .apply()
@@ -317,6 +321,7 @@ class PreferencesStore(private val context: Context) {
             warmGpsStandby = p[Keys.WARM_GPS_STANDBY] ?: false,
             navAvoidRoads = p[Keys.NAV_AVOID_ROADS] ?: true,
             navVoiceEnabled = p[Keys.NAV_VOICE_ENABLED] ?: true,
+            navRoutingOptions = com.example.nav.ValhallaRoutingOptions.fromJsonString(p[Keys.NAV_ROUTING_OPTIONS_JSON]),
             backupTreeUri = p[Keys.BACKUP_TREE_URI]?.takeIf { it.isNotBlank() },
             lastBackupMs = p[Keys.LAST_BACKUP_MS] ?: 0L
         )
@@ -435,6 +440,12 @@ class PreferencesStore(private val context: Context) {
         context.sentieroPrefs.edit { it[Keys.NAV_VOICE_ENABLED] = enabled }
     }
 
+    suspend fun setNavRoutingOptions(options: com.example.nav.ValhallaRoutingOptions) {
+        val json = options.sanitized().toJson().toString()
+        fastPrefs.edit().putString("nav_routing_options_json", json).apply()
+        context.sentieroPrefs.edit { it[Keys.NAV_ROUTING_OPTIONS_JSON] = json }
+    }
+
     suspend fun setBackupTreeUri(uri: String?) {
         fastPrefs.edit().apply {
             if (uri.isNullOrBlank()) remove("backup_tree_uri") else putString("backup_tree_uri", uri)
@@ -475,6 +486,7 @@ class PreferencesStore(private val context: Context) {
             it[Keys.WARM_GPS_STANDBY] = prefs.warmGpsStandby
             it[Keys.NAV_AVOID_ROADS] = prefs.navAvoidRoads
             it[Keys.NAV_VOICE_ENABLED] = prefs.navVoiceEnabled
+            it[Keys.NAV_ROUTING_OPTIONS_JSON] = prefs.navRoutingOptions.sanitized().toJson().toString()
         }
     }
 }

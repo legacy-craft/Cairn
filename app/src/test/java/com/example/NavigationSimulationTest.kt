@@ -741,32 +741,74 @@ class NavigationSimulationTest {
     }
 
     @Test
-    fun `activity profiles map to distinct routing graphs and recalculate planned routes`() = runBlocking {
+    fun `activity profiles map to pure valhalla costing options and recalculate planned routes`() = runBlocking {
         val router = OsmRoutingClient()
 
-        val (footUrl, footProf) = router.resolveOsrmEndpoint(ActivityProfile.HIKE)
-        val (bikeUrl, bikeProf) = router.resolveOsrmEndpoint(ActivityProfile.BIKE)
-        val (carUrl, carProf) = router.resolveOsrmEndpoint(ActivityProfile.DRIVE)
-        assertTrue(footUrl.contains("routed-foot") && footProf == "foot")
-        assertTrue(bikeUrl.contains("routed-bike") && bikeProf == "bike")
-        assertTrue(carUrl.contains("routed-car") && carProf == "driving")
-        assertFalse(bikeUrl.contains("router.project-osrm.org"))
+        val custom = com.example.nav.ValhallaRoutingOptions(
+            bicycleType = com.example.nav.ValhallaBicycleType.CROSS,
+            bikeCyclingSpeedKmh = 26f,
+            bikeUseRoads = 0.72f,
+            bikeUseHills = 0.30f,
+            bikeAvoidBadSurfaces = 0.65f,
+            bikeShortest = true,
+            hikeWalkingSpeedKmh = 4.2f,
+            hikeUseHills = 0.40f,
+            hikeMaxDifficulty = 4,
+            hikeStepPenalty = 120,
+            hikeUseLit = 0.8f,
+            hikeUseTracks = 0.9f,
+            motoUseHighways = 0.1f,
+            motoUseTolls = 0.05f,
+            motoUseTrails = 0.8f,
+            motoUseTracks = 0.7f,
+            autoUseHighways = 0.9f,
+            autoUseTolls = 0.5f,
+            autoUseTracks = 0.1f,
+            useFerry = 0.2f
+        )
 
-        val (vBikeCost, vBikeOpts) = router.buildValhallaCosting(ActivityProfile.BIKE, avoidRoads = true)
+        val roundTrip = com.example.nav.ValhallaRoutingOptions.fromJson(custom.toJson())
+        assertEquals(custom, roundTrip)
+
+        val clamped = custom.copy(bikeCyclingSpeedKmh = 999f, hikeMaxDifficulty = 99, useFerry = -2f).sanitized()
+        assertEquals(45f, clamped.bikeCyclingSpeedKmh, 0.001f)
+        assertEquals(6, clamped.hikeMaxDifficulty)
+        assertEquals(0f, clamped.useFerry, 0.001f)
+
+        val (vBikeCost, vBikeOpts) = router.buildValhallaCosting(ActivityProfile.BIKE, avoidRoads = true, options = custom)
         assertEquals("bicycle", vBikeCost)
-        assertTrue("Bicycle costing should enable shortest to avoid car detours", vBikeOpts.getJSONObject("bicycle").getBoolean("shortest"))
+        val bikeObj = vBikeOpts.getJSONObject("bicycle")
+        assertEquals("Cross", bikeObj.getString("bicycle_type"))
+        assertEquals(26.0, bikeObj.getDouble("cycling_speed"), 0.001)
+        assertEquals(0.72, bikeObj.getDouble("use_roads"), 0.001)
+        assertEquals(0.30, bikeObj.getDouble("use_hills"), 0.001)
+        assertEquals(0.65, bikeObj.getDouble("avoid_bad_surfaces"), 0.001)
+        assertEquals(0.20, bikeObj.getDouble("use_ferry"), 0.001)
+        assertTrue(bikeObj.getBoolean("shortest"))
+        assertFalse("Valhalla bicycle costing should not send undocumented use_tracks", bikeObj.has("use_tracks"))
 
-        val (vMotoCost, vMotoOpts) = router.buildValhallaCosting(ActivityProfile.MOTO, avoidRoads = true)
-        val (vDriveCost, vDriveOpts) = router.buildValhallaCosting(ActivityProfile.DRIVE, avoidRoads = true)
+        val (vHikeCost, vHikeOpts) = router.buildValhallaCosting(ActivityProfile.HIKE, avoidRoads = true, options = custom)
+        assertEquals("pedestrian", vHikeCost)
+        val hikeObj = vHikeOpts.getJSONObject("pedestrian")
+        assertEquals(4, hikeObj.getInt("max_hiking_difficulty"))
+        assertEquals(120.0, hikeObj.getDouble("step_penalty"), 0.001)
+        assertEquals(0.8, hikeObj.getDouble("use_lit"), 0.001)
+        assertEquals(0.9, hikeObj.getDouble("use_tracks"), 0.001)
+        assertEquals(0.2, hikeObj.getDouble("use_ferry"), 0.001)
+
+        val (vMotoCost, vMotoOpts) = router.buildValhallaCosting(ActivityProfile.MOTO, avoidRoads = true, options = custom)
+        val (vDriveCost, vDriveOpts) = router.buildValhallaCosting(ActivityProfile.DRIVE, avoidRoads = true, options = custom)
         assertEquals("motorcycle", vMotoCost)
         assertEquals("auto", vDriveCost)
         assertTrue(
-            "Auto should keep higher highway weight than Moto even when avoidRoads is true",
+            "Auto should keep higher highway weight than Moto",
             vDriveOpts.getJSONObject("auto").getDouble("use_highways") >
                 vMotoOpts.getJSONObject("motorcycle").getDouble("use_highways")
         )
+        assertEquals(0.8, vMotoOpts.getJSONObject("motorcycle").getDouble("use_trails"), 0.001)
 
-        NavigationController.init(context, avoidRoads = true, voiceEnabled = false)
+        NavigationController.init(context, avoidRoads = true, voiceEnabled = false, routingOptions = custom)
+        assertEquals(custom, NavigationController.state.value.routingOptions)
         NavigationController.startPlanner()
         NavigationController.togglePlannerDirectMode()
         NavigationController.addPlannerWaypoint(43.9300, 10.9100, "A", ActivityProfile.DRIVE)

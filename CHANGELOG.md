@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8
+
+### Highlights & Improvements
+- **Pure Valhalla Routing Engine:**
+  - Removed the OSRM bike bypass and fallback so every profile (`Bike`, `Trekking`, `Moto`, `Auto`, `Custom`) routes directly through Valhalla (`valhalla1.openstreetmap.de`).
+  - Removed undocumented `use_tracks` from Valhalla `bicycle` costing so surface/road sliders accurately drive route calculation.
+- **Advanced Valhalla Routing Sliders:**
+  - Added a collapsible **Advanced (Valhalla)** section inside the navigation search dialog (available both before starting navigation and from the multi-stop planner) with per-profile controls and a **Reset** button.
+  - **Bike:** `Bicycle type` (`Road`, `Hybrid`, `Cross`, `Mountain`), cruising speed, `Use roads`, `Hills willingness`, `Avoid bad surfaces`, `Shortest path`, and `Ferries`.
+  - **Trekking / Custom:** walking speed, `Max trail difficulty` (SAC `0`–`T6`), `Hills willingness`, `Step penalty`, `Lit streets`, `Forest tracks`, and `Ferries`.
+  - **Moto:** `Highways`, `Toll roads`, `Trails / unpaved`, `Forest tracks`, and `Ferries`.
+  - **Auto:** `Highways`, `Toll roads`, `Forest tracks`, and `Ferries`.
+  - Sliders use local draft state and only recalculate on release to stay responsive without flooding the routing server.
+  - Custom routing sliders are persisted across restarts and included in **Backup v2** export/restore.
+- **Field Notes & Camera Gallery:**
+  - Photos captured during a track via the quick Camera button are now also copied to the device's default `DCIM/Camera` folder using zero-permission `MediaStore` while preserving the internal copy for Cairn, Backup v2, and Video Studio.
+  - Removed the duplicate camera button inside the Add Note dialog so it focuses on quick text notes and reading saved notes.
+  - Added a **Track notes** viewer dialog reachable from the **Notes (N)** chip on saved track cards in **Tracks** and from the **Read saved notes (N)** button inside the Add Note dialog while recording, with photo thumbnails, tap-to-open external viewer, and note deletion.
+
 ## v0.7
 
 ### Highlights & Improvements

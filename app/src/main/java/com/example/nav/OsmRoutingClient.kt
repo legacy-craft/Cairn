@@ -19,10 +19,9 @@ import kotlin.math.roundToInt
 
 /**
  * Lightweight zero-API-key OSM routing & place search client.
- * Primary routing: Valhalla (FOSSGIS) supporting multi-waypoint routes and exact
- * OsmAnd-style roadblock avoidance (`exclude_locations`).
- * Fallback routing: OSRM public demo server.
- * Place search: Photon (Komoot).
+ * Primary & sole routing engine: Valhalla (FOSSGIS) supporting multi-waypoint routes,
+ * customizable per-profile costing sliders, and OsmAnd-style roadblock avoidance (`exclude_locations`).
+ * Place search: Photon (Komoot) with Nominatim and Android Geocoder fallbacks.
  */
 class OsmRoutingClient {
 
@@ -44,7 +43,8 @@ class OsmRoutingClient {
         profile: ActivityProfile,
         avoidRoads: Boolean,
         avoidPoints: List<NavRoutePoint> = emptyList(),
-        startHeadingDeg: Float? = null
+        startHeadingDeg: Float? = null,
+        routingOptions: ValhallaRoutingOptions = ValhallaRoutingOptions.DEFAULT
     ): Result<NavRoute> = fetchMultiWaypointRoute(
         waypoints = listOf(
             NavRoutePoint(startLat, startLon),
@@ -54,7 +54,8 @@ class OsmRoutingClient {
         profile = profile,
         avoidRoads = avoidRoads,
         avoidPoints = avoidPoints,
-        startHeadingDeg = startHeadingDeg
+        startHeadingDeg = startHeadingDeg,
+        routingOptions = routingOptions
     )
 
     suspend fun fetchMultiWaypointRoute(
@@ -63,43 +64,20 @@ class OsmRoutingClient {
         profile: ActivityProfile,
         avoidRoads: Boolean,
         avoidPoints: List<NavRoutePoint> = emptyList(),
-        startHeadingDeg: Float? = null
+        startHeadingDeg: Float? = null,
+        routingOptions: ValhallaRoutingOptions = ValhallaRoutingOptions.DEFAULT
     ): Result<NavRoute> = withContext(Dispatchers.IO) {
         if (waypoints.size < 2) {
             return@withContext Result.failure(IllegalArgumentException("Need at least 2 points"))
         }
 
-        // For BIKE without custom avoidPoints, FOSSGIS dedicated OSRM bike graph avoids
-        // Valhalla's multi-km urban perimeter detours while naturally following cycleways and trails.
-        if (profile == ActivityProfile.BIKE && avoidPoints.isEmpty()) {
-            val bikeOsrm = runCatching {
-                fetchOsrm(waypoints, destLabel, profile, avoidRoads, startHeadingDeg)
-            }
-            if (bikeOsrm.isSuccess) {
-                return@withContext bikeOsrm
-            }
-        }
-
-        val valhallaResult = runCatching {
-            fetchValhalla(waypoints, destLabel, profile, avoidRoads, avoidPoints, startHeadingDeg)
-        }
-        if (valhallaResult.isSuccess) {
-            return@withContext valhallaResult
-        }
-        // Fallback to profile-specific OSRM only when no roadblock avoidPoints are requested
-        if (avoidPoints.isNotEmpty()) {
-            return@withContext valhallaResult
-        }
         runCatching {
-            fetchOsrm(waypoints, destLabel, profile, avoidRoads, startHeadingDeg)
-        }.recoverCatching { osrmErr ->
-            val vErr = valhallaResult.exceptionOrNull()?.message
-            throw IllegalStateException(vErr ?: osrmErr.message ?: "Routing error")
+            fetchValhalla(waypoints, destLabel, profile, avoidRoads, avoidPoints, startHeadingDeg, routingOptions)
         }
     }
 
     /**
-     * Hybrid planner router: batches contiguous OSM trail legs via Valhalla/OSRM and bridges
+     * Hybrid planner router: batches contiguous OSM trail legs via Valhalla and bridges
      * legs marked [PlannerWaypoint.directToNext] with interpolated straight-line ("linea d'aria")
      * segments that work 100% offline to bypass missing OSM paths.
      */
@@ -108,7 +86,8 @@ class OsmRoutingClient {
         destLabel: String,
         profile: ActivityProfile,
         avoidRoads: Boolean,
-        avoidPoints: List<NavRoutePoint> = emptyList()
+        avoidPoints: List<NavRoutePoint> = emptyList(),
+        routingOptions: ValhallaRoutingOptions = ValhallaRoutingOptions.DEFAULT
     ): Result<NavRoute> = withContext(Dispatchers.IO) {
         if (waypoints.size < 2) {
             return@withContext Result.failure(IllegalArgumentException("Need at least 2 points"))
@@ -120,7 +99,8 @@ class OsmRoutingClient {
                 destLabel = destLabel,
                 profile = profile,
                 avoidRoads = avoidRoads,
-                avoidPoints = avoidPoints
+                avoidPoints = avoidPoints,
+                routingOptions = routingOptions
             )
         }
 
@@ -149,7 +129,7 @@ class OsmRoutingClient {
             val legRoute = if (isDirect) {
                 buildStraightMultiLeg(runPts, destLabel, profile, avoidRoads)
             } else {
-                val res = fetchMultiWaypointRoute(runPts, destLabel, profile, avoidRoads, avoidPoints)
+                val res = fetchMultiWaypointRoute(runPts, destLabel, profile, avoidRoads, avoidPoints, routingOptions = routingOptions)
                 if (res.isFailure) {
                     return@withContext Result.failure(res.exceptionOrNull() ?: IllegalStateException("Routing error"))
                 }
@@ -269,8 +249,10 @@ class OsmRoutingClient {
 
     internal fun buildValhallaCosting(
         profile: ActivityProfile,
-        avoidRoads: Boolean
+        avoidRoads: Boolean,
+        options: ValhallaRoutingOptions = ValhallaRoutingOptions.DEFAULT
     ): Pair<String, JSONObject> {
+        val opts = options.sanitized()
         val costing = when (profile) {
             ActivityProfile.BIKE -> "bicycle"
             ActivityProfile.HIKE, ActivityProfile.CUSTOM -> "pedestrian"
@@ -283,52 +265,50 @@ class OsmRoutingClient {
                 "bicycle" -> put(
                     "bicycle",
                     JSONObject().apply {
-                        if (avoidRoads) {
-                            put("bicycle_type", "Mountain")
-                            put("use_roads", 0.25)
-                            put("use_tracks", 0.90)
-                            put("use_hills", 0.50)
-                            put("shortest", true)
-                        } else {
-                            put("bicycle_type", "Hybrid")
-                            put("use_roads", 0.65)
-                            put("use_tracks", 0.55)
-                            put("use_hills", 0.50)
-                            put("shortest", true)
-                        }
+                        put("bicycle_type", opts.bicycleType.apiValue)
+                        put("cycling_speed", opts.bikeCyclingSpeedKmh.toDouble())
+                        put("use_roads", opts.bikeUseRoads.toDouble())
+                        put("use_hills", opts.bikeUseHills.toDouble())
+                        put("avoid_bad_surfaces", opts.bikeAvoidBadSurfaces.toDouble())
+                        put("use_ferry", opts.useFerry.toDouble())
+                        put("shortest", opts.bikeShortest)
                     }
                 )
                 "pedestrian" -> put(
                     "pedestrian",
                     JSONObject().apply {
-                        put("use_roads", if (avoidRoads) 0.05 else 0.35)
+                        put("walking_speed", opts.hikeWalkingSpeedKmh.toDouble())
+                        put("use_hills", opts.hikeUseHills.toDouble())
+                        put("max_hiking_difficulty", opts.hikeMaxDifficulty)
+                        put("step_penalty", opts.hikeStepPenalty.toDouble())
+                        put("use_lit", opts.hikeUseLit.toDouble())
+                        put("use_tracks", opts.hikeUseTracks.toDouble())
                         put("walkway_factor", 0.70)
+                        put("use_ferry", opts.useFerry.toDouble())
                     }
                 )
                 "motorcycle" -> put(
                     "motorcycle",
                     JSONObject().apply {
-                        put("use_highways", if (avoidRoads) 0.05 else 0.35)
-                        put("use_tolls", if (avoidRoads) 0.05 else 0.25)
-                        put("use_trails", if (avoidRoads) 0.45 else 0.15)
+                        put("use_highways", opts.motoUseHighways.toDouble())
+                        put("use_tolls", opts.motoUseTolls.toDouble())
+                        put("use_trails", opts.motoUseTrails.toDouble())
+                        put("use_tracks", opts.motoUseTracks.toDouble())
+                        put("use_ferry", opts.useFerry.toDouble())
                     }
                 )
                 "auto" -> put(
                     "auto",
                     JSONObject().apply {
-                        put("use_highways", if (avoidRoads) 0.55 else 0.95)
-                        put("use_tolls", if (avoidRoads) 0.35 else 0.75)
+                        put("use_highways", opts.autoUseHighways.toDouble())
+                        put("use_tolls", opts.autoUseTolls.toDouble())
+                        put("use_tracks", opts.autoUseTracks.toDouble())
+                        put("use_ferry", opts.useFerry.toDouble())
                     }
                 )
             }
         }
         return costing to costingOptions
-    }
-
-    internal fun resolveOsrmEndpoint(profile: ActivityProfile): Pair<String, String> = when (profile) {
-        ActivityProfile.BIKE -> "https://routing.openstreetmap.de/routed-bike/route/v1" to "bike"
-        ActivityProfile.HIKE, ActivityProfile.CUSTOM -> "https://routing.openstreetmap.de/routed-foot/route/v1" to "foot"
-        ActivityProfile.MOTO, ActivityProfile.DRIVE -> "https://routing.openstreetmap.de/routed-car/route/v1" to "driving"
     }
 
     private fun fetchValhalla(
@@ -337,9 +317,10 @@ class OsmRoutingClient {
         profile: ActivityProfile,
         avoidRoads: Boolean,
         avoidPoints: List<NavRoutePoint>,
-        startHeadingDeg: Float? = null
+        startHeadingDeg: Float? = null,
+        routingOptions: ValhallaRoutingOptions = ValhallaRoutingOptions.DEFAULT
     ): NavRoute {
-        val (costing, costingOptions) = buildValhallaCosting(profile, avoidRoads)
+        val (costing, costingOptions) = buildValhallaCosting(profile, avoidRoads, routingOptions)
 
         val locArray = JSONArray()
         for (i in waypoints.indices) {
@@ -465,96 +446,7 @@ class OsmRoutingClient {
         }
     }
 
-    private fun fetchOsrm(
-        waypoints: List<NavRoutePoint>,
-        destLabel: String,
-        profile: ActivityProfile,
-        avoidRoads: Boolean,
-        startHeadingDeg: Float? = null
-    ): NavRoute {
-        val (baseUrl, osrmProfile) = resolveOsrmEndpoint(profile)
-        val coords = waypoints.joinToString(";") {
-            String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat)
-        }
-        val urlBuilder = "$baseUrl/$osrmProfile/$coords".toHttpUrl().newBuilder()
-            .addQueryParameter("overview", "full")
-            .addQueryParameter("geometries", "polyline6")
-            .addQueryParameter("steps", "true")
-        if (startHeadingDeg != null && startHeadingDeg.isFinite()) {
-            val h = (((startHeadingDeg % 360f) + 360f) % 360f).roundToInt().coerceIn(0, 359)
-            val bearingsParam = buildString {
-                append(h).append(",55")
-                repeat(waypoints.size - 1) { append(';') }
-            }
-            urlBuilder.addQueryParameter("bearings", bearingsParam)
-        }
-        val url = urlBuilder.build()
 
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", userAgent)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-
-        client.newCall(request).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("OSRM HTTP ${resp.code}")
-            val root = JSONObject(body)
-            val routes = root.optJSONArray("routes") ?: throw IllegalStateException("No OSRM route")
-            if (routes.length() == 0) throw IllegalStateException("No OSRM route")
-            val r = routes.getJSONObject(0)
-            val points = PolylineDecoder.decode(r.getString("geometry"), 1e6)
-            if (points.size < 2) throw IllegalStateException("Empty OSRM geometry")
-
-            val legs = r.getJSONArray("legs")
-            val steps = ArrayList<NavStep>()
-            var approxCursor = 0
-            for (lIdx in 0 until legs.length()) {
-                val osrmSteps = legs.getJSONObject(lIdx).getJSONArray("steps")
-                for (i in 0 until osrmSteps.length()) {
-                    val s = osrmSteps.getJSONObject(i)
-                    val man = s.getJSONObject("maneuver")
-                    val typeStr = man.optString("type", "")
-                    val modStr = man.optString("modifier", "")
-                    if (lIdx > 0 && typeStr == "depart") continue
-                    if (lIdx < legs.length() - 1 && typeStr == "arrive") continue
-                    val exit = man.optInt("exit", 0)
-                    val loc = man.optJSONArray("location")
-                    val stepStart = if (loc != null && loc.length() >= 2) {
-                        findClosestIndexFrom(points, loc.getDouble(1), loc.getDouble(0), approxCursor)
-                    } else approxCursor
-                    approxCursor = stepStart
-                    steps.add(
-                        NavStep(
-                            type = mapOsrmType(typeStr, modStr),
-                            distanceMeters = s.optDouble("distance", 0.0),
-                            startIndex = stepStart,
-                            endIndex = points.lastIndex,
-                            roundaboutExit = exit
-                        )
-                    )
-                }
-            }
-            for (i in 0 until steps.lastIndex) {
-                val nextStart = steps[i + 1].startIndex.coerceAtLeast(steps[i].startIndex)
-                steps[i] = steps[i].copy(endIndex = nextStart)
-            }
-            val dest = waypoints.last()
-            return NavRoute(
-                destLat = dest.lat,
-                destLon = dest.lon,
-                destLabel = destLabel,
-                profile = profile,
-                avoidRoads = avoidRoads,
-                points = points,
-                steps = steps,
-                totalDistanceM = r.optDouble("distance", 0.0),
-                totalDurationSec = r.optDouble("duration", 0.0),
-                provider = "OSRM-$osrmProfile"
-            )
-        }
-    }
 
     suspend fun searchPlaces(
         query: String,
@@ -735,37 +627,5 @@ class OsmRoutingClient {
         24 -> NavManeuverType.SLIGHT_LEFT
         26, 27 -> NavManeuverType.ROUNDABOUT
         else -> NavManeuverType.CONTINUE
-    }
-
-    private fun mapOsrmType(type: String, modifier: String): NavManeuverType {
-        if (type == "arrive") return NavManeuverType.ARRIVE
-        if (type == "depart") return NavManeuverType.START
-        if (type == "roundabout" || type == "rotary" || type == "roundabout turn") return NavManeuverType.ROUNDABOUT
-        return when (modifier) {
-            "uturn" -> NavManeuverType.UTURN
-            "sharp left" -> NavManeuverType.SHARP_LEFT
-            "left" -> NavManeuverType.LEFT
-            "slight left" -> NavManeuverType.SLIGHT_LEFT
-            "sharp right" -> NavManeuverType.SHARP_RIGHT
-            "right" -> NavManeuverType.RIGHT
-            "slight right" -> NavManeuverType.SLIGHT_RIGHT
-            else -> NavManeuverType.CONTINUE
-        }
-    }
-
-    private fun findClosestIndexFrom(points: List<NavRoutePoint>, lat: Double, lon: Double, startFrom: Int): Int {
-        var bestIdx = startFrom.coerceIn(0, points.lastIndex)
-        var bestD = Double.MAX_VALUE
-        val end = (startFrom + 200).coerceAtMost(points.lastIndex)
-        for (i in bestIdx..end) {
-            val dLat = points[i].lat - lat
-            val dLon = points[i].lon - lon
-            val d2 = dLat * dLat + dLon * dLon
-            if (d2 < bestD) {
-                bestD = d2
-                bestIdx = i
-            }
-        }
-        return bestIdx
     }
 }
