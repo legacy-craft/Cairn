@@ -178,6 +178,17 @@
     <string name="dl_max_zoom">Max zoom: %1$d</string>
     <string name="dl_cancel">Cancel download</string>
     <string name="dl_completed">Saved to manual storage (%1$d tiles, %2$s)</string>
+    <string name="corridor_dl_title">Offline map along route</string>
+    <string name="corridor_dl_desc">Downloads only tiles along this route into protected manual cache (never auto-evicted).</string>
+    <string name="corridor_dl_width_label">Corridor width (each side)</string>
+    <string name="corridor_dl_estimate">~%1$d tiles • ~%2$s MB</string>
+    <string name="corridor_dl_truncated">Capped at %1$d tiles (overview zooms prioritized).</string>
+    <string name="corridor_dl_progress">%1$d / %2$d tiles • %3$s</string>
+    <string name="corridor_dl_completed">Saved %1$d tiles (%2$s) • %3$d failed</string>
+    <string name="corridor_dl_cancelled">Cancelled (%1$d / %2$d tiles saved)</string>
+    <string name="corridor_dl_start_btn">Download</string>
+    <string name="corridor_dl_chip">Offline</string>
+    <string name="cd_corridor_dl">Download tiles along route</string>
     <string name="dl_start">Start manual download</string>
     <string name="dl_too_many">Reduce zoom (max 4000 tiles)</string>
 
@@ -449,7 +460,7 @@
     <string name="nav_avoid_point_added">Roadblock added — tap pin to remove</string>
     <string name="nav_avoid_point_removed">Roadblock removed</string>
     <string name="nav_clear_avoids_btn">Clear blocks (%1$d)</string>
-    <string name="nav_adv_title">Advanced (Valhalla)</string>
+    <string name="nav_adv_title">Advanced</string>
     <string name="nav_adv_reset">Reset</string>
     <string name="nav_adv_bike_type">Bicycle type</string>
     <string name="nav_adv_bike_road">Road</string>

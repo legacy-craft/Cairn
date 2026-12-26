@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -765,6 +767,9 @@ fun RoutePlannerBar(
     onUndo: () -> Unit,
     onClearAvoids: () -> Unit,
     onSearchWaypoint: () -> Unit,
+    onUpdateRoutingOptions: (com.example.nav.ValhallaRoutingOptions) -> Unit,
+    onResetRoutingOptions: () -> Unit,
+    onDownloadCorridor: () -> Unit,
     onSaveGpx: () -> Unit,
     onNavigate: () -> Unit,
     onClose: () -> Unit,
@@ -775,6 +780,7 @@ fun RoutePlannerBar(
     val selIdx = navState.selectedPlannerIndex?.takeIf { it in wps.indices }
     val amberDirect = Color(0xFFFFB020)
     val plannerViolet = Color(0xFFA78BFA)
+    var showOptions by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1034,10 +1040,12 @@ fun RoutePlannerBar(
                 }
             }
 
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -1065,12 +1073,48 @@ fun RoutePlannerBar(
                         )
                     }
                 }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showOptions = !showOptions }
+                        .testTag("planner_options_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (showOptions) plannerViolet.copy(alpha = 0.24f) else SlatePineCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (showOptions) plannerViolet else SlatePineOutline
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = CairnIcons.Tune,
+                                contentDescription = null,
+                                tint = if (showOptions) Color(0xFFD8B4FE) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.nav_adv_title),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (showOptions) Color(0xFFD8B4FE) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 if (navState.avoidPoints.isNotEmpty()) {
                     TextButton(onClick = onClearAvoids) {
                         Text(stringResource(R.string.nav_clear_avoids_btn, navState.avoidPoints.size), color = SignalRed, maxLines = 1)
                     }
                 }
-                Spacer(Modifier.weight(1f))
                 TextButton(
                     onClick = onUndo,
                     enabled = wps.isNotEmpty(),
@@ -1080,12 +1124,57 @@ fun RoutePlannerBar(
                 }
             }
 
+            AnimatedVisibility(visible = showOptions) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SlatePineCard.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, plannerViolet.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 230.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        ValhallaRoutingOptionsBody(
+                            activeProfile = activeProfile,
+                            options = navState.routingOptions,
+                            onCommitOptions = onUpdateRoutingOptions,
+                            onResetProfile = onResetRoutingOptions
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = planned != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = GlacierTeal.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = planned != null) { onDownloadCorridor() }
+                            .testTag("planner_corridor_dl_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CairnIcons.CloudDownload,
+                                contentDescription = stringResource(R.string.cd_corridor_dl),
+                                tint = GlacierTeal,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = GlacierTeal.copy(alpha = 0.14f),

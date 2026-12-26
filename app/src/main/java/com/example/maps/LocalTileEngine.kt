@@ -275,6 +275,29 @@ class LocalTileEngine(
                 }
             }
         }
+        downloadCoordsToManual(source, coords, onProgress)
+    }
+
+    /** Downloads a buffered corridor along a route or track into the protected MANUAL offline tier */
+    suspend fun downloadCorridorToManual(
+        source: MapSourceEntity,
+        points: List<Pair<Double, Double>>,
+        bufferMeters: Double,
+        minZoom: Int,
+        maxZoom: Int,
+        onProgress: (DownloadAreaProgress) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val clampedMin = minZoom.coerceIn(source.minZoom, source.maxZoom)
+        val clampedMax = maxZoom.coerceIn(clampedMin, source.maxZoom)
+        val (coords, _) = GeoUtils.computeCorridorTiles(points, bufferMeters, clampedMin, clampedMax)
+        downloadCoordsToManual(source, coords, onProgress)
+    }
+
+    private suspend fun downloadCoordsToManual(
+        source: MapSourceEntity,
+        coords: List<Triple<Int, Int, Int>>,
+        onProgress: (DownloadAreaProgress) -> Unit
+    ) {
         val total = coords.size
         val done = AtomicInteger(0)
         val failed = AtomicInteger(0)

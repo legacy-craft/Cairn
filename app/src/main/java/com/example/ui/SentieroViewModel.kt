@@ -1136,12 +1136,30 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun resumeRecording() = LocationRecordingService.resume(app)
     fun stopRecording(customTitle: String? = null) = LocationRecordingService.stop(app, customTitle)
 
-    // --- Offline Area Download ---
+    // --- Offline Area & Route Corridor Download ---
     fun startAreaDownload(bbox: BoundingBox, minZoom: Int, maxZoom: Int, source: MapSourceEntity) {
         downloadJob?.cancel()
         downloadJob = viewModelScope.launch {
             runCatching {
                 tileEngine.downloadAreaToManual(source, bbox, minZoom, maxZoom) { progress ->
+                    _downloadProgress.value = progress
+                }
+            }
+        }
+    }
+
+    fun startCorridorDownload(
+        points: List<Pair<Double, Double>>,
+        bufferMeters: Double,
+        minZoom: Int,
+        maxZoom: Int,
+        source: MapSourceEntity
+    ) {
+        if (points.isEmpty()) return
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            runCatching {
+                tileEngine.downloadCorridorToManual(source, points, bufferMeters, minZoom, maxZoom) { progress ->
                     _downloadProgress.value = progress
                 }
             }

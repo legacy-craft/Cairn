@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -84,12 +86,16 @@ fun TracksScreen(
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val ptsCache by viewModel.trackPointsCache.collectAsStateWithLifecycle()
     val notesCache by viewModel.trackNotesCache.collectAsStateWithLifecycle()
+    val sources by viewModel.mapSources.collectAsStateWithLifecycle()
+    val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val dlProgress by viewModel.downloadProgress.collectAsStateWithLifecycle()
     val recState by viewModel.recordingState.collectAsStateWithLifecycle()
     var pendingDelete by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingRenameTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingShareTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var pendingFollowTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var viewingNotesTrack by remember { mutableStateOf<TrackEntity?>(null) }
+    var corridorDownloadTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
 
     // Zero-permission SAF GPX picker
@@ -231,6 +237,10 @@ fun TracksScreen(
                     points = ptsCache[track.id].orEmpty(),
                     noteCount = notesCache[track.id]?.size ?: 0,
                     onViewNotes = { viewingNotesTrack = track },
+                    onDownloadCorridor = {
+                        if (!dlProgress.isRunning) viewModel.dismissDownloadProgress()
+                        corridorDownloadTrack = track
+                    },
                     onFollowTrack = { pendingFollowTrack = track },
                     onOpenVideo = { viewModel.openTrackInVideo(track.id) },
                     onRename = { pendingRenameTrack = track },
@@ -255,6 +265,32 @@ fun TracksScreen(
             onDeleteNote = { noteId -> viewModel.deleteFieldNote(noteId) },
             onDismiss = { viewingNotesTrack = null }
         )
+    }
+
+    corridorDownloadTrack?.let { tr ->
+        val baseSource = sources.find { it.id == prefs.baseSourceId } ?: sources.firstOrNull()
+        val overlaySource = sources.find { it.id == prefs.overlaySourceId }
+            ?.takeIf { prefs.overlayOpacity > 0.05f && it.id != baseSource?.id }
+        val trPts = remember(tr.id, ptsCache) { ptsCache[tr.id].orEmpty().map { it.lat to it.lon } }
+        if (baseSource != null && trPts.isNotEmpty()) {
+            CorridorDownloadDialog(
+                routeTitle = tr.title,
+                points = trPts,
+                baseSource = baseSource,
+                overlaySource = overlaySource,
+                progress = dlProgress,
+                onStartDownload = { src, buf, minZ, maxZ ->
+                    viewModel.startCorridorDownload(trPts, buf, minZ, maxZ, src)
+                },
+                onCancelDownload = { viewModel.cancelAreaDownload() },
+                onDismiss = {
+                    if (!dlProgress.isRunning) viewModel.dismissDownloadProgress()
+                    corridorDownloadTrack = null
+                }
+            )
+        } else {
+            corridorDownloadTrack = null
+        }
     }
 
     pendingDelete?.let { tr ->
@@ -395,6 +431,7 @@ private fun TrackCard(
     points: List<TrackPointEntity>,
     noteCount: Int,
     onViewNotes: () -> Unit,
+    onDownloadCorridor: () -> Unit,
     onFollowTrack: () -> Unit,
     onOpenVideo: () -> Unit,
     onRename: () -> Unit,
@@ -450,9 +487,11 @@ private fun TrackCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${track.segmentCount} seg",
@@ -489,6 +528,36 @@ private fun TrackCard(
                                         text = stringResource(R.string.tracks_notes_chip, noteCount),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SummitGold,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        if (points.isNotEmpty()) {
+                            Surface(
+                                onClick = onDownloadCorridor,
+                                shape = RoundedCornerShape(8.dp),
+                                color = GlacierTeal.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("track_corridor_dl_chip_${track.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CairnIcons.CloudDownload,
+                                        contentDescription = stringResource(R.string.cd_corridor_dl),
+                                        tint = GlacierTeal,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.corridor_dl_chip),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GlacierTeal,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }

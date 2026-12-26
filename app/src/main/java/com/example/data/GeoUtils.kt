@@ -11,6 +11,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
@@ -224,6 +225,77 @@ object GeoUtils {
             total += cols * rows
         }
         return total
+    }
+
+    const val CORRIDOR_MAX_TILES = 2500
+
+    /**
+     * Computes deduplicated XYZ tiles forming a corridor of +/- [bufferMeters] around [points]
+     * from [minZoom] up to [maxZoom]. Low zooms are populated first so coarse overview coverage
+     * stays complete even if a very long route hits [maxTiles].
+     *
+     * Returns (tiles, wasTruncated).
+     */
+    fun computeCorridorTiles(
+        points: List<Pair<Double, Double>>,
+        bufferMeters: Double,
+        minZoom: Int,
+        maxZoom: Int,
+        maxTiles: Int = CORRIDOR_MAX_TILES
+    ): Pair<List<Triple<Int, Int, Int>>, Boolean> {
+        if (points.isEmpty() || minZoom > maxZoom || maxTiles <= 0) {
+            return emptyList<Triple<Int, Int, Int>>() to false
+        }
+        val safeBufferM = bufferMeters.coerceIn(100.0, 3000.0)
+        val dLat = safeBufferM / 111_320.0
+        val out = LinkedHashSet<Triple<Int, Int, Int>>()
+        var truncated = false
+
+        fun addAroundPoint(lat: Double, lon: Double, z: Int): Boolean {
+            val cosLat = abs(cos(Math.toRadians(lat.coerceIn(-80.0, 80.0)))).coerceAtLeast(0.15)
+            val dLon = safeBufferM / (111_320.0 * cosLat)
+            val (x1, y1) = latLonToTileXY(lat + dLat, lon - dLon, z)
+            val (x2, y2) = latLonToTileXY(lat - dLat, lon + dLon, z)
+            for (x in min(x1, x2)..max(x1, x2)) {
+                for (y in min(y1, y2)..max(y1, y2)) {
+                    if (out.size >= maxTiles) {
+                        val candidate = Triple(z, x, y)
+                        if (!out.contains(candidate)) {
+                            truncated = true
+                            return false
+                        }
+                    } else {
+                        out.add(Triple(z, x, y))
+                    }
+                }
+            }
+            return true
+        }
+
+        zoomLoop@ for (z in minZoom..maxZoom) {
+            if (points.size == 1) {
+                if (!addAroundPoint(points[0].first, points[0].second, z)) break@zoomLoop
+                continue
+            }
+            val approxTileM = (40_075_016.686 * cos(Math.toRadians(points[0].first.coerceIn(-80.0, 80.0))).coerceAtLeast(0.15)) / (1 shl z)
+            val stepM = max(120.0, min(safeBufferM * 0.65, approxTileM * 0.45))
+
+            for (i in 0 until points.lastIndex) {
+                val (lat1, lon1) = points[i]
+                val (lat2, lon2) = points[i + 1]
+                val segDist = haversineMeters(lat1, lon1, lat2, lon2)
+                // Avoid filling huge artificial jumps (e.g. broken GPX or multi-day gaps? Keep small steps up to 500 samples)
+                val steps = max(1, ceil(segDist / stepM).toInt()).coerceAtMost(500)
+                for (s in 0..steps) {
+                    if (i > 0 && s == 0) continue
+                    val t = s.toDouble() / steps.toDouble()
+                    val lat = lat1 + (lat2 - lat1) * t
+                    val lon = lon1 + (lon2 - lon1) * t
+                    if (!addAroundPoint(lat, lon, z)) break@zoomLoop
+                }
+            }
+        }
+        return out.toList() to truncated
     }
 
     fun computeBoundingBox(points: List<TrackPointEntity>): BoundingBox? {

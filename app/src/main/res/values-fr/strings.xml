@@ -178,6 +178,17 @@
     <string name="dl_max_zoom">Zoom max : %1$d</string>
     <string name="dl_cancel">Annuler le téléchargement</string>
     <string name="dl_completed">Enregistré en stockage manuel (%1$d tuiles, %2$s)</string>
+    <string name="corridor_dl_title">Carte hors ligne sur l’itinéraire</string>
+    <string name="corridor_dl_desc">Télécharge uniquement les tuiles le long de cette trace dans le cache manuel protégé (jamais supprimé automatiquement).</string>
+    <string name="corridor_dl_width_label">Largeur du couloir (par côté)</string>
+    <string name="corridor_dl_estimate">~%1$d tuiles • ~%2$s Mo</string>
+    <string name="corridor_dl_truncated">Plafonné à %1$d tuiles (zooms d’ensemble prioritaires).</string>
+    <string name="corridor_dl_progress">%1$d / %2$d tuiles • %3$s</string>
+    <string name="corridor_dl_completed">%1$d tuiles enregistrées (%2$s) • %3$d échecs</string>
+    <string name="corridor_dl_cancelled">Annulé (%1$d / %2$d tuiles enregistrées)</string>
+    <string name="corridor_dl_start_btn">Télécharger</string>
+    <string name="corridor_dl_chip">Hors ligne</string>
+    <string name="cd_corridor_dl">Télécharger les tuiles sur l’itinéraire</string>
     <string name="dl_start">Démarrer le téléchargement</string>
     <string name="dl_too_many">Réduire le zoom (max 4000 tuiles)</string>
 
@@ -449,7 +460,7 @@
     <string name="nav_avoid_point_added">Blocage ajouté — touchez le point pour retirer</string>
     <string name="nav_avoid_point_removed">Blocage retiré</string>
     <string name="nav_clear_avoids_btn">Retirer blocages (%1$d)</string>
-    <string name="nav_adv_title">Avancées (Valhalla)</string>
+    <string name="nav_adv_title">Avancées</string>
     <string name="nav_adv_reset">Réinitialiser</string>
     <string name="nav_adv_bike_type">Type de vélo</string>
     <string name="nav_adv_bike_road">Route</string>

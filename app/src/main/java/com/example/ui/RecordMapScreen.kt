@@ -149,6 +149,7 @@ fun RecordMapScreen(
     var showCustomGpsDialog by remember { mutableStateOf(false) }
     var showFieldNoteDialog by remember { mutableStateOf(false) }
     var showActiveNotesDialog by remember { mutableStateOf(false) }
+    var showPlannerCorridorDialog by remember { mutableStateOf(false) }
     var isDeckMinimized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(rec.phase) {
         if (rec.phase == RecordingPhase.IDLE) {
@@ -608,6 +609,12 @@ fun RecordMapScreen(
                     onUndo = { viewModel.undoPlannerWaypoint() },
                     onClearAvoids = { viewModel.clearAvoidPoints() },
                     onSearchWaypoint = { showNavSearchDialog = true },
+                    onUpdateRoutingOptions = { viewModel.updateNavRoutingOptions(it) },
+                    onResetRoutingOptions = { viewModel.resetNavRoutingOptions(activeProfile) },
+                    onDownloadCorridor = {
+                        if (!dlProgress.isRunning) viewModel.dismissDownloadProgress()
+                        showPlannerCorridorDialog = true
+                    },
                     onSaveGpx = { viewModel.savePlannedRouteAsGpx() },
                     onNavigate = { viewModel.launchPlannedRoute() },
                     onClose = { viewModel.stopRoutePlanner() }
@@ -1184,6 +1191,32 @@ fun RecordMapScreen(
             onDeleteNote = { noteId -> viewModel.deleteFieldNote(noteId) },
             onDismiss = { showActiveNotesDialog = false }
         )
+    }
+
+    if (showPlannerCorridorDialog) {
+        val planned = navState.plannedRoute
+        val bSrc = baseSource
+        if (planned != null && bSrc != null) {
+            val activeOverlay = overlaySource?.takeIf { prefs.overlayOpacity > 0.05f && it.id != bSrc.id }
+            val corridorPts = remember(planned) { planned.points.map { it.lat to it.lon } }
+            CorridorDownloadDialog(
+                routeTitle = planned.destLabel,
+                points = corridorPts,
+                baseSource = bSrc,
+                overlaySource = activeOverlay,
+                progress = dlProgress,
+                onStartDownload = { src, buf, minZ, maxZ ->
+                    viewModel.startCorridorDownload(corridorPts, buf, minZ, maxZ, src)
+                },
+                onCancelDownload = { viewModel.cancelAreaDownload() },
+                onDismiss = {
+                    if (!dlProgress.isRunning) viewModel.dismissDownloadProgress()
+                    showPlannerCorridorDialog = false
+                }
+            )
+        } else {
+            showPlannerCorridorDialog = false
+        }
     }
 
     if (showWarmStandbyDialog) {

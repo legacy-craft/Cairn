@@ -105,12 +105,34 @@ fun ValhallaAdvancedRoutingSection(
         }
 
         AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
+            ValhallaRoutingOptionsBody(
+                activeProfile = activeProfile,
+                options = options,
+                onCommitOptions = onCommitOptions,
+                onResetProfile = onResetProfile
+            )
+        }
+    }
+}
+
+@Composable
+fun ValhallaRoutingOptionsBody(
+    activeProfile: ActivityProfile,
+    options: ValhallaRoutingOptions,
+    onCommitOptions: (ValhallaRoutingOptions) -> Unit,
+    onResetProfile: () -> Unit
+) {
+    var draft by remember { mutableStateOf(options) }
+    LaunchedEffect(options) {
+        draft = options
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
                 when (activeProfile) {
                     ActivityProfile.BIKE -> {
                         Text(
@@ -350,8 +372,6 @@ fun ValhallaAdvancedRoutingSection(
                         )
                     }
                 }
-            }
-        }
     }
 }
 

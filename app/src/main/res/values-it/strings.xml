@@ -178,6 +178,17 @@
     <string name="dl_max_zoom">Zoom max: %1$d</string>
     <string name="dl_cancel">Annulla download</string>
     <string name="dl_completed">Area salvata in storage manuale (%1$d tile, %2$s)</string>
+    <string name="corridor_dl_title">Mappa offline lungo il percorso</string>
+    <string name="corridor_dl_desc">Scarica solo i tasselli lungo questa traccia nella cache manuale protetta (mai rimossi in automatico).</string>
+    <string name="corridor_dl_width_label">Larghezza fascia (per lato)</string>
+    <string name="corridor_dl_estimate">~%1$d tasselli • ~%2$s MB</string>
+    <string name="corridor_dl_truncated">Limite di %1$d tasselli applicato (priorità agli zoom bassi).</string>
+    <string name="corridor_dl_progress">%1$d / %2$d tasselli • %3$s</string>
+    <string name="corridor_dl_completed">Salvati %1$d tasselli (%2$s) • %3$d errori</string>
+    <string name="corridor_dl_cancelled">Annullato (%1$d / %2$d tasselli salvati)</string>
+    <string name="corridor_dl_start_btn">Scarica</string>
+    <string name="corridor_dl_chip">Offline</string>
+    <string name="cd_corridor_dl">Scarica mappa lungo il percorso</string>
     <string name="dl_start">Avvia download manuale</string>
     <string name="dl_too_many">Riduci lo zoom (max 4000 tile)</string>
 
@@ -449,7 +460,7 @@
     <string name="nav_avoid_point_added">Blocco inserito — tocca il pin per rimuoverlo</string>
     <string name="nav_avoid_point_removed">Blocco rimosso</string>
     <string name="nav_clear_avoids_btn">Togli blocchi (%1$d)</string>
-    <string name="nav_adv_title">Avanzate (Valhalla)</string>
+    <string name="nav_adv_title">Avanzate</string>
     <string name="nav_adv_reset">Ripristina</string>
     <string name="nav_adv_bike_type">Tipo di bici</string>
     <string name="nav_adv_bike_road">Strada</string>
