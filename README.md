@@ -50,14 +50,14 @@ Cairn runs **100% locally and anonymously** on your device — no accounts, no l
   - **Bike / MTB**: `1 s` / `6 m`
   - **Car / Moto**: `1 s` / `12 m`
   - **Custom**: configurable interval (`1–30 s`) and minimum distance (`1–50 m`)
-- Live **North-Up** and **POV Navigator** (heading-up rotation) camera toggle.
+- Live **North-Up** and **Perspective** (heading-up tilted view) camera toggle.
 - Battery optimization status chip linked to `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, plus OEM-specific background tips (Xiaomi, Huawei, Samsung, OnePlus/OPPO).
 
 ### 4. Relive-Style Social Video Studio
 - Open any recorded track or import an external `.gpx` file via Android's Storage Access Framework (SAF).
 - **Camera Orientation Modes** for both live preview and exported video:
   - **North-Up** — classic cartographic overview
-  - **POV Navigator** — smoothly rotates the map into the direction of travel with a directional chevron and upright North compass badge while keeping HUD, peak labels, and photo cards upright
+  - **Perspective** — smoothly rotates and tilts the map into the direction of travel with a directional chevron and upright North compass badge while keeping HUD, peak labels, and photo cards upright
 - **Noise-filtered GPS statistics** (anti-spike velocity percentile & elevation hysteresis): total distance, D+ / D-, highest peak pin, max speed, and duration.
 - **Privacy Trim ("Trim start & end")**: hide `0 m`, `300 m`, `500 m`, `1 km`, or a custom distance from both map preview and exported video.
 - **EXIF & Manual Photo Pinning** (privacy-friendly!):
@@ -121,7 +121,7 @@ Cairn includes a **Backup & Restore** system (format **v2**) designed specifical
 - All recorded & imported **tracks**, GPS points, elevation/speed stats, and field notes
 - Saved **viewpoints**
 - **Custom map sources** (XYZ/WMS, including custom URLs with personal API keys)
-- **Preferences**: selected base & overlay maps, overlay opacity, last map camera position/zoom, map orientation mode (`North-Up` / `Course-Up` / `Compass-Up` / `POV 3D`), route color mode, ghost tracks toggle, tile mode (`Auto` / `Offline`), cache limit, GPS activity profile & custom intervals, warm GPS standby, and navigation options
+- **Preferences**: selected base & overlay maps, overlay opacity, last map camera position/zoom, map orientation mode (`North-Up` / `Course-Up` / `Compass-Up` / `Perspective`), route color mode, ghost tracks toggle, tile mode (`Auto` / `Offline`), cache limit, GPS activity profile & custom intervals, warm GPS standby, and navigation options
 - Active **Video Studio session** (linked track matched by timestamp + title, video map choices, format/resolution/bitrate/zoom/camera/soundtrack settings, and photo pin positions)
 
 ### Recommended upgrade steps

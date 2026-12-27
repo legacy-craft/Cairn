@@ -43,6 +43,7 @@
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTop"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.Sentiero">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -92,6 +93,106 @@
                 <data android:pathPattern=".*\\..*\\.GPX" />
                 <data android:pathPattern=".*\\..*\\..*\\.GPX" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.GPX" />
+            </intent-filter>
+            <!-- Open remote GPX links (http/https) by explicit GPX MIME type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="application/gpx+xml" />
+                <data android:mimeType="application/gpx" />
+            </intent-filter>
+            <!-- Open remote .gpx / .GPX links from browsers/websites with generic MIME types -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.GPX" />
+            </intent-filter>
+            <!-- Open remote .gpx / .GPX links from browsers/websites without MIME type -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="*" />
+                <data android:pathPattern=".*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gpx" />
+                <data android:pathPattern=".*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\.GPX" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.GPX" />
+            </intent-filter>
+            <!-- Open "Come raggiungerci" / map / directions links alongside Maps, OsmAnd, and browsers -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="geo" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="google.navigation" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="maps.google.com" />
+                <data android:host="maps.google.it" />
+                <data android:host="maps.google.fr" />
+                <data android:host="maps.google.de" />
+                <data android:host="maps.google.es" />
+                <data android:host="maps.google.co.uk" />
+                <data android:host="maps.google.ch" />
+                <data android:host="maps.app.goo.gl" />
+                <data android:host="openstreetmap.org" />
+                <data android:host="www.openstreetmap.org" />
+                <data android:host="osm.org" />
+                <data android:host="www.osm.org" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="google.com" />
+                <data android:host="www.google.com" />
+                <data android:host="google.it" />
+                <data android:host="www.google.it" />
+                <data android:host="google.fr" />
+                <data android:host="www.google.fr" />
+                <data android:host="google.de" />
+                <data android:host="www.google.de" />
+                <data android:host="google.es" />
+                <data android:host="www.google.es" />
+                <data android:host="google.co.uk" />
+                <data android:host="www.google.co.uk" />
+                <data android:host="google.ch" />
+                <data android:host="www.google.ch" />
+                <data android:host="goo.gl" />
+                <data android:pathPrefix="/maps" />
             </intent-filter>
             <!-- Receive GPX files via Android Share sheet -->
             <intent-filter>

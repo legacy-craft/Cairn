@@ -11,8 +11,11 @@ import androidx.core.content.FileProvider
 import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -33,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -63,11 +68,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,7 +93,6 @@ import com.example.data.MapOrientationMode
 import com.example.data.GeoUtils
 import com.example.data.L10n
 import com.example.data.MeasuredPoint
-import com.example.data.RouteColorMode
 import com.example.data.TileMode
 import com.example.data.ViewpointEntity
 import com.example.gps.BatteryOptimizationHelper
@@ -139,23 +149,16 @@ fun RecordMapScreen(
         if (!prefs.showGhostTracks) emptyList()
         else trackPointsCache.filterKeys { it != rec.activeTrackId }.values.filter { it.size >= 2 }
     }
-    val metricData = remember(rec.points, prefs.routeColorMode) {
-        GeoUtils.computeRouteMetrics(rec.points, prefs.routeColorMode)
-    }
 
     var showStopConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
     var showBatteryDialog by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showCustomGpsDialog by remember { mutableStateOf(false) }
     var showFieldNoteDialog by remember { mutableStateOf(false) }
     var showActiveNotesDialog by remember { mutableStateOf(false) }
     var showPlannerCorridorDialog by remember { mutableStateOf(false) }
-    var isDeckMinimized by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(rec.phase) {
-        if (rec.phase == RecordingPhase.IDLE) {
-            isDeckMinimized = false
-        }
-    }
+    var isDeckMinimized by rememberSaveable { mutableStateOf(true) }
     var showWarmStandbyDialog by remember { mutableStateOf(false) }
     var pendingQuickCameraUri by remember { mutableStateOf<Uri?>(null) }
     val quickCameraLauncher = rememberLauncherForActivityResult(
@@ -313,159 +316,233 @@ fun RecordMapScreen(
                 )
         )
 
-        // Top floating control bar: Auto/Offline toggle, GPS/Standby chip, Battery status, Download Area
+        // Top floating control bar: Auto/Offline, GPS/Standby, Battery on left; Orientation, Ghost Tracks, Area Download on right
+        val orientMode = prefs.mapOrientationMode
+        val isRotatedOr3d = orientMode != MapOrientationMode.NORTH_UP
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = topPadding.calculateTopPadding() + 10.dp, start = 12.dp, end = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(top = topPadding.calculateTopPadding() + 10.dp, start = 10.dp, end = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Hybrid Auto / Solo Offline quick toggle
-            Surface(
-                shape = CircleShape,
-                color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) {
-                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.80f)
-                } else {
-                    MapOverlayGlass
-                },
-                border = BorderStroke(
-                    1.dp,
-                    if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else SlatePineOutline
-                ),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { viewModel.toggleTileMode() }
-                    .testTag("tile_mode_toggle")
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                // Hybrid Auto / Solo Offline quick toggle
+                Surface(
+                    shape = CircleShape,
+                    color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.80f)
+                    } else {
+                        MapOverlayGlass
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else SlatePineOutline
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { viewModel.toggleTileMode() }
+                        .testTag("tile_mode_toggle")
                 ) {
-                    Icon(
-                        imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) CairnIcons.CloudOff else CairnIcons.Wifi,
-                        contentDescription = stringResource(R.string.cd_map_mode),
-                        tint = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else GlacierTeal,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(L10n.tileModeLabelRes(prefs.tileMode)),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (prefs.tileMode == TileMode.OFFLINE_ONLY) CairnIcons.CloudOff else CairnIcons.Wifi,
+                            contentDescription = stringResource(R.string.cd_map_mode),
+                            tint = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else GlacierTeal,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(L10n.tileModeLabelRes(prefs.tileMode)),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = if (prefs.tileMode == TileMode.OFFLINE_ONLY) SummitGold else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Live GPS & Warm Standby status chip
+                val gpsChipColor = when {
+                    !hasPermissionState -> SignalRed
+                    rec.isWarmStandby && rec.hasGpsLock -> GlacierTeal
+                    rec.hasGpsLock -> GlacierTeal
+                    rec.isWarmStandby || rec.isSearchingGps -> SummitGold
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val gpsChipLabel = when {
+                    !hasPermissionState -> stringResource(R.string.gps_chip_off)
+                    rec.isWarmStandby && rec.hasGpsLock -> stringResource(R.string.gps_chip_standby, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
+                    rec.isWarmStandby -> stringResource(R.string.gps_chip_standby_searching)
+                    rec.hasGpsLock -> stringResource(R.string.gps_chip_locked, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
+                    else -> stringResource(R.string.gps_chip_searching)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = MapOverlayGlass,
+                    border = BorderStroke(1.dp, gpsChipColor.copy(alpha = 0.72f)),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(CircleShape)
+                        .clickable { showWarmStandbyDialog = true }
+                        .testTag("gps_warm_standby_chip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .height(40.dp)
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (rec.hasGpsLock) CairnIcons.FilledMyLocation else CairnIcons.MyLocation,
+                            contentDescription = stringResource(R.string.cd_gps_status),
+                            tint = gpsChipColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = gpsChipLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = gpsChipColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Battery optimization indicator chip
+                Surface(
+                    shape = CircleShape,
+                    color = MapOverlayGlass,
+                    border = BorderStroke(1.dp, if (isBatteryExempt) GlacierTeal.copy(alpha = 0.6f) else AlpineOrange.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showBatteryDialog = true }
+                        .testTag("battery_status_chip")
+                ) {
+                    Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isBatteryExempt) CairnIcons.BatterySaver else CairnIcons.BatteryAlert,
+                            contentDescription = stringResource(R.string.cd_battery),
+                            tint = if (isBatteryExempt) GlacierTeal else AlpineOrange,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            // Live GPS & Warm Standby status chip
-            val gpsChipColor = when {
-                !hasPermissionState -> SignalRed
-                rec.isWarmStandby && rec.hasGpsLock -> GlacierTeal
-                rec.hasGpsLock -> GlacierTeal
-                rec.isWarmStandby || rec.isSearchingGps -> SummitGold
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            val gpsChipLabel = when {
-                !hasPermissionState -> stringResource(R.string.gps_chip_off)
-                rec.isWarmStandby && rec.hasGpsLock -> stringResource(R.string.gps_chip_standby, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
-                rec.isWarmStandby -> stringResource(R.string.gps_chip_standby_searching)
-                rec.hasGpsLock -> stringResource(R.string.gps_chip_locked, rec.lastAccuracyM.roundToInt().coerceAtLeast(1))
-                else -> stringResource(R.string.gps_chip_searching)
-            }
-            Surface(
-                shape = CircleShape,
-                color = MapOverlayGlass,
-                border = BorderStroke(1.dp, gpsChipColor.copy(alpha = 0.72f)),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { showWarmStandbyDialog = true }
-                    .testTag("gps_warm_standby_chip")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                // Map orientation mode toggle (moved from right column)
+                Surface(
+                    shape = CircleShape,
+                    color = when (orientMode) {
+                        MapOrientationMode.POV_3D -> AlpineOrange.copy(alpha = 0.94f)
+                        MapOrientationMode.COMPASS_UP -> SignalRed.copy(alpha = 0.92f)
+                        MapOrientationMode.COURSE_UP -> Color(0xFF38BDF8).copy(alpha = 0.92f)
+                        MapOrientationMode.NORTH_UP -> MapOverlayGlass
+                    },
+                    border = BorderStroke(1.dp, if (isRotatedOr3d) Color.Transparent else SlatePineOutline),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showOrientationDialog = true }
+                        .testTag("record_camera_mode_toggle")
                 ) {
-                    Icon(
-                        imageVector = if (rec.hasGpsLock) CairnIcons.FilledMyLocation else CairnIcons.MyLocation,
-                        contentDescription = stringResource(R.string.cd_gps_status),
-                        tint = gpsChipColor,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = gpsChipLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = gpsChipColor,
-                        maxLines = 1
-                    )
+                    Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (orientMode == MapOrientationMode.NORTH_UP) CairnIcons.Explore else CairnIcons.Navigation,
+                            contentDescription = stringResource(R.string.orient_dialog_title),
+                            tint = if (isRotatedOr3d) Color(0xFF08100D) else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-            }
 
-            // Battery optimization indicator chip
-            Surface(
-                shape = CircleShape,
-                color = MapOverlayGlass,
-                border = BorderStroke(1.dp, if (isBatteryExempt) GlacierTeal.copy(alpha = 0.6f) else AlpineOrange.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { showBatteryDialog = true }
-                    .testTag("battery_status_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Secondary / ghost tracks toggle (moved from right column)
+                Surface(
+                    shape = CircleShape,
+                    color = if (prefs.showGhostTracks) GlacierTeal.copy(alpha = 0.90f) else MapOverlayGlass,
+                    border = BorderStroke(1.dp, if (prefs.showGhostTracks) GlacierTeal else SlatePineOutline),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { viewModel.toggleGhostTracks() }
+                        .testTag("ghost_tracks_toggle")
                 ) {
-                    Icon(
-                        imageVector = if (isBatteryExempt) CairnIcons.BatterySaver else CairnIcons.BatteryAlert,
-                        contentDescription = stringResource(R.string.cd_battery),
-                        tint = if (isBatteryExempt) GlacierTeal else AlpineOrange,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = CairnIcons.AltRoute,
+                            contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
+                            tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Offline Download Area toggle button
-            Surface(
-                shape = CircleShape,
-                color = if (showDownloadSheet) GlacierTeal.copy(alpha = 0.88f) else MapOverlayGlass,
-                border = BorderStroke(1.dp, if (showDownloadSheet) GlacierTeal else SlatePineOutline),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { showDownloadSheet = !showDownloadSheet }
-                    .testTag("download_area_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                // Offline Download Area toggle button (compact icon to match neighboring top-bar pills)
+                Surface(
+                    shape = CircleShape,
+                    color = if (showDownloadSheet) GlacierTeal.copy(alpha = 0.88f) else MapOverlayGlass,
+                    border = BorderStroke(1.dp, if (showDownloadSheet) GlacierTeal else SlatePineOutline),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showDownloadSheet = !showDownloadSheet }
+                        .testTag("download_area_button")
                 ) {
-                    Icon(
-                        imageVector = CairnIcons.CloudDownload,
-                        contentDescription = stringResource(R.string.cd_download_area),
-                        tint = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.record_area_btn),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        color = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface
-                    )
+                    Box(
+                        modifier = Modifier.size(40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = CairnIcons.CloudDownload,
+                            contentDescription = stringResource(R.string.cd_download_area),
+                            tint = if (showDownloadSheet) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Right-side map camera mode (Nord / POV), zoom, viewpoints & MyTrail Follow/Detach buttons
-        val orientMode = prefs.mapOrientationMode
-        val isRotatedOr3d = orientMode != MapOrientationMode.NORTH_UP
+        val hasOverlayLayer = overlaySource != null && overlaySource.id != baseSource?.id
+
+        // Fixed slim vertical overlay opacity slider on the left edge, truly centered vertically in the map viewport
+        if (hasOverlayLayer && !showDownloadSheet && !navState.isPlanning) {
+            VerticalOverlaySlider(
+                value = prefs.overlayOpacity,
+                onValueChange = { viewModel.setOverlayOpacity(it) },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 10.dp, top = topPadding.calculateTopPadding())
+            )
+        }
+
+        // Right-side map tools: Search, zoom, viewpoints, REC & follow GPS (truly centered vertically with left slider)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 10.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(end = 10.dp, top = topPadding.calculateTopPadding()),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -480,28 +557,6 @@ fun RecordMapScreen(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = stringResource(R.string.nav_dialog_title),
                         tint = if (navState.isActive) Color(0xFF031722) else Color(0xFF38BDF8),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Surface(
-                shape = CircleShape,
-                color = when (orientMode) {
-                    MapOrientationMode.POV_3D -> AlpineOrange.copy(alpha = 0.94f)
-                    MapOrientationMode.COMPASS_UP -> SignalRed.copy(alpha = 0.92f)
-                    MapOrientationMode.COURSE_UP -> Color(0xFF38BDF8).copy(alpha = 0.92f)
-                    MapOrientationMode.NORTH_UP -> MapOverlayGlass
-                },
-                border = BorderStroke(1.dp, if (isRotatedOr3d) Color.Transparent else SlatePineOutline)
-            ) {
-                IconButton(
-                    onClick = { showOrientationDialog = true },
-                    modifier = Modifier.testTag("record_camera_mode_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (orientMode == MapOrientationMode.NORTH_UP) CairnIcons.Explore else CairnIcons.Navigation,
-                        contentDescription = stringResource(R.string.orient_dialog_title),
-                        tint = if (isRotatedOr3d) Color(0xFF08100D) else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -532,23 +587,6 @@ fun RecordMapScreen(
             }
             Surface(
                 shape = CircleShape,
-                color = if (prefs.showGhostTracks) GlacierTeal.copy(alpha = 0.90f) else MapOverlayGlass,
-                border = BorderStroke(1.dp, if (prefs.showGhostTracks) GlacierTeal else SlatePineOutline)
-            ) {
-                IconButton(
-                    onClick = { viewModel.toggleGhostTracks() },
-                    modifier = Modifier.testTag("ghost_tracks_toggle")
-                ) {
-                    Icon(
-                        imageVector = CairnIcons.AltRoute,
-                        contentDescription = stringResource(if (prefs.showGhostTracks) R.string.cd_ghost_hide else R.string.cd_ghost_show),
-                        tint = if (prefs.showGhostTracks) Color(0xFF021A15) else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Surface(
-                shape = CircleShape,
                 color = MapOverlayGlass,
                 border = BorderStroke(1.dp, if (viewpoints.isNotEmpty()) SummitGold.copy(alpha = 0.7f) else SlatePineOutline)
             ) {
@@ -562,6 +600,49 @@ fun RecordMapScreen(
                         tint = if (viewpoints.isNotEmpty()) SummitGold else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+            // REC panel toggle placed directly above Recenter GPS (red rounded square icon)
+            val recIsActive = rec.phase == RecordingPhase.RECORDING
+            val recIsPaused = rec.phase == RecordingPhase.PAUSED
+            val recAccent = when {
+                recIsPaused -> SummitGold
+                else -> SignalRed
+            }
+            val recCd = stringResource(if (isDeckMinimized) R.string.cd_expand_rec_panel else R.string.cd_collapse_rec_panel)
+            Surface(
+                shape = CircleShape,
+                color = MapOverlayGlass,
+                border = BorderStroke(
+                    width = if (recIsActive || recIsPaused || !isDeckMinimized) 1.5.dp else 1.dp,
+                    color = when {
+                        !isDeckMinimized -> AlpineOrange
+                        recIsActive -> SignalRed
+                        recIsPaused -> SummitGold
+                        else -> SlatePineOutline
+                    }
+                )
+            ) {
+                IconButton(
+                    onClick = { isDeckMinimized = !isDeckMinimized },
+                    modifier = Modifier
+                        .semantics { contentDescription = recCd }
+                        .testTag("expand_recording_panel_button")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(recAccent.copy(alpha = if (recIsActive || recIsPaused) 0.28f else 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (recIsActive) 12.dp else 11.dp)
+                                .clip(RoundedCornerShape(2.5.dp))
+                                .background(recAccent)
+                        )
+                    }
                 }
             }
             Surface(
@@ -773,106 +854,7 @@ fun RecordMapScreen(
                 }
             }
 
-            val showExpandedDeck = rec.phase == RecordingPhase.IDLE || !isDeckMinimized
-
-            // Compact route coloring selector + min/max legend strip while recording
-            AnimatedVisibility(visible = rec.phase != RecordingPhase.IDLE && !showDownloadSheet && showExpandedDeck) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MapOverlayGlass,
-                    border = BorderStroke(1.dp, SlatePineOutline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            items(RouteColorMode.entries) { mode ->
-                                FilterChip(
-                                    selected = prefs.routeColorMode == mode,
-                                    onClick = { viewModel.setRouteColorMode(mode) },
-                                    label = { Text(stringResource(L10n.routeColorLabelRes(mode)), style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = GlacierTeal.copy(alpha = 0.22f),
-                                        selectedLabelColor = GlacierTeal
-                                    ),
-                                    modifier = Modifier.testTag("record_color_${mode.name.lowercase()}")
-                                )
-                            }
-                        }
-                        if (prefs.routeColorMode != RouteColorMode.SOLID && rec.points.size >= 2) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(metricData.minLabel, style = MaterialTheme.typography.labelSmall, color = GlacierTeal)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                if (prefs.routeColorMode == RouteColorMode.GRADE) {
-                                                    listOf(Color(0xFF3B82F6), Color(0xFF2ED3B7), Color(0xFFF5C451), Color(0xFFFF6B2C), Color(0xFFFF3B5C))
-                                                } else {
-                                                    listOf(Color(0xFF2ED3B7), Color(0xFF4ADE80), Color(0xFFF5C451), Color(0xFFFF6B2C), Color(0xFFFF3B5C))
-                                                }
-                                            )
-                                        )
-                                )
-                                Text(metricData.maxLabel, style = MaterialTheme.typography.labelSmall, color = SignalRed)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Compact real-time Overlay Fade Opacity bar (hidden while recording panel is minimized for full-map view)
-            AnimatedVisibility(visible = showExpandedDeck || showDownloadSheet) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MapOverlayGlass,
-                    border = BorderStroke(1.dp, SlatePineOutline),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 0.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = CairnIcons.Layers,
-                            contentDescription = null,
-                            tint = AlpineOrange,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.record_overlay_pct,
-                                overlaySource?.name ?: stringResource(R.string.record_overlay_fallback),
-                                (prefs.overlayOpacity * 100).roundToInt()
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(126.dp)
-                        )
-                        Slider(
-                            value = prefs.overlayOpacity,
-                            onValueChange = { viewModel.setOverlayOpacity(it) },
-                            valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = AlpineOrange,
-                                activeTrackColor = AlpineOrange
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("overlay_opacity_slider")
-                        )
-                    }
-                }
-            }
+            val showExpandedDeck = !isDeckMinimized
 
             // Offline Download Area Sheet OR Recording Control Deck
             AnimatedVisibility(visible = showDownloadSheet) {
@@ -925,70 +907,6 @@ fun RecordMapScreen(
                     onCollapse = { isDeckMinimized = true }
                 )
             }
-
-            // OsmAnd-style floating map REC button to recall the recording deck when minimized
-            AnimatedVisibility(visible = !showDownloadSheet && rec.phase != RecordingPhase.IDLE && isDeckMinimized) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start
-                ) {
-                    val isRecActive = rec.phase == RecordingPhase.RECORDING
-                    val accent = if (isRecActive) SignalRed else SummitGold
-                    Surface(
-                        shape = CircleShape,
-                        color = MapOverlayGlass,
-                        border = BorderStroke(1.5.dp, accent),
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(CircleShape)
-                            .clickable { isDeckMinimized = false }
-                            .testTag("expand_recording_panel_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(accent)
-                            )
-                            Text(
-                                text = stringResource(if (isRecActive) R.string.rec_badge_live else R.string.rec_badge_paused),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = accent
-                            )
-                            Text(
-                                text = "${GeoUtils.formatDistance(rec.distanceMeters)} • ${GeoUtils.formatDuration(rec.elapsedMs)}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MapOverlayGlass,
-                                shadowElevation = 4.dp,
-                                border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f))
-                            ) {
-                                Box(
-                                    modifier = Modifier.size(30.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = CairnIcons.ArrowUpward,
-                                        contentDescription = stringResource(R.string.cd_expand_rec_panel),
-                                        tint = accent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -1026,6 +944,24 @@ fun RecordMapScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    TextButton(
+                        onClick = {
+                            showStopConfirm = false
+                            showDiscardConfirm = true
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = SignalRed),
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .testTag("request_discard_recording_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_discard), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
             confirmButton = {
@@ -1042,6 +978,37 @@ fun RecordMapScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showStopConfirm = false }) { Text(stringResource(R.string.action_continue)) }
+            }
+        )
+    }
+
+    if (showDiscardConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirm = false },
+            title = { Text(stringResource(R.string.dialog_discard_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.dialog_discard_msg),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDiscardConfirm = false
+                        isDeckMinimized = true
+                        viewModel.discardRecording()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SignalRed, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_discard_recording_button")
+                ) {
+                    Text(stringResource(R.string.action_discard))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -1268,8 +1235,6 @@ fun RecordMapScreen(
             onClearAvoidPoints = { viewModel.clearAvoidPoints() },
             onToggleAvoidRoads = { viewModel.toggleNavAvoidRoads(it) },
             onToggleVoice = { viewModel.toggleNavVoice(it) },
-            onUpdateRoutingOptions = { viewModel.updateNavRoutingOptions(it) },
-            onResetRoutingOptions = { viewModel.resetNavRoutingOptions(it) },
             onSelectResult = { res ->
                 showNavSearchDialog = false
                 viewModel.clearPlaceSearch()
@@ -1389,6 +1354,93 @@ fun RecordMapScreen(
 }
 
 @Composable
+private fun VerticalOverlaySlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val label = stringResource(R.string.cd_overlay_opacity)
+    val clamped = value.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .width(48.dp)
+            .height(156.dp)
+            .semantics { contentDescription = label }
+            .testTag("overlay_opacity_slider")
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val frac = 1f - (offset.y / size.height.toFloat()).coerceIn(0f, 1f)
+                    onValueChange(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { change, _ ->
+                    change.consume()
+                    val frac = 1f - (change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
+                    onValueChange(frac)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(24.dp)
+                .height(140.dp)
+        ) {
+            val trackW = 4.dp.toPx()
+            val trackR = trackW / 2f
+            val centerX = size.width / 2f
+            val thumbR = 7.dp.toPx()
+            val usableTop = thumbR
+            val usableBottom = size.height - thumbR
+            val usableH = (usableBottom - usableTop).coerceAtLeast(1f)
+            val thumbY = usableBottom - clamped * usableH
+
+            // Subtle dark backing for readability on light maps
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.36f),
+                topLeft = Offset(centerX - trackW / 2f - 1.dp.toPx(), usableTop - 1.dp.toPx()),
+                size = Size(trackW + 2.dp.toPx(), usableH + 2.dp.toPx()),
+                cornerRadius = CornerRadius(trackR + 1.dp.toPx(), trackR + 1.dp.toPx())
+            )
+            // Inactive track
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.50f),
+                topLeft = Offset(centerX - trackW / 2f, usableTop),
+                size = Size(trackW, usableH),
+                cornerRadius = CornerRadius(trackR, trackR)
+            )
+            // Active fill from bottom to thumb
+            if (clamped > 0.005f) {
+                drawRoundRect(
+                    color = AlpineOrange,
+                    topLeft = Offset(centerX - trackW / 2f, thumbY),
+                    size = Size(trackW, usableBottom - thumbY),
+                    cornerRadius = CornerRadius(trackR, trackR)
+                )
+            }
+            // Crisp circular thumb with subtle dark outline & white rim
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.35f),
+                radius = thumbR + 1.5.dp.toPx(),
+                center = Offset(centerX, thumbY)
+            )
+            drawCircle(
+                color = AlpineOrange,
+                radius = thumbR,
+                center = Offset(centerX, thumbY)
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.90f),
+                radius = thumbR,
+                center = Offset(centerX, thumbY),
+                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
 private fun RecordingControlDeck(
     recPhase: RecordingPhase,
     distanceMeters: Double,
@@ -1452,173 +1504,196 @@ private fun RecordingControlDeck(
                         )
                     }
                 }
-                if (recPhase != RecordingPhase.IDLE) {
-                    IconButton(
-                        onClick = onCollapse,
-                        modifier = Modifier.testTag("collapse_recording_panel_button")
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MapOverlayGlass,
-                            shadowElevation = 6.dp,
-                            border = BorderStroke(1.5.dp, AlpineOrange.copy(alpha = 0.85f))
-                        ) {
-                            Box(
-                                modifier = Modifier.size(36.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = CairnIcons.ArrowDownward,
-                                    contentDescription = stringResource(R.string.cd_collapse_rec_panel),
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Live Telemetry Grid
-            if (recPhase != RecordingPhase.IDLE) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                IconButton(
+                    onClick = onCollapse,
+                    modifier = Modifier.testTag("collapse_recording_panel_button")
                 ) {
-                    TelemetryCell(stringResource(R.string.hud_distance), GeoUtils.formatDistance(distanceMeters), MaterialTheme.colorScheme.onSurface, big = true)
-                    TelemetryCell(stringResource(R.string.hud_duration), GeoUtils.formatDuration(elapsedMs), MaterialTheme.colorScheme.onSurface, big = true)
-                    TelemetryCell(stringResource(R.string.hud_gain), "+${elevationGainM.toInt()} m", GlacierTeal, big = true)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TelemetryCell(stringResource(R.string.hud_elevation), "${altitudeM.toInt()} m", SummitGold, big = false)
-                    TelemetryCell(stringResource(R.string.hud_speed_max), String.format(Locale.US, "%.1f / %.1f", speedKmh, maxSpeedKmh), MaterialTheme.colorScheme.onSurface, big = false)
-                    TelemetryCell(stringResource(R.string.hud_fix_seg), "$pointCount / $segmentCount", MaterialTheme.colorScheme.onSurfaceVariant, big = false)
-                }
-            }
-
-            // High-Contrast Outdoor Controls
-            when (recPhase) {
-                RecordingPhase.IDLE -> {
-                    Button(
-                        onClick = onStart,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AlpineOrange,
-                            contentColor = Color(0xFF190801)
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("start_recording_button")
+                    Surface(
+                        shape = CircleShape,
+                        color = MapOverlayGlass,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.5.dp, AlpineOrange.copy(alpha = 0.85f))
                     ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.record_start_btn),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                RecordingPhase.RECORDING, RecordingPhase.PAUSED -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onTakePhoto,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, GlacierTeal.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("rec_take_photo_button")
+                        Box(
+                            modifier = Modifier.size(36.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = CairnIcons.PhotoCamera,
-                                contentDescription = null,
-                                tint = GlacierTeal,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.rec_btn_camera),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = onAddNote,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, SummitGold.copy(alpha = 0.75f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("quick_field_note_button")
-                        ) {
-                            Icon(
-                                imageVector = CairnIcons.AddComment,
-                                contentDescription = null,
-                                tint = SummitGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.rec_btn_note),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = if (recPhase == RecordingPhase.RECORDING) onPause else onResume,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (recPhase == RecordingPhase.RECORDING) SummitGold else GlacierTeal,
-                                contentColor = Color(0xFF0A1411)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("pause_resume_button")
-                        ) {
-                            Icon(
-                                if (recPhase == RecordingPhase.RECORDING) CairnIcons.Pause else Icons.Outlined.PlayArrow,
-                                contentDescription = null,
+                                imageVector = CairnIcons.ArrowDownward,
+                                contentDescription = stringResource(R.string.cd_collapse_rec_panel),
+                                tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(if (recPhase == RecordingPhase.RECORDING) R.string.record_pause_btn else R.string.record_resume_btn),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Button(
-                            onClick = onRequestStop,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SignalRed,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("stop_recording_button")
-                        ) {
-                            Icon(CairnIcons.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.record_stop_btn), fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+            }
+
+            // Unified 3-column aligned Telemetry Grid (always visible so layout never jumps between IDLE and REC)
+            val isIdle = recPhase == RecordingPhase.IDLE
+            Row(modifier = Modifier.fillMaxWidth()) {
+                TelemetryCell(
+                    label = stringResource(R.string.hud_distance),
+                    value = GeoUtils.formatDistance(distanceMeters),
+                    valueColor = if (isIdle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    big = true,
+                    horizontalAlignment = Alignment.Start,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryCell(
+                    label = stringResource(R.string.hud_duration),
+                    value = GeoUtils.formatDuration(elapsedMs),
+                    valueColor = if (isIdle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    big = true,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryCell(
+                    label = stringResource(R.string.hud_gain),
+                    value = "+${elevationGainM.toInt()} m",
+                    valueColor = if (isIdle) MaterialTheme.colorScheme.onSurfaceVariant else GlacierTeal,
+                    big = true,
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth()) {
+                TelemetryCell(
+                    label = stringResource(R.string.hud_elevation),
+                    value = "${altitudeM.toInt()} m",
+                    valueColor = if (isIdle) MaterialTheme.colorScheme.onSurfaceVariant else SummitGold,
+                    big = false,
+                    horizontalAlignment = Alignment.Start,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryCell(
+                    label = stringResource(R.string.hud_speed_max),
+                    value = String.format(Locale.US, "%.1f / %.1f", speedKmh, maxSpeedKmh),
+                    valueColor = if (isIdle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    big = false,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryCell(
+                    label = stringResource(R.string.hud_fix_seg),
+                    value = "$pointCount / $segmentCount",
+                    valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    big = false,
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Quick Photo & Note row (enabled during active recording/pause)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onTakePhoto,
+                    enabled = !isIdle,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, GlacierTeal.copy(alpha = if (isIdle) 0.25f else 0.7f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("rec_take_photo_button")
+                ) {
+                    Icon(
+                        imageVector = CairnIcons.PhotoCamera,
+                        contentDescription = null,
+                        tint = GlacierTeal.copy(alpha = if (isIdle) 0.4f else 1f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.rec_btn_camera),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isIdle) 0.4f else 1f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                OutlinedButton(
+                    onClick = onAddNote,
+                    enabled = !isIdle,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, SummitGold.copy(alpha = if (isIdle) 0.25f else 0.75f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("quick_field_note_button")
+                ) {
+                    Icon(
+                        imageVector = CairnIcons.AddComment,
+                        contentDescription = null,
+                        tint = SummitGold.copy(alpha = if (isIdle) 0.4f else 1f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.rec_btn_note),
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isIdle) 0.4f else 1f),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Bottom control row: Pause/Resume on left + Start/Stop alternating in the same slot on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = if (recPhase == RecordingPhase.RECORDING) onPause else onResume,
+                    enabled = !isIdle,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (recPhase == RecordingPhase.PAUSED) GlacierTeal else SummitGold,
+                        contentColor = Color(0xFF0A1411),
+                        disabledContainerColor = SlatePineElevated.copy(alpha = 0.75f),
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("pause_resume_button")
+                ) {
+                    Icon(
+                        if (recPhase == RecordingPhase.RECORDING) CairnIcons.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(if (recPhase == RecordingPhase.PAUSED) R.string.record_resume_btn else R.string.record_pause_btn),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = if (isIdle) onStart else onRequestStop,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isIdle) AlpineOrange else SignalRed,
+                        contentColor = if (isIdle) Color(0xFF190801) else Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag(if (isIdle) "start_recording_button" else "stop_recording_button")
+                ) {
+                    Icon(
+                        if (isIdle) Icons.Outlined.PlayArrow else CairnIcons.Stop,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(if (isIdle) R.string.record_start_btn else R.string.record_stop_btn),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -1630,19 +1705,26 @@ private fun TelemetryCell(
     label: String,
     value: String,
     valueColor: Color,
-    big: Boolean
+    big: Boolean,
+    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
+    modifier: Modifier = Modifier
 ) {
-    Column {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = horizontalAlignment
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
         )
         Text(
             text = value,
             style = if (big) TelemetryBigStyle.copy(fontSize = 18.sp) else TelemetryMediumStyle.copy(fontSize = 13.sp),
             color = valueColor,
-            fontFamily = JetBrainsMonoFontFamily
+            fontFamily = JetBrainsMonoFontFamily,
+            maxLines = 1
         )
     }
 }

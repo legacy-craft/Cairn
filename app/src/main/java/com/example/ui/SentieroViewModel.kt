@@ -674,6 +674,74 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun handleIncomingGeoLink(uri: Uri) {
+        val raw = uri.toString()
+        _activeTab.value = AppTab.RECORD
+        viewModelScope.launch {
+            val resolvedUrl = if (com.example.nav.GeoLinkParser.isShortMapLink(raw)) {
+                _toastMessage.value = app.getString(R.string.msg_geo_link_searching)
+                withContext(Dispatchers.IO) {
+                    runCatching { com.example.data.RemoteGpxFetcher.resolvePublicRedirectUrl(raw) }
+                }.getOrNull() ?: run {
+                    _toastMessage.value = app.getString(R.string.msg_geo_link_invalid)
+                    return@launch
+                }
+            } else {
+                raw
+            }
+
+            when (val target = com.example.nav.GeoLinkParser.parse(resolvedUrl)) {
+                is com.example.nav.ParsedGeoTarget.Coordinates -> {
+                    val label = target.label.ifBlank { app.getString(R.string.nav_dest_fallback) }
+                    openPreviewAndFocusDestination(target.lat, target.lon, label)
+                    _toastMessage.value = app.getString(R.string.msg_geo_link_loaded, label)
+                }
+                is com.example.nav.ParsedGeoTarget.SearchQuery -> {
+                    _toastMessage.value = app.getString(R.string.msg_geo_link_searching)
+                    val snap = recordingState.value
+                    val biasLat = snap.lastLat ?: _cameraLat.value
+                    val biasLon = snap.lastLon ?: _cameraLon.value
+                    val searchRes = withContext(Dispatchers.IO) {
+                        com.example.nav.OsmRoutingClient().searchPlaces(
+                            query = target.query,
+                            biasLat = biasLat,
+                            biasLon = biasLon,
+                            context = app
+                        )
+                    }
+                    val first = searchRes.getOrNull()?.firstOrNull()
+                    if (first != null) {
+                        val label = first.name.ifBlank { target.query }
+                        openPreviewAndFocusDestination(first.lat, first.lon, label)
+                        _toastMessage.value = app.getString(R.string.msg_geo_link_loaded, label)
+                    } else {
+                        _toastMessage.value = app.getString(R.string.msg_geo_link_not_found, target.query)
+                    }
+                }
+                null -> {
+                    _toastMessage.value = app.getString(R.string.msg_geo_link_invalid)
+                }
+            }
+        }
+    }
+
+    private fun openPreviewAndFocusDestination(lat: Double, lon: Double, label: String) {
+        val snap = recordingState.value
+        val gpsLat = snap.lastLat
+        val gpsLon = snap.lastLon
+        previewNavigationTo(lat, lon, label)
+        // Show destination pin clearly on map (avoid overriding start point when no GPS lock)
+        _isFollowingGps.value = false
+        if (gpsLat == null || gpsLon == null) {
+            _cameraLat.value = lat
+            _cameraLon.value = lon
+            _cameraZoom.value = maxOf(_cameraZoom.value, 14.5f)
+        } else {
+            _cameraLat.value = (gpsLat + lat) / 2.0
+            _cameraLon.value = (gpsLon + lon) / 2.0
+        }
+    }
+
     // --- Multi-waypoint Route Planner ("calcolo a tavolino") ---
     fun startRoutePlanner(useCurrentGpsAsStart: Boolean = false) {
         val snap = recordingState.value
@@ -1135,6 +1203,10 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
     fun pauseRecording() = LocationRecordingService.pause(app)
     fun resumeRecording() = LocationRecordingService.resume(app)
     fun stopRecording(customTitle: String? = null) = LocationRecordingService.stop(app, customTitle)
+    fun discardRecording() {
+        LocationRecordingService.discard(app)
+        _toastMessage.value = app.getString(R.string.msg_track_discarded)
+    }
 
     // --- Offline Area & Route Corridor Download ---
     fun startAreaDownload(bbox: BoundingBox, minZoom: Int, maxZoom: Int, source: MapSourceEntity) {
@@ -1398,11 +1470,24 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
 
     // --- Tracks & GPX ---
     fun importGpxUri(uri: Uri, switchToTracksTab: Boolean = false) {
+        val isRemote = com.example.data.RemoteGpxFetcher.isRemoteScheme(uri.scheme)
+        if (isRemote) {
+            _toastMessage.value = app.getString(R.string.msg_gpx_downloading)
+        }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val stream = app.contentResolver.openInputStream(uri) ?: error("Impossibile leggere il file")
-                    val (title, rawPts) = stream.use { GpxCodec.parseGpx(it, "Traccia importata") }
+                    val (title, rawPts) = if (isRemote) {
+                        val (bytes, fallbackTitle) = com.example.data.RemoteGpxFetcher.fetchGpxBytes(
+                            rawUrl = uri.toString(),
+                            defaultTitle = "Traccia importata"
+                        )
+                        bytes.inputStream().use { GpxCodec.parseGpx(it, fallbackTitle) }
+                    } else {
+                        val stream = app.contentResolver.openInputStream(uri)
+                            ?: error("Impossibile leggere il file")
+                        stream.use { GpxCodec.parseGpx(it, "Traccia importata") }
+                    }
                     if (rawPts.size < 2) error("Il file GPX non contiene abbastanza punti")
                     val stats = GeoUtils.computeStats(rawPts)
                     val gpxDir = File(app.filesDir, "gpx").apply { mkdirs() }

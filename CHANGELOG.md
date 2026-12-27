@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.8
+## v0.9
 
 ### Highlights & Improvements
 - **Pure Valhalla Routing Engine:**
@@ -21,6 +21,24 @@
 - **Offline Map Along Route:**
   - Added a buffered corridor tile downloader accessible from the Route Planner header and from the **Offline** chip on saved track cards in **Tracks**.
   - Choose corridor width (`±300 m`, `±500 m`, `±1 km`), zoom range, and active map source (Base or Overlay), with live tile/MB estimate, cancellation, and storage inside the protected manual cache (never auto-evicted).
+- **Open GPX Web Links:**
+  - Registered `http`/`https` `.gpx`/`.GPX` links (and `application/gpx+xml` MIME links) in Android **Open with** so tapping GPX links on websites downloads, validates, and imports the track straight into **Tracks**.
+  - Added strict safeguards: public-host-only validation (blocks loopback/private/local addresses across redirects and DNS), 15 MB size cap, timeouts, and GPX XML payload verification.
+- **Open Directions & Map Links:**
+  - Registered Cairn in Android's chooser for `geo:`, `google.navigation:`, Google Maps (`maps.google.*`, `google.*/maps`, short `maps.app.goo.gl` / `goo.gl/maps` links), and OpenStreetMap (`openstreetmap.org`, `osm.org`) links so tapping "directions" links on websites opens the route preview directly on the **Explore** map.
+  - Parses exact pins, viewport coordinates, labeled locations, or falls back to place search for address-only links, while validating coordinate ranges, sanitizing labels, and resolving short links strictly over public hosts.
+- **Refreshed App Icon:**
+  - Replaced the launcher icon with a cleaner minimalist cairn design (stacked terracotta and cream pebbles topped with a GPS navigation arrow over a subtle trail curve on a solid dark pine background), with seamless adaptive and circular fallback assets across all densities.
+  - Updated the brand badge inside the Video Studio top HUD bar to match the new icon.
+- **Cleaner Explore Map & Recording Controls:**
+  - Moved the **Map orientation** and **Ghost tracks** toggles into the top bar alongside the compact **Area** offline download button, uniformly sized to `40 dp` circles with `20 dp` icons matching the right-side column while fitting cleanly on narrow phones.
+  - Renamed the tilted map mode from **3D POV Navigator** / **POV 3D** to **Perspective** consistently across EN/IT/FR strings and docs (since the map tiles are flat 2D tilted in perspective), and removed the unused live route-metric computation on the Explore screen.
+  - Moved the **REC** toggle directly above **Recenter GPS** with matching glass styling and a crisp red rounded-square icon, and unified the recording deck so telemetry (aligned in three equal columns), **Photo**/**Note**, and alternating **Start** / **Stop** stay in place without layout jumps.
+  - Truly centered both the right-side button column and the slim left vertical overlay opacity slider along the vertical midline of the visible map area with symmetric edge margins.
+  - Locked the app to **portrait** orientation so rotation never breaks map overlays or control positioning.
+  - Removed the `Solid / Elevation / Speed / Grade` route color strip from the Explore screen (still available in Track analysis and Video Studio).
+  - Added a **Discard** option (with confirmation) alongside **Save GPX** and **Continue** when stopping an active recording.
+  - Removed the duplicate **Advanced** routing section from the navigation search dialog now that it lives inside the Route Planner card.
 
 ## v0.7
 

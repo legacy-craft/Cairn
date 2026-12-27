@@ -311,13 +311,10 @@ fun NavigationSearchDialog(
     onClearAvoidPoints: () -> Unit,
     onToggleAvoidRoads: (Boolean) -> Unit,
     onToggleVoice: (Boolean) -> Unit,
-    onUpdateRoutingOptions: (ValhallaRoutingOptions) -> Unit,
-    onResetRoutingOptions: (ActivityProfile) -> Unit,
     onSelectResult: (PlaceSearchResult) -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    var showAdvanced by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -430,14 +427,6 @@ fun NavigationSearchDialog(
                                 modifier = Modifier.testTag("nav_voice_switch")
                             )
                         }
-                        ValhallaAdvancedRoutingSection(
-                            activeProfile = activeProfile,
-                            options = navState.routingOptions,
-                            expanded = showAdvanced,
-                            onToggleExpanded = { showAdvanced = !showAdvanced },
-                            onCommitOptions = onUpdateRoutingOptions,
-                            onResetProfile = { onResetRoutingOptions(activeProfile) }
-                        )
                     }
                 }
 

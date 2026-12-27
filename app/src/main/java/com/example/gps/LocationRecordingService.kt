@@ -130,6 +130,7 @@ class LocationRecordingService : Service() {
             ACTION_PAUSE -> pauseRecording()
             ACTION_RESUME -> resumeRecording()
             ACTION_STOP -> stopAndSaveRecording(intent.getStringExtra(EXTRA_TRACK_TITLE))
+            ACTION_DISCARD -> discardRecording()
             ACTION_UPDATE_PROFILE -> {
                 val profileName = intent.getStringExtra(EXTRA_PROFILE) ?: currentProfile.name
                 currentProfile = ActivityProfile.fromStored(profileName)
@@ -356,6 +357,86 @@ class LocationRecordingService : Service() {
                 hasGpsLock = prevHasLock,
                 bearingDeg = prevBearing,
                 savedTrackIdEvent = savedId
+            )
+            if (keepWarmAfterStop) {
+                acquireWakeLock()
+                val navActive = com.example.nav.NavigationController.state.value.isActive
+                gpsClient?.startContinuous(
+                    intervalMs = if (navActive) 2000L else 5000L,
+                    minDistanceMeters = 0f
+                )
+                updateNotification(
+                    getString(R.string.notif_warm_title),
+                    getString(R.string.notif_warm_locked, prevAcc.toInt())
+                )
+            } else {
+                gpsClient?.stop()
+                releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun discardRecording() {
+        timerJob?.cancel()
+        timerJob = null
+        acquireWakeLock(10_000L)
+        val app = application as SentieroApp
+        val trackId = currentTrackId
+        val prevLat = _state.value.lastLat
+        val prevLon = _state.value.lastLon
+        val prevAcc = _state.value.lastAccuracyM
+        val prevEle = _state.value.currentAltitudeM
+        val prevHasLock = _state.value.hasGpsLock
+        val prevBearing = _state.value.bearingDeg
+
+        synchronized(inMemoryPoints) { inMemoryPoints.clear() }
+        accumulatedActiveMs = 0L
+        activeSegmentStartMs = 0L
+        currentSegmentIndex = 0
+        lastSavedEleRef = null
+        lastPoint = null
+        startLat = null
+        startLon = null
+        maxDistFromStartM = 0.0
+        nearStartStationarySinceMs = null
+        returnAlertDismissed = false
+        currentTrackId = null
+
+        serviceScope.launch {
+            if (trackId != null) {
+                runCatching {
+                    val notes = app.database.trackNoteDao().getNotesForTrack(trackId)
+                    val filesRoot = filesDir.canonicalFile
+                    notes.forEach { note ->
+                        val rawUri = note.photoUriString ?: return@forEach
+                        val parsed = runCatching { android.net.Uri.parse(rawUri) }.getOrNull()
+                        val candidatePath = when (parsed?.scheme) {
+                            "file" -> parsed.path
+                            null -> rawUri
+                            else -> null
+                        }
+                        if (!candidatePath.isNullOrBlank()) {
+                            val candidate = File(candidatePath).canonicalFile
+                            if (candidate.path.startsWith(filesRoot.path + File.separator)) {
+                                candidate.delete()
+                            }
+                        }
+                    }
+                    app.database.trackDao().deleteTrack(trackId)
+                }
+            }
+            _state.value = RecordingSnapshot(
+                phase = RecordingPhase.IDLE,
+                isWarmStandby = keepWarmAfterStop,
+                isSearchingGps = keepWarmAfterStop,
+                lastLat = prevLat,
+                lastLon = prevLon,
+                lastAccuracyM = prevAcc,
+                currentAltitudeM = prevEle,
+                hasGpsLock = prevHasLock,
+                bearingDeg = prevBearing
             )
             if (keepWarmAfterStop) {
                 acquireWakeLock()
@@ -681,6 +762,7 @@ class LocationRecordingService : Service() {
         const val ACTION_PAUSE = "com.example.sentiero.ACTION_PAUSE"
         const val ACTION_RESUME = "com.example.sentiero.ACTION_RESUME"
         const val ACTION_STOP = "com.example.sentiero.ACTION_STOP"
+        const val ACTION_DISCARD = "com.example.sentiero.ACTION_DISCARD"
         const val ACTION_UPDATE_PROFILE = "com.example.sentiero.ACTION_UPDATE_PROFILE"
         const val ACTION_START_WARM_STANDBY = "com.example.sentiero.ACTION_START_WARM_STANDBY"
         const val ACTION_STOP_WARM_STANDBY = "com.example.sentiero.ACTION_STOP_WARM_STANDBY"
@@ -808,6 +890,13 @@ class LocationRecordingService : Service() {
                 if (!customTitle.isNullOrBlank()) {
                     putExtra(EXTRA_TRACK_TITLE, customTitle.trim())
                 }
+            }
+            context.startService(intent)
+        }
+
+        fun discard(context: Context) {
+            val intent = Intent(context, LocationRecordingService::class.java).apply {
+                action = ACTION_DISCARD
             }
             context.startService(intent)
         }

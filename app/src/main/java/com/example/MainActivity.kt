@@ -69,19 +69,23 @@ import com.example.ui.theme.SlatePineSurface
 
 class MainActivity : ComponentActivity() {
     private val pendingGpxUri = MutableStateFlow<Uri?>(null)
+    private val pendingGeoUri = MutableStateFlow<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            extractGpxUri(intent)?.let { pendingGpxUri.value = it }
+            routeIncomingIntent(intent)
         }
         enableEdgeToEdge()
         setContent {
             SentieroTheme(darkTheme = true) {
                 val incomingUri by pendingGpxUri.collectAsStateWithLifecycle()
+                val incomingGeo by pendingGeoUri.collectAsStateWithLifecycle()
                 SentieroRoot(
                     incomingGpxUri = incomingUri,
-                    onIncomingGpxConsumed = { pendingGpxUri.value = null }
+                    onIncomingGpxConsumed = { pendingGpxUri.value = null },
+                    incomingGeoUri = incomingGeo,
+                    onIncomingGeoConsumed = { pendingGeoUri.value = null }
                 )
             }
         }
@@ -90,10 +94,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractGpxUri(intent)?.let { pendingGpxUri.value = it }
+        routeIncomingIntent(intent)
     }
 
-    private fun extractGpxUri(intent: Intent?): Uri? {
+    private fun routeIncomingIntent(intent: Intent?) {
+        val uri = extractIncomingUri(intent) ?: return
+        if (intent?.action == Intent.ACTION_VIEW &&
+            com.example.nav.GeoLinkParser.isGeoOrMapLink(uri.toString())
+        ) {
+            pendingGeoUri.value = uri
+        } else {
+            pendingGpxUri.value = uri
+        }
+    }
+
+    private fun extractIncomingUri(intent: Intent?): Uri? {
         if (intent == null) return null
         return when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
@@ -108,6 +123,8 @@ class MainActivity : ComponentActivity() {
 private fun SentieroRoot(
     incomingGpxUri: Uri? = null,
     onIncomingGpxConsumed: () -> Unit = {},
+    incomingGeoUri: Uri? = null,
+    onIncomingGeoConsumed: () -> Unit = {},
     viewModel: SentieroViewModel = viewModel()
 ) {
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
@@ -119,6 +136,12 @@ private fun SentieroRoot(
         val uri = incomingGpxUri ?: return@LaunchedEffect
         onIncomingGpxConsumed()
         viewModel.importGpxUri(uri, switchToTracksTab = true)
+    }
+
+    LaunchedEffect(incomingGeoUri) {
+        val uri = incomingGeoUri ?: return@LaunchedEffect
+        onIncomingGeoConsumed()
+        viewModel.handleIncomingGeoLink(uri)
     }
 
     DisposableEffect(lifecycleOwner, viewModel) {

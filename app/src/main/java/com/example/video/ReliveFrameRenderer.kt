@@ -1861,59 +1861,89 @@ object ReliveFrameRenderer {
         // Unified mid-tone translucent glass capsule (matches closing stats ribbon & metric legend)
         drawHudGlassSurface(canvas, rect, 20f * scale, 1.6f * scale, alpha)
 
-        // Left Cairn brand badge (dark pine medallion, white mountain silhouette & alpine-orange trail)
+        // Left Cairn brand badge (matches refreshed launcher icon: stacked pebbles + GPS arrow on dark pine #1E3E29)
         val badgeCx = rect.left + 36f * scale
         val badgeCy = rect.centerY()
         val badgeR = 21f * scale
-        cardBgPaint.color = Color.argb((alpha * 242).roundToInt(), 14, 31, 24)
+        cardBgPaint.color = Color.argb((alpha * 246).roundToInt(), 30, 62, 41)
         canvas.drawCircle(badgeCx, badgeCy, badgeR, cardBgPaint)
 
         canvas.save()
         val badgeClip = Path().apply { addCircle(badgeCx, badgeCy, badgeR - 1f * scale, Path.Direction.CW) }
         canvas.clipPath(badgeClip)
 
-        // Crisp white twin-peak summit on the right
-        val peakPath = Path().apply {
-            moveTo(badgeCx - 1f * scale, badgeCy + 14f * scale)
-            lineTo(badgeCx + 1f * scale, badgeCy - 12f * scale)
-            lineTo(badgeCx + 15f * scale, badgeCy + 9f * scale)
-            lineTo(badgeCx + 11f * scale, badgeCy + 15f * scale)
+        val terracottaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(aInt, 217, 91, 38) // #D95B26
+        }
+        val creamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(aInt, 243, 237, 224) // #F3EDE0
+        }
+
+        // Subtle curved ground swish beneath the bottom stone
+        val swishCream = Path().apply {
+            moveTo(badgeCx - 13.5f * scale, badgeCy + 12.2f * scale)
+            cubicTo(
+                badgeCx - 5f * scale, badgeCy + 8.8f * scale,
+                badgeCx + 3f * scale, badgeCy + 14.0f * scale,
+                badgeCx + 13.5f * scale, badgeCy + 10.6f * scale
+            )
+            cubicTo(
+                badgeCx + 3.5f * scale, badgeCy + 15.8f * scale,
+                badgeCx - 5f * scale, badgeCy + 10.6f * scale,
+                badgeCx - 13.5f * scale, badgeCy + 12.2f * scale
+            )
             close()
         }
-        val peakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(aInt, 245, 248, 246)
-        }
-        canvas.drawPath(peakPath, peakPaint)
+        canvas.drawPath(swishCream, creamPaint)
 
-        // Alpine-orange winding trail ascending to the summit on the left
-        val trailPath = Path().apply {
-            moveTo(badgeCx - 13f * scale, badgeCy + 14f * scale)
-            cubicTo(
-                badgeCx + 4f * scale, badgeCy + 8f * scale,
-                badgeCx - 16f * scale, badgeCy + 2f * scale,
-                badgeCx - 5f * scale, badgeCy - 4f * scale
-            )
-            cubicTo(
-                badgeCx + 2f * scale, badgeCy - 7f * scale,
-                badgeCx - 7f * scale, badgeCy - 10f * scale,
-                badgeCx + 1f * scale, badgeCy - 12f * scale
-            )
+        // Bottom wide smooth terracotta pebble
+        val bottomStone = RectF(
+            badgeCx - 9.8f * scale, badgeCy + 4.0f * scale,
+            badgeCx + 9.8f * scale, badgeCy + 11.4f * scale
+        )
+        canvas.drawOval(bottomStone, terracottaPaint)
+
+        // Middle smooth cream pebble (slightly tilted)
+        canvas.save()
+        canvas.rotate(-5f, badgeCx, badgeCy + 0.6f * scale)
+        val midStone = RectF(
+            badgeCx - 7.8f * scale, badgeCy - 2.6f * scale,
+            badgeCx + 7.8f * scale, badgeCy + 3.8f * scale
+        )
+        canvas.drawOval(midStone, creamPaint)
+        canvas.restore()
+
+        // Top GPS navigation arrow (terracotta body + cream left facet)
+        val arrowOuter = Path().apply {
+            moveTo(badgeCx, badgeCy - 14.2f * scale)
+            lineTo(badgeCx + 6.4f * scale, badgeCy - 2.2f * scale)
+            lineTo(badgeCx, badgeCy - 4.7f * scale)
+            lineTo(badgeCx - 6.4f * scale, badgeCy - 2.2f * scale)
+            close()
         }
-        val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.2f * scale
-            strokeCap = Paint.Cap.ROUND
+        val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL_AND_STROKE
+            strokeWidth = 1.6f * scale
             strokeJoin = Paint.Join.ROUND
-            color = Color.argb(aInt, 255, 107, 44)
+            color = Color.argb(aInt, 217, 91, 38)
         }
-        canvas.drawPath(trailPath, trailPaint)
+        canvas.drawPath(arrowOuter, arrowStroke)
+
+        val arrowLeftFacet = Path().apply {
+            moveTo(badgeCx - 0.3f * scale, badgeCy - 11.6f * scale)
+            lineTo(badgeCx - 0.3f * scale, badgeCy - 5.9f * scale)
+            lineTo(badgeCx - 4.2f * scale, badgeCy - 4.0f * scale)
+            close()
+        }
+        canvas.drawPath(arrowLeftFacet, creamPaint)
         canvas.restore()
 
         val badgeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.5f * scale
-            color = Color.argb((alpha * 135).roundToInt(), 255, 165, 95)
+            strokeWidth = 1.4f * scale
+            color = Color.argb((alpha * 140).roundToInt(), 243, 237, 224)
         }
         canvas.drawCircle(badgeCx, badgeCy, badgeR, badgeRing)
 
