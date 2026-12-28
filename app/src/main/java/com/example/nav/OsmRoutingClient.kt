@@ -348,13 +348,8 @@ class OsmRoutingClient {
                 }
                 put("exclude_locations", excl)
             }
-            put(
-                "directions_options",
-                JSONObject().apply {
-                    put("units", "kilometers")
-                    put("narrative", false)
-                }
-            )
+            put("directions_type", "maneuvers")
+            put("units", "kilometers")
         }
 
         val request = Request.Builder()
@@ -369,81 +364,129 @@ class OsmRoutingClient {
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Valhalla HTTP ${resp.code}")
             }
-            val root = JSONObject(body)
-            if (root.has("error") && !root.has("trip")) {
-                throw IllegalStateException(root.optString("error", "Valhalla error"))
-            }
-            val trip = root.optJSONObject("trip")
-                ?: throw IllegalStateException("Valhalla: missing trip")
-            if (trip.optInt("status", 0) != 0) {
-                throw IllegalStateException(trip.optString("status_message", "Valhalla routing failed"))
-            }
-            val summary = trip.optJSONObject("summary") ?: JSONObject()
-            val legs = trip.optJSONArray("legs")
-                ?: throw IllegalStateException("Valhalla: missing legs")
-
-            val allPoints = ArrayList<NavRoutePoint>()
-            val allSteps = ArrayList<NavStep>()
-
-            for (legIdx in 0 until legs.length()) {
-                val leg = legs.optJSONObject(legIdx) ?: continue
-                val shape = leg.optString("shape", "")
-                if (shape.isBlank()) continue
-                val legPts = PolylineDecoder.decode(shape, 1e6)
-                if (legPts.isEmpty()) continue
-                val baseOffset = if (allPoints.isEmpty()) {
-                    allPoints.addAll(legPts)
-                    0
-                } else {
-                    val prevLast = allPoints.size - 1
-                    allPoints.addAll(legPts.drop(1))
-                    prevLast
-                }
-
-                val maneuvers = leg.optJSONArray("maneuvers") ?: JSONArray()
-                for (mIdx in 0 until maneuvers.length()) {
-                    val m = maneuvers.optJSONObject(mIdx) ?: continue
-                    val vType = m.optInt("type", 0)
-                    val mappedType = mapValhallaType(vType)
-                    if (legIdx > 0 && mappedType == NavManeuverType.START) continue
-                    if (legIdx < legs.length() - 1 && mappedType == NavManeuverType.ARRIVE) continue
-                    if (vType == 27 && allSteps.lastOrNull()?.type == NavManeuverType.ROUNDABOUT) continue
-
-                    val lengthM = m.optDouble("length", 0.0) * 1000.0
-                    val beginIdx = (baseOffset + m.optInt("begin_shape_index", 0)).coerceIn(0, allPoints.lastIndex)
-                    val endIdx = (baseOffset + m.optInt("end_shape_index", 0)).coerceIn(beginIdx, allPoints.lastIndex)
-                    val exitNum = m.optInt("roundabout_exit_count", 0)
-                    allSteps.add(
-                        NavStep(
-                            type = mappedType,
-                            distanceMeters = lengthM,
-                            startIndex = beginIdx,
-                            endIndex = endIdx,
-                            roundaboutExit = exitNum
-                        )
-                    )
-                }
-            }
-
-            if (allPoints.size < 2) throw IllegalStateException("Empty route geometry")
-            if (allSteps.isEmpty()) {
-                allSteps.add(NavStep(NavManeuverType.ARRIVE, summary.optDouble("length", 0.0) * 1000.0, 0, allPoints.lastIndex))
-            }
-
-            val dest = waypoints.last()
-            return NavRoute(
-                destLat = dest.lat,
-                destLon = dest.lon,
+            return parseValhallaRoute(
+                body = body,
+                waypoints = waypoints,
                 destLabel = destLabel,
                 profile = profile,
-                avoidRoads = avoidRoads,
-                points = allPoints,
-                steps = allSteps,
-                totalDistanceM = summary.optDouble("length", 0.0) * 1000.0,
-                totalDurationSec = summary.optDouble("time", 0.0),
-                provider = "Valhalla"
+                avoidRoads = avoidRoads
             )
         }
+    }
+
+    internal fun parseValhallaRoute(
+        body: String,
+        waypoints: List<NavRoutePoint>,
+        destLabel: String,
+        profile: ActivityProfile,
+        avoidRoads: Boolean
+    ): NavRoute {
+        val root = JSONObject(body)
+        if (root.has("error") && !root.has("trip")) {
+            throw IllegalStateException(root.optString("error", "Valhalla error"))
+        }
+        val trip = root.optJSONObject("trip")
+            ?: throw IllegalStateException("Valhalla: missing trip")
+        if (trip.optInt("status", 0) != 0) {
+            throw IllegalStateException(trip.optString("status_message", "Valhalla routing failed"))
+        }
+        val summary = trip.optJSONObject("summary") ?: JSONObject()
+        val legs = trip.optJSONArray("legs")
+            ?: throw IllegalStateException("Valhalla: missing legs")
+
+        val allPoints = ArrayList<NavRoutePoint>()
+        val allSteps = ArrayList<NavStep>()
+
+        for (legIdx in 0 until legs.length()) {
+            val leg = legs.optJSONObject(legIdx) ?: continue
+            val shape = leg.optString("shape", "")
+            if (shape.isBlank()) continue
+            val legPts = PolylineDecoder.decode(shape, 1e6)
+            if (legPts.isEmpty()) continue
+            val baseOffset = if (allPoints.isEmpty()) {
+                allPoints.addAll(legPts)
+                0
+            } else {
+                val prevLast = allPoints.size - 1
+                allPoints.addAll(legPts.drop(1))
+                prevLast
+            }
+
+            val maneuvers = leg.optJSONArray("maneuvers") ?: JSONArray()
+            for (mIdx in 0 until maneuvers.length()) {
+                val m = maneuvers.optJSONObject(mIdx) ?: continue
+                val vType = m.optInt("type", 0)
+                val mappedType = mapValhallaType(vType)
+                if (legIdx > 0 && mappedType == NavManeuverType.START) continue
+                if (legIdx < legs.length() - 1 && mappedType == NavManeuverType.ARRIVE) continue
+                if (vType == 27 && allSteps.lastOrNull()?.type == NavManeuverType.ROUNDABOUT) continue
+
+                val lengthM = m.optDouble("length", 0.0) * 1000.0
+                val beginIdx = (baseOffset + m.optInt("begin_shape_index", 0)).coerceIn(0, allPoints.lastIndex)
+                val endIdx = (baseOffset + m.optInt("end_shape_index", 0)).coerceIn(beginIdx, allPoints.lastIndex)
+                val exitNum = m.optInt("roundabout_exit_count", 0)
+                allSteps.add(
+                    NavStep(
+                        type = mappedType,
+                        distanceMeters = lengthM,
+                        startIndex = beginIdx,
+                        endIndex = endIdx,
+                        roundaboutExit = exitNum
+                    )
+                )
+            }
+        }
+
+        if (allPoints.size < 2) throw IllegalStateException("Empty route geometry")
+        val totalLenM = summary.optDouble("length", 0.0) * 1000.0
+        val totalDurSec = summary.optDouble("time", 0.0)
+        val lastArriveAtStart = allSteps.lastOrNull()?.let {
+            it.type == NavManeuverType.ARRIVE && it.startIndex == 0
+        } == true && totalLenM > 50.0
+        val hasUsableSteps = allSteps.isNotEmpty() && !lastArriveAtStart && allSteps.any { it.type != NavManeuverType.ARRIVE }
+        val resolvedPoints: List<NavRoutePoint>
+        val resolvedSteps: List<NavStep>
+        if (hasUsableSteps) {
+            resolvedPoints = allPoints
+            val fixedSteps = ArrayList(allSteps)
+            if (fixedSteps.none { it.type == NavManeuverType.ARRIVE }) {
+                fixedSteps.add(NavStep(NavManeuverType.ARRIVE, 0.0, allPoints.lastIndex, allPoints.lastIndex))
+            }
+            resolvedSteps = fixedSteps
+        } else {
+            // Defensive fallback if Valhalla omits maneuvers: extract real turns from geometry so
+            // ARRIVE is never anchored at index 0 at the start of a long route.
+            val extracted = GpxTurnExtractor.buildFollowRouteFromCoords(
+                title = destLabel,
+                profile = profile,
+                rawPoints = allPoints,
+                isReversed = false
+            )
+            if (extracted != null && extracted.steps.isNotEmpty()) {
+                resolvedPoints = extracted.points
+                resolvedSteps = extracted.steps
+            } else {
+                resolvedPoints = allPoints
+                resolvedSteps = listOf(
+                    NavStep(NavManeuverType.START, totalLenM, 0, allPoints.lastIndex),
+                    NavStep(NavManeuverType.ARRIVE, 0.0, allPoints.lastIndex, allPoints.lastIndex)
+                )
+            }
+        }
+
+        val dest = waypoints.last()
+        return NavRoute(
+            destLat = dest.lat,
+            destLon = dest.lon,
+            destLabel = destLabel,
+            profile = profile,
+            avoidRoads = avoidRoads,
+            points = resolvedPoints,
+            steps = resolvedSteps,
+            totalDistanceM = totalLenM,
+            totalDurationSec = totalDurSec,
+            provider = "Valhalla"
+        )
     }
 
 

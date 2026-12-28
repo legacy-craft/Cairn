@@ -1224,17 +1224,14 @@ fun RecordMapScreen(
     if (showNavSearchDialog) {
         NavigationSearchDialog(
             navState = navState,
-            activeProfile = activeProfile,
-            onSelectProfile = { viewModel.setActivityProfile(it) },
+            referenceLat = rec.lastLat ?: lat,
+            referenceLon = rec.lastLon ?: lon,
             onSearch = { viewModel.searchPlaces(it) },
             onOpenPlanner = {
                 showNavSearchDialog = false
                 viewModel.clearPlaceSearch()
                 viewModel.startRoutePlanner(useCurrentGpsAsStart = false)
             },
-            onClearAvoidPoints = { viewModel.clearAvoidPoints() },
-            onToggleAvoidRoads = { viewModel.toggleNavAvoidRoads(it) },
-            onToggleVoice = { viewModel.toggleNavVoice(it) },
             onSelectResult = { res ->
                 showNavSearchDialog = false
                 viewModel.clearPlaceSearch()

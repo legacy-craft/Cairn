@@ -304,13 +304,10 @@ private fun stepLabel(step: NavStep): String = when (step.type) {
 @Composable
 fun NavigationSearchDialog(
     navState: NavState,
-    activeProfile: ActivityProfile,
-    onSelectProfile: (ActivityProfile) -> Unit,
+    referenceLat: Double?,
+    referenceLon: Double?,
     onSearch: (String) -> Unit,
     onOpenPlanner: () -> Unit,
-    onClearAvoidPoints: () -> Unit,
-    onToggleAvoidRoads: (Boolean) -> Unit,
-    onToggleVoice: (Boolean) -> Unit,
     onSelectResult: (PlaceSearchResult) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -368,93 +365,19 @@ fun NavigationSearchDialog(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SlatePineElevated,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        RoutingProfileRow(
-                            activeProfile = activeProfile,
-                            accentColor = NavBlue,
-                            onSelectProfile = onSelectProfile,
-                            tagPrefix = "nav_dialog_profile"
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = stringResource(R.string.nav_prefer_trails_label),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (activeProfile == ActivityProfile.BIKE) {
-                                        stringResource(R.string.nav_avoid_roads_bike_hint)
-                                    } else {
-                                        stringResource(R.string.nav_avoid_roads_gen_hint)
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = navState.avoidRoads,
-                                onCheckedChange = onToggleAvoidRoads,
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF021A15), checkedTrackColor = GlacierTeal),
-                                modifier = Modifier.testTag("nav_avoid_roads_switch")
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = stringResource(R.string.nav_voice_label),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Switch(
-                                checked = navState.voiceEnabled,
-                                onCheckedChange = onToggleVoice,
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF021A15), checkedTrackColor = GlacierTeal),
-                                modifier = Modifier.testTag("nav_voice_switch")
-                            )
-                        }
-                    }
-                }
-
-                // Planner ("calcolo a tavolino") + Roadblock avoid points management row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (!navState.isPlanning) {
                     TextButton(
                         onClick = onOpenPlanner,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .testTag("open_route_planner_button")
                     ) {
-                        Text(stringResource(R.string.planner_open_btn), color = Color(0xFFA78BFA), fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    if (navState.avoidPoints.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearAvoidPoints,
-                            modifier = Modifier.testTag("clear_avoid_points_button")
-                        ) {
-                            Text(
-                                stringResource(R.string.nav_clear_avoids_btn, navState.avoidPoints.size),
-                                color = SignalRed,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.planner_open_btn),
+                            color = Color(0xFFA78BFA),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                 }
 
@@ -473,6 +396,11 @@ fun NavigationSearchDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         navState.searchResults.forEach { item ->
+                            val distLabel = if (referenceLat != null && referenceLon != null) {
+                                GeoUtils.formatDistance(
+                                    GeoUtils.haversineMeters(referenceLat, referenceLon, item.lat, item.lon)
+                                )
+                            } else null
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = SlatePineElevated,
@@ -481,7 +409,7 @@ fun NavigationSearchDialog(
                                     .clickable { onSelectResult(item) }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -494,9 +422,10 @@ fun NavigationSearchDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (item.subtitle.isNotBlank()) {
+                                        val meta = listOfNotNull(distLabel, item.subtitle.takeIf { it.isNotBlank() }).joinToString(" • ")
+                                        if (meta.isNotBlank()) {
                                             Text(
-                                                text = item.subtitle,
+                                                text = meta,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,

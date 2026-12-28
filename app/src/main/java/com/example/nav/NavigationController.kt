@@ -1163,8 +1163,13 @@ object NavigationController {
         }
 
         val step = route.steps[nextIdx]
-        val distToNext = computeDistanceAlongFrom(route, bestIdx, step.startIndex)
-            .let { if (it < 1.0) GeoUtils.haversineMeters(lat, lon, pts[step.startIndex].lat, pts[step.startIndex].lon) else it }
+        val distToNext = computeDistanceAlongFrom(route, bestIdx, step.startIndex).let { along ->
+            when {
+                step.type == NavManeuverType.ARRIVE && remDist > 100.0 -> remDist
+                along < 1.0 -> GeoUtils.haversineMeters(lat, lon, pts[step.startIndex].lat, pts[step.startIndex].lon)
+                else -> along
+            }
+        }
         val speedRatio = if (route.totalDistanceM > 10.0) (remDist / route.totalDistanceM).coerceIn(0.0, 1.0) else 0.0
         val remSec = route.totalDurationSec * speedRatio
 

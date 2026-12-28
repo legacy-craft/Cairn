@@ -6,6 +6,7 @@
 - **Pure Valhalla Routing Engine:**
   - Removed the OSRM bike bypass and fallback so every profile (`Bike`, `Trekking`, `Moto`, `Auto`, `Custom`) routes directly through Valhalla (`valhalla1.openstreetmap.de`).
   - Removed undocumented `use_tracks` from Valhalla `bicycle` costing so surface/road sliders accurately drive route calculation.
+  - Switched the Valhalla request to top-level `directions_type: "maneuvers"` (removing deprecated `narrative: false` that could omit maneuvers) and added a geometry turn-extraction fallback so planned routes never show "Arrived" at the start point; also fixed the Italian GPS standby chip label (`Standby ±Xm` instead of `Caldo ±Xm`).
 - **Advanced Valhalla Routing Sliders:**
   - Added a collapsible **Advanced** section inside both the navigation search dialog and the on-map Route Planner card (so you can tweak and recalculate a planned route live) with per-profile controls and a **Reset** button.
   - **Bike:** `Bicycle type` (`Road`, `Hybrid`, `Cross`, `Mountain`), cruising speed, `Use roads`, `Hills willingness`, `Avoid bad surfaces`, `Shortest path`, and `Ferries`.
@@ -38,7 +39,7 @@
   - Locked the app to **portrait** orientation so rotation never breaks map overlays or control positioning.
   - Removed the `Solid / Elevation / Speed / Grade` route color strip from the Explore screen (still available in Track analysis and Video Studio).
   - Added a **Discard** option (with confirmation) alongside **Save GPX** and **Continue** when stopping an active recording.
-  - Removed the duplicate **Advanced** routing section from the navigation search dialog now that it lives inside the Route Planner card.
+  - Streamlined the compact **Navigate** search dialog to focus on place search (plus results with live distance and the planner shortcut), removing duplicated profile, road, and voice toggles that live in the on-map Route Planner card and navigation HUD.
 
 ## v0.7
 
