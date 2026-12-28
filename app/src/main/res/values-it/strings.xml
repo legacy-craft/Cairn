@@ -505,6 +505,7 @@
     <string name="planner_direct_btn">Linea d’aria</string>
     <string name="planner_direct_leg_cd">Alterna sentiero OSM o linea d’aria</string>
     <string name="planner_osm_gap_hint">Tratto assente su OSM? Unisci in linea d’aria</string>
+    <string name="planner_error_too_far">Percorso troppo lungo per %1$s. Aggiungi tappe intermedie o cambia profilo.</string>
     <string name="planner_move_prev_cd">Anticipa tappa</string>
     <string name="planner_move_next_cd">Posticipa tappa</string>
     <string name="planner_delete_wp_cd">Elimina tappa</string>

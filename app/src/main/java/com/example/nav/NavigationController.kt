@@ -217,6 +217,8 @@ object NavigationController {
             plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             errorMessage = null
         )
     }
@@ -243,6 +245,8 @@ object NavigationController {
             selectedPlannerIndex = null,
             plannerDirectMode = false,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = null,
             errorMessage = null
         )
@@ -259,6 +263,8 @@ object NavigationController {
             selectedPlannerIndex = null,
             plannerDirectMode = false,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = null
         )
     }
@@ -301,6 +307,8 @@ object NavigationController {
             plannerWaypoints = next,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             errorMessage = null
         )
         if (next.size >= 2) {
@@ -322,6 +330,8 @@ object NavigationController {
             plannerWaypoints = mutable,
             selectedPlannerIndex = target,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             errorMessage = null
         )
         if (mutable.size >= 2) {
@@ -345,6 +355,8 @@ object NavigationController {
             plannerInsertBeforeFinish = if (mutable.size < 2) false else _state.value.plannerInsertBeforeFinish,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = if (mutable.size < 2) null else _state.value.plannedRoute,
             isLoading = false,
             errorMessage = null
@@ -362,6 +374,8 @@ object NavigationController {
         _state.value = _state.value.copy(
             plannerWaypoints = mutable,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             errorMessage = null
         )
         recalculatePlannedRoute(profile)
@@ -380,6 +394,8 @@ object NavigationController {
             plannerWaypoints = next,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = if (next.size < 2) null else _state.value.plannedRoute,
             isLoading = false
         )
@@ -395,6 +411,8 @@ object NavigationController {
             plannerInsertBeforeFinish = false,
             selectedPlannerIndex = null,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = null,
             isLoading = false
         )
@@ -406,7 +424,13 @@ object NavigationController {
         if (wps.size < 2) return
         val ctx = appContext
         planJob?.cancel()
-        _state.value = snap.copy(isLoading = true, lastPlannerRouteFailed = false, errorMessage = null)
+        _state.value = snap.copy(
+            isLoading = true,
+            lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
+            errorMessage = null
+        )
         planJob = scope.launch {
             val destLabel = wps.last().label.ifBlank { ctx?.getString(R.string.nav_dest_fallback) ?: "Destinazione" }
             val res = routingClient.fetchMixedPlannerRoute(
@@ -422,13 +446,37 @@ object NavigationController {
                     isLoading = false,
                     plannedRoute = route,
                     lastPlannerRouteFailed = false,
+                    plannerFailureKind = PlannerFailureKind.NONE,
+                    plannerFailureDetail = null,
                     errorMessage = null
                 )
             }.onFailure { err ->
+                val kind = when {
+                    err is ValhallaRouteException && err.isDistanceLimitError() -> PlannerFailureKind.DISTANCE_LIMIT
+                    err is ValhallaRouteException && err.isNoPathError() -> PlannerFailureKind.NO_PATH
+                    else -> PlannerFailureKind.OTHER
+                }
+                val detail = err.message ?: "offline"
+                val profRes = when (profile) {
+                    ActivityProfile.HIKE -> R.string.activity_hike_short
+                    ActivityProfile.BIKE -> R.string.activity_bike_short
+                    ActivityProfile.MOTO -> R.string.activity_moto_short
+                    ActivityProfile.DRIVE -> R.string.activity_drive_short
+                    ActivityProfile.CUSTOM -> R.string.activity_custom_short
+                }
+                val userMsg = when (kind) {
+                    PlannerFailureKind.DISTANCE_LIMIT -> {
+                        val profLabel = ctx?.getString(profRes) ?: profile.name
+                        ctx?.getString(R.string.planner_error_too_far, profLabel) ?: detail
+                    }
+                    else -> ctx?.getString(R.string.nav_error_route, detail) ?: detail
+                }
                 _state.value = _state.value.copy(
                     isLoading = false,
                     lastPlannerRouteFailed = true,
-                    errorMessage = ctx?.getString(R.string.nav_error_route, err.message ?: "offline") ?: (err.message ?: "offline")
+                    plannerFailureKind = kind,
+                    plannerFailureDetail = detail,
+                    errorMessage = userMsg
                 )
             }
         }
@@ -448,6 +496,8 @@ object NavigationController {
             selectedPlannerIndex = null,
             plannerDirectMode = false,
             lastPlannerRouteFailed = false,
+            plannerFailureKind = PlannerFailureKind.NONE,
+            plannerFailureDetail = null,
             plannedRoute = null,
             isActive = true,
             isLoading = false,

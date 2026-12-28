@@ -505,6 +505,7 @@
     <string name="planner_direct_btn">Straight line</string>
     <string name="planner_direct_leg_cd">Toggle OSM trail or straight line</string>
     <string name="planner_osm_gap_hint">Missing on OSM? Bridge with straight line</string>
+    <string name="planner_error_too_far">Too far for %1$s. Add intermediate stops or switch profile.</string>
     <string name="planner_move_prev_cd">Move stop earlier</string>
     <string name="planner_move_next_cd">Move stop later</string>
     <string name="planner_delete_wp_cd">Delete stop</string>

@@ -243,6 +243,13 @@ data class PlaceSearchResult(
     val lon: Double
 )
 
+enum class PlannerFailureKind {
+    NONE,
+    DISTANCE_LIMIT,
+    NO_PATH,
+    OTHER
+}
+
 data class NavState(
     val isActive: Boolean = false,
     val isLoading: Boolean = false,
@@ -265,6 +272,8 @@ data class NavState(
     val selectedPlannerIndex: Int? = null,
     val plannerDirectMode: Boolean = false,
     val lastPlannerRouteFailed: Boolean = false,
+    val plannerFailureKind: PlannerFailureKind = PlannerFailureKind.NONE,
+    val plannerFailureDetail: String? = null,
     val plannedRoute: NavRoute? = null,
     val errorMessage: String? = null,
     val searchResults: List<PlaceSearchResult> = emptyList(),

@@ -505,6 +505,7 @@
     <string name="planner_direct_btn">Ligne droite</string>
     <string name="planner_direct_leg_cd">Alterner sentier OSM ou ligne droite</string>
     <string name="planner_osm_gap_hint">Absent sur OSM ? Relier en ligne droite</string>
+    <string name="planner_error_too_far">Trajet trop long pour %1$s. Ajoutez des étapes ou changez de profil.</string>
     <string name="planner_move_prev_cd">Avancer l’étape</string>
     <string name="planner_move_next_cd">Reculer l’étape</string>
     <string name="planner_delete_wp_cd">Supprimer l’étape</string>

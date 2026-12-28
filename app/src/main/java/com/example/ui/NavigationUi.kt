@@ -935,26 +935,74 @@ fun RoutePlannerBar(
                 }
             }
 
-            if (navState.lastPlannerRouteFailed && wps.size >= 2 && !wps[wps.lastIndex - 1].directToNext) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = amberDirect.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, amberDirect.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onToggleLegDirect(wps.lastIndex - 1) }
-                        .testTag("planner_osm_gap_bridge_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.planner_osm_gap_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = amberDirect,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                    )
+            if (navState.lastPlannerRouteFailed && wps.size >= 2) {
+                when (navState.plannerFailureKind) {
+                    com.example.nav.PlannerFailureKind.DISTANCE_LIMIT -> {
+                        val profLabel = stringResource(L10n.activityShortRes(activeProfile))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = amberDirect.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, amberDirect.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("planner_distance_limit_banner")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.planner_error_too_far, profLabel),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = amberDirect,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    com.example.nav.PlannerFailureKind.NO_PATH -> {
+                        if (!wps[wps.lastIndex - 1].directToNext) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = amberDirect.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, amberDirect.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleLegDirect(wps.lastIndex - 1) }
+                                    .testTag("planner_osm_gap_bridge_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.planner_osm_gap_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = amberDirect,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        val reason = navState.plannerFailureDetail?.takeIf { it.isNotBlank() } ?: "offline"
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SignalRed.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, SignalRed.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("planner_error_banner")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.nav_error_route, reason),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SignalRed,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
 

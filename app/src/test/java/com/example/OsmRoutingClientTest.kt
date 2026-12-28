@@ -155,4 +155,22 @@ class OsmRoutingClientTest {
         assertEquals(NavManeuverType.ARRIVE, route.steps[2].type)
         assertEquals(2, route.steps[2].startIndex)
     }
+
+    @Test
+    fun parseValhallaError_classifiesDistanceLimitAndNoPath() {
+        val client = OsmRoutingClient()
+        val distErr = client.parseValhallaError(
+            httpCode = 400,
+            body = """{"error_code":154,"error":"Path distance exceeds the max distance limit: 250000 meters"}"""
+        )
+        assertEquals(154, distErr.errorCode)
+        assertTrue(distErr.isDistanceLimitError())
+
+        val noPathErr = client.parseValhallaError(
+            httpCode = 400,
+            body = """{"error_code":442,"error":"No path could be found for input"}"""
+        )
+        assertEquals(442, noPathErr.errorCode)
+        assertTrue(noPathErr.isNoPathError())
+    }
 }

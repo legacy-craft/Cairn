@@ -17,6 +17,25 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
+class ValhallaRouteException(
+    val httpCode: Int,
+    val errorCode: Int?,
+    val serverMessage: String
+) : IllegalStateException(
+    if (serverMessage.isNotBlank()) serverMessage else "Valhalla HTTP $httpCode"
+) {
+    fun isDistanceLimitError(): Boolean =
+        errorCode == 154 ||
+            serverMessage.contains("max distance", ignoreCase = true) ||
+            serverMessage.contains("distance limit", ignoreCase = true)
+
+    fun isNoPathError(): Boolean =
+        errorCode in setOf(171, 172, 442) ||
+            serverMessage.contains("no path", ignoreCase = true) ||
+            serverMessage.contains("no suitable edges", ignoreCase = true) ||
+            serverMessage.contains("could not be found", ignoreCase = true)
+}
+
 /**
  * Lightweight zero-API-key OSM routing & place search client.
  * Primary & sole routing engine: Valhalla (FOSSGIS) supporting multi-waypoint routes,
@@ -362,7 +381,7 @@ class OsmRoutingClient {
         client.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw IllegalStateException("Valhalla HTTP ${resp.code}")
+                throw parseValhallaError(resp.code, body)
             }
             return parseValhallaRoute(
                 body = body,
@@ -374,6 +393,19 @@ class OsmRoutingClient {
         }
     }
 
+    internal fun parseValhallaError(httpCode: Int, body: String): ValhallaRouteException {
+        val parsed = runCatching { JSONObject(body) }.getOrNull()
+        val errorCode = if (parsed != null && parsed.has("error_code")) {
+            parsed.optInt("error_code")
+        } else null
+        val msg = parsed?.optString("error")
+            ?.takeIf { it.isNotBlank() }
+            ?: parsed?.optString("status_message")?.takeIf { it.isNotBlank() }
+            ?: parsed?.optString("status")?.takeIf { it.isNotBlank() }
+            ?: "Valhalla HTTP $httpCode"
+        return ValhallaRouteException(httpCode = httpCode, errorCode = errorCode, serverMessage = msg)
+    }
+
     internal fun parseValhallaRoute(
         body: String,
         waypoints: List<NavRoutePoint>,
@@ -383,12 +415,16 @@ class OsmRoutingClient {
     ): NavRoute {
         val root = JSONObject(body)
         if (root.has("error") && !root.has("trip")) {
-            throw IllegalStateException(root.optString("error", "Valhalla error"))
+            throw parseValhallaError(400, body)
         }
         val trip = root.optJSONObject("trip")
             ?: throw IllegalStateException("Valhalla: missing trip")
         if (trip.optInt("status", 0) != 0) {
-            throw IllegalStateException(trip.optString("status_message", "Valhalla routing failed"))
+            throw ValhallaRouteException(
+                httpCode = 200,
+                errorCode = trip.optInt("status"),
+                serverMessage = trip.optString("status_message", "Valhalla routing failed")
+            )
         }
         val summary = trip.optJSONObject("summary") ?: JSONObject()
         val legs = trip.optJSONArray("legs")
