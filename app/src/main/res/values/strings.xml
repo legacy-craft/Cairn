@@ -210,7 +210,8 @@
     <string name="tracks_stat_gain">Gain</string>
     <string name="tracks_stat_max_alt">Max elev.</string>
     <string name="tracks_stat_duration">Duration</string>
-    <string name="tracks_create_video">Create Video</string>
+    <string name="tracks_create_video">Video</string>
+    <string name="track_source_imported_gpx">Imported GPX</string>
     <string name="dialog_share_gpx_title">Share GPX track</string>
     <string name="dialog_share_gpx_body">Optionally trim start &amp; end around home or parking before sharing this .gpx file.</string>
     <string name="dialog_share_gpx_original">Original (no trim)</string>
@@ -222,7 +223,7 @@
     <string name="video_empty_title">Select a GPX track</string>
     <string name="video_empty_body">Pick a recorded or imported track to animate the route with EXIF photos, Perspective camera, fading WMS overlays, and filtered stats.</string>
     <string name="video_camera_section">Video camera orientation</string>
-    <string name="video_camera_desc_pov">3D navigator view: tilted perspective with horizon haze that follows your heading while keeping text, HUD, and photos upright.</string>
+    <string name="video_camera_desc_pov">Perspective view: tilted map with horizon haze that follows your heading while keeping text, HUD, and photos upright.</string>
     <string name="video_camera_desc_north">Classic flat map locked with North up for a clean cartographic overview.</string>
     <string name="video_color_section">Route coloring &amp; legend</string>
     <string name="video_stat_dist">Distance</string>
@@ -551,4 +552,5 @@
     <string name="dialog_rename_track_title">Rename track</string>
     <string name="cd_rename_track">Rename track</string>
     <string name="msg_track_renamed">Track renamed</string>
+    <string name="maps_attribution_dialog_title">Map attribution</string>
 </resources>

@@ -12,6 +12,14 @@ Cairn runs **100% locally and anonymously** on your device — no accounts, no l
 
 ---
 
+## Screenshots
+
+| Explore & Route Planner | Tracks | Video Studio | Maps & WMS |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/explore_planner.png" alt="Explore map and Route Planner" width="210" /> | <img src="docs/screenshots/tracks.png" alt="Saved and imported GPX tracks" width="210" /> | <img src="docs/screenshots/video_studio.png" alt="Video Studio preview and controls" width="210" /> | <img src="docs/screenshots/maps_wms.png" alt="Maps and WMS layer manager" width="210" /> |
+
+---
+
 ## Features
 
 ### 1. Dual-Layer Maps & Custom XYZ / WMS Sources

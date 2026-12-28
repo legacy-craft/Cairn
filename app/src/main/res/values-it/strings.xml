@@ -210,7 +210,8 @@
     <string name="tracks_stat_gain">D+</string>
     <string name="tracks_stat_max_alt">Quota max</string>
     <string name="tracks_stat_duration">Durata</string>
-    <string name="tracks_create_video">Crea Video</string>
+    <string name="tracks_create_video">Video</string>
+    <string name="track_source_imported_gpx">Importata GPX</string>
     <string name="dialog_share_gpx_title">Condividi traccia GPX</string>
     <string name="dialog_share_gpx_body">Puoi tagliare partenza e arrivo attorno a casa o al parcheggio prima di esportare il file .gpx.</string>
     <string name="dialog_share_gpx_original">Originale (nessun taglio)</string>
@@ -222,7 +223,7 @@
     <string name="video_empty_title">Seleziona una traccia GPX</string>
     <string name="video_empty_body">Scegli una traccia registrata o importata per animare il percorso con foto EXIF, vista Prospettiva, dissolvenza WMS e statistiche filtrate.</string>
     <string name="video_camera_section">Orientamento camera video</string>
-    <string name="video_camera_desc_pov">Visuale navigatore 3D: prospettiva inclinata con orizzonte che segue la direzione di marcia mantenendo testo, HUD e foto sempre dritti.</string>
+    <string name="video_camera_desc_pov">Prospettiva: mappa inclinata con orizzonte che segue la direzione di marcia mantenendo testo, HUD e foto sempre dritti.</string>
     <string name="video_camera_desc_north">Mappa fissa orientata con il Nord in alto per una panoramica cartografica classica.</string>
     <string name="video_color_section">Colorazione traccia e legenda</string>
     <string name="video_stat_dist">Distanza</string>
@@ -551,4 +552,5 @@
     <string name="dialog_rename_track_title">Rinomina traccia</string>
     <string name="cd_rename_track">Rinomina traccia</string>
     <string name="msg_track_renamed">Nome traccia aggiornato</string>
+    <string name="maps_attribution_dialog_title">Attribuzione mappe</string>
 </resources>

@@ -1957,7 +1957,7 @@ class SentieroViewModel(application: Application) : AndroidViewModel(application
                 overlaySource = overlay,
                 tileMode = prefs.value.tileMode,
                 title = track.title,
-                activityProfile = track.activityProfile,
+                activityProfile = L10n.activityLabel(app, track.activityProfile),
                 rawPoints = _videoPoints.value,
                 photoPins = _photoPins.value,
                 config = _videoConfig.value,

@@ -210,7 +210,8 @@
     <string name="tracks_stat_gain">D+</string>
     <string name="tracks_stat_max_alt">Alt. max</string>
     <string name="tracks_stat_duration">Durée</string>
-    <string name="tracks_create_video">Créer vidéo</string>
+    <string name="tracks_create_video">Vidéo</string>
+    <string name="track_source_imported_gpx">GPX importé</string>
     <string name="dialog_share_gpx_title">Partager la trace GPX</string>
     <string name="dialog_share_gpx_body">Coupez éventuellement le départ et l’arrivée autour de chez vous ou du parking avant d’envoyer ce fichier .gpx.</string>
     <string name="dialog_share_gpx_original">Original (sans coupe)</string>
@@ -222,7 +223,7 @@
     <string name="video_empty_title">Sélectionner une trace GPX</string>
     <string name="video_empty_body">Choisissez une trace enregistrée ou importée pour l’animer avec photos EXIF, vue Perspective, fondu WMS et statistiques filtrées.</string>
     <string name="video_camera_section">Orientation caméra vidéo</string>
-    <string name="video_camera_desc_pov">Vue navigateur 3D : perspective inclinée avec horizon suivant votre direction tout en gardant textes, HUD et photos droits.</string>
+    <string name="video_camera_desc_pov">Perspective : carte inclinée avec horizon suivant votre direction tout en gardant textes, HUD et photos droits.</string>
     <string name="video_camera_desc_north">Carte plane classique verrouillée Nord en haut.</string>
     <string name="video_color_section">Coloration de trace et légende</string>
     <string name="video_stat_dist">Distance</string>
@@ -551,4 +552,5 @@
     <string name="dialog_rename_track_title">Renommer la trace</string>
     <string name="cd_rename_track">Renommer la trace</string>
     <string name="msg_track_renamed">Trace renommée</string>
+    <string name="maps_attribution_dialog_title">Attribution des cartes</string>
 </resources>

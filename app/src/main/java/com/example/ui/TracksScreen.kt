@@ -438,8 +438,12 @@ private fun TrackCard(
     onShareGpx: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val dateStr = remember(track.startedAtMs) {
         SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.getDefault()).format(Date(track.startedAtMs))
+    }
+    val profileLabel = remember(track.activityProfile, context) {
+        com.example.data.L10n.activityLabel(context, track.activityProfile)
     }
 
     Surface(
@@ -483,13 +487,13 @@ private fun TrackCard(
                         }
                     }
                     Text(
-                        text = "$dateStr • ${track.activityProfile}",
+                        text = "$dateStr • $profileLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
@@ -497,6 +501,11 @@ private fun TrackCard(
                             text = "${track.segmentCount} seg",
                             style = MaterialTheme.typography.labelSmall,
                             color = GlacierTeal
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
                         )
                         Text(
                             text = "${track.pointCount} pt",
@@ -596,7 +605,7 @@ private fun TrackCard(
                 ) {
                     Icon(CairnIcons.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.tracks_follow_btn), fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(stringResource(R.string.tracks_follow_btn), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Button(
                     onClick = onOpenVideo,
@@ -610,7 +619,7 @@ private fun TrackCard(
                 ) {
                     Icon(CairnIcons.MovieCreation, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(stringResource(R.string.tracks_create_video), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = onShareGpx) {
                     Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.action_share), tint = GlacierTeal)

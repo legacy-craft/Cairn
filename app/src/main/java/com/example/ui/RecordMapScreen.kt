@@ -57,6 +57,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -185,6 +186,7 @@ fun RecordMapScreen(
     var showViewpointsList by remember { mutableStateOf(false) }
     var showNavSearchDialog by remember { mutableStateOf(false) }
     var showOrientationDialog by remember { mutableStateOf(false) }
+    var showAttributionDialog by remember { mutableStateOf(false) }
     var pendingLongPressLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var selectedViewpoint by remember { mutableStateOf<ViewpointEntity?>(null) }
     var editingViewpointTarget by remember { mutableStateOf<Triple<ViewpointEntity?, Double, Double>?>(null) }
@@ -709,26 +711,41 @@ fun RecordMapScreen(
                     onReverseTrack = { viewModel.reverseActiveFollowTrack() }
                 )
             }
+            val activeOverlayForAttr = overlaySource?.takeIf {
+                prefs.overlayOpacity > 0.05f && it.id != baseSource?.id
+            }
             val attrText = buildString {
-                baseSource?.let { append(it.attribution) }
-                if (prefs.overlayOpacity > 0.05f && overlaySource != null && overlaySource.id != baseSource?.id) {
-                    append(" + ")
-                    append(overlaySource.name)
+                baseSource?.let {
+                    append("© ")
+                    append(shortAttributionName(it))
+                }
+                if (activeOverlayForAttr != null) {
+                    if (isNotEmpty()) append(" + ")
+                    append(shortAttributionName(activeOverlayForAttr))
                 }
             }
             if (attrText.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MapOverlayGlass
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showAttributionDialog = true }
+                        .testTag("map_attribution_button")
                 ) {
-                    Text(
-                        text = attrText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = Color(0xFFD0DBD5),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MapOverlayGlass
+                    ) {
+                        Text(
+                            text = attrText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = Color(0xFFD0DBD5),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -1221,6 +1238,53 @@ fun RecordMapScreen(
         )
     }
 
+    if (showAttributionDialog) {
+        val activeOverlay = overlaySource?.takeIf {
+            prefs.overlayOpacity > 0.05f && it.id != baseSource?.id
+        }
+        AlertDialog(
+            onDismissRequest = { showAttributionDialog = false },
+            title = { Text(stringResource(R.string.maps_attribution_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    baseSource?.let { b ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${stringResource(R.string.maps_use_base)}: ${b.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = b.attribution.ifBlank { b.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    activeOverlay?.let { ov ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${stringResource(R.string.maps_use_overlay)}: ${ov.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = ov.attribution.ifBlank { ov.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAttributionDialog = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
+    }
+
     if (showNavSearchDialog) {
         NavigationSearchDialog(
             navState = navState,
@@ -1483,7 +1547,8 @@ private fun RecordingControlDeck(
             ) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(end = 6.dp)
                 ) {
                     items(ActivityProfile.entries) { profile ->
                         val selected = profile == selectedProfile
@@ -1837,3 +1902,15 @@ private fun DownloadAreaCard(
         }
     }
 }
+
+private fun shortAttributionName(source: com.example.data.MapSourceEntity): String = when (source.id) {
+    "osm_standard" -> "OSM"
+    "cyclosm" -> "CyclOSM"
+    "esri_imagery" -> "Esri Imagery"
+    "esri_topo" -> "Esri Topo"
+    "esri_street" -> "Esri Street"
+    "esri_hillshade" -> "Esri Hillshade"
+    "waymarked_hiking" -> "Waymarked"
+    else -> source.name.trim().ifBlank { "Map" }.take(18)
+}
+

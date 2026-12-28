@@ -725,7 +725,7 @@ fun RoutePlannerBar(
                         val etaMin = (planned.totalDurationSec / 60.0).roundToInt().coerceAtLeast(1)
                         "${GeoUtils.formatDistance(planned.totalDistanceM)} • ${etaMin} min • $profLabel (${wps.size} pt)"
                     } else {
-                        "${stringResource(R.string.planner_tap_hint, wps.size)} • $profLabel"
+                        stringResource(R.string.planner_tap_hint, wps.size)
                     }
                     Text(
                         text = title,

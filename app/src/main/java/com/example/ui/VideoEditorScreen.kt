@@ -466,7 +466,7 @@ fun VideoEditorScreen(
                                         height = size.height.roundToInt().coerceAtLeast(100),
                                         rawT = playheadT,
                                         title = activeTrack.title,
-                                        activityProfile = activeTrack.activityProfile,
+                                        activityProfile = L10n.activityLabel(context, activeTrack.activityProfile),
                                         points = trimmedPoints,
                                         stats = stats,
                                         cumDistances = cumDist,

@@ -121,6 +121,22 @@ object L10n {
         else -> rawSource
     }
 
+    fun activityLabel(context: Context, rawProfile: String): String = when (rawProfile.trim().lowercase()) {
+        "importata gpx", "imported gpx", "gpx importé", "gpx importe" ->
+            context.getString(R.string.track_source_imported_gpx)
+        "escursionismo", "trekking", "trekking / escursionismo", "trekking / hiking", "hike", "randonnée" ->
+            context.getString(R.string.activity_hike)
+        "bici / mtb", "bike / mtb", "bici", "bike", "vélo / vtt" ->
+            context.getString(R.string.activity_bike)
+        "moto", "motorcycle" ->
+            context.getString(R.string.activity_moto)
+        "auto", "car", "voiture" ->
+            context.getString(R.string.activity_drive)
+        "personalizzato", "custom", "personnalisé" ->
+            context.getString(R.string.activity_custom)
+        else -> rawProfile
+    }
+
     fun videoLabels(context: Context): VideoLabels = VideoLabels(
         peakFmt = context.getString(R.string.render_peak).replace("%1\$d", "%d"),
         fieldNote = context.getString(R.string.render_field_note),

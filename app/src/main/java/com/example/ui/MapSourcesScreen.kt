@@ -114,6 +114,7 @@ fun MapSourcesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.width(12.dp))
                 Button(
                     onClick = {
                         viewModel.clearWmsCapabilitiesState()
@@ -210,30 +211,27 @@ fun MapSourcesScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(
-                                selected = isBase,
-                                onClick = { viewModel.setBaseSource(source.id) },
-                                label = { Text(stringResource(R.string.maps_use_base), style = MaterialTheme.typography.labelSmall) }
-                            )
-                            FilterChip(
-                                selected = isOverlay,
-                                onClick = { viewModel.setOverlaySource(source.id) },
-                                label = { Text(stringResource(R.string.maps_use_overlay), style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                        if (source.attribution.isNotBlank()) {
-                            Text(
-                                source.attribution,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(130.dp)
-                            )
-                        }
+                        FilterChip(
+                            selected = isBase,
+                            onClick = { viewModel.setBaseSource(source.id) },
+                            label = { Text(stringResource(R.string.maps_use_base), style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = isOverlay,
+                            onClick = { viewModel.setOverlaySource(source.id) },
+                            label = { Text(stringResource(R.string.maps_use_overlay), style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    if (source.attribution.isNotBlank()) {
+                        Text(
+                            source.attribution,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     // Per-source Cache Breakdown
