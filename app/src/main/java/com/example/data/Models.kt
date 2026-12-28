@@ -191,7 +191,7 @@ data class VideoExportConfig(
     val routeColorMode: RouteColorMode = RouteColorMode.SOLID,
     val pauseAtPhotos: Boolean = true,
     val pauseAtPeak: Boolean = true,
-    val soundtrack: VideoSoundtrack = VideoSoundtrack.CAIRN_DRUMS,
+    val soundtrack: VideoSoundtrack = VideoSoundtrack.RIDGE_HORIZON,
     val soundtrackVolume: Float = 0.65f,
     val mapZoomOffset: Float = 0f,
     val customAudioUri: String? = null,

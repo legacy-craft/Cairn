@@ -40,6 +40,7 @@
   - Removed the `Solid / Elevation / Speed / Grade` route color strip from the Explore screen (still available in Track analysis and Video Studio).
   - Added a **Discard** option (with confirmation) alongside **Save GPX** and **Continue** when stopping an active recording.
   - Streamlined the compact **Navigate** search dialog to focus on place search (plus results with live distance and the planner shortcut), removing duplicated profile, road, and voice toggles that live in the on-map Route Planner card and navigation HUD.
+  - Changed the default Video Studio soundtrack from **Drums** to **Horizon** (`Orizzonte`) and tightened imported-audio preview synchronization (starting video and audio together at the current playhead without artificial delay, leaving MP4 export unchanged).
 
 ## v0.7
 

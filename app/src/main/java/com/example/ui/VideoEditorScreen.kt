@@ -213,6 +213,9 @@ fun VideoEditorScreen(
         if (track != null) viewModel.preloadPreviewTiles()
     }
 
+    var customAudioReady by remember { mutableStateOf(true) }
+    val usesCustomAudioPreview = config.soundtrack == VideoSoundtrack.CUSTOM && !config.customAudioUri.isNullOrBlank()
+
     LaunchedEffect(
         isPlaying,
         isAppResumed,
@@ -227,34 +230,42 @@ fun VideoEditorScreen(
         val audioUriStr = config.customAudioUri
         if (shouldPlay && config.soundtrack == VideoSoundtrack.CUSTOM && !audioUriStr.isNullOrBlank()) {
             soundtrackPlayer.stop()
-            kotlinx.coroutines.delay(180L)
+            customAudioReady = false
+            val initialOffsetMs = (playheadT.coerceIn(0f, 1f) * config.durationSeconds * 1000f).toLong()
             customAudioPlayer.start(
                 scope = this,
                 context = context,
                 uriString = audioUriStr,
                 startMs = config.customAudioStartMs,
                 clipDurationMs = config.durationSeconds * 1000L,
-                volume = config.soundtrackVolume
+                volume = config.soundtrackVolume,
+                initialVideoOffsetMs = initialOffsetMs,
+                onStarted = { customAudioReady = true }
             )
         } else if (shouldPlay && config.soundtrack != VideoSoundtrack.NONE && config.soundtrack != VideoSoundtrack.CUSTOM) {
+            customAudioReady = true
             customAudioPlayer.stop()
             soundtrackPlayer.start(this, config.soundtrack, config.soundtrackVolume)
         } else {
+            customAudioReady = true
             soundtrackPlayer.stop()
             customAudioPlayer.stop()
         }
     }
 
-    LaunchedEffect(isPlaying, isAppResumed, track?.id, config.durationSeconds) {
-        if (!isPlaying || !isAppResumed || track == null) return@LaunchedEffect
+    LaunchedEffect(isPlaying, isAppResumed, customAudioReady, usesCustomAudioPreview, track?.id, config.durationSeconds) {
+        if (!isPlaying || !isAppResumed || track == null || (usesCustomAudioPreview && !customAudioReady)) return@LaunchedEffect
         var lastFrameNs = 0L
         while (isPlaying && isAppResumed && track != null) {
             withFrameNanos { nowNs ->
                 if (lastFrameNs != 0L) {
-                    val dtSec = ((nowNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.08f)
+                    val dtSec = ((nowNs - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.25f)
                     val dur = config.durationSeconds.coerceIn(10, 120).toFloat()
                     var nextT = playheadT + (dtSec / dur)
-                    if (nextT > 1f) nextT = 0f
+                    if (nextT > 1f) {
+                        nextT = 0f
+                        if (usesCustomAudioPreview) customAudioPlayer.seekToVideoStart()
+                    }
                     playheadT = nextT
                 }
                 lastFrameNs = nowNs
@@ -1127,7 +1138,7 @@ fun VideoEditorScreen(
                                         customAudioError = null
                                         viewModel.updateVideoConfig {
                                             it.copy(
-                                                soundtrack = VideoSoundtrack.CAIRN_DRUMS,
+                                                soundtrack = VideoSoundtrack.RIDGE_HORIZON,
                                                 customAudioUri = null,
                                                 customAudioName = null,
                                                 customAudioDurationMs = 0L,

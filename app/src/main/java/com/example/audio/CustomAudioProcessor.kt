@@ -402,21 +402,30 @@ class CustomAudioPreviewPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var loopJob: Job? = null
 
+    private var currentStartMs: Long = 0L
+
     fun start(
         scope: CoroutineScope,
         context: Context,
         uriString: String,
         startMs: Long,
         clipDurationMs: Long,
-        volume: Float
+        volume: Float,
+        initialVideoOffsetMs: Long = 0L,
+        onStarted: (() -> Unit)? = null
     ) {
         stop()
-        if (uriString.isBlank() || volume <= 0.001f) return
+        if (uriString.isBlank() || volume <= 0.001f) {
+            onStarted?.invoke()
+            return
+        }
         val uri = try {
             Uri.parse(uriString)
         } catch (_: Exception) {
+            onStarted?.invoke()
             return
         }
+        currentStartMs = startMs.coerceAtLeast(0L)
 
         loopJob = scope.launch(Dispatchers.Main) {
             val mp = try {
@@ -429,16 +438,20 @@ class CustomAudioPreviewPlayer {
                     )
                     setDataSource(context, uri)
                     prepare()
-                    val safeStart = startMs.coerceIn(0L, (duration.toLong() - 200L).coerceAtLeast(0L))
-                    seekTo(safeStart.toInt())
+                    val safeMax = (duration.toLong() - 200L).coerceAtLeast(0L)
+                    val safeBase = startMs.coerceIn(0L, safeMax)
+                    val safeSeek = (safeBase + initialVideoOffsetMs.coerceAtLeast(0L)).coerceIn(0L, safeMax)
+                    seekTo(safeSeek.toInt())
                     val v = volume.coerceIn(0f, 1f)
                     setVolume(v, v)
                     start()
                 }
             } catch (_: Exception) {
+                onStarted?.invoke()
                 return@launch
             }
             mediaPlayer = mp
+            onStarted?.invoke()
 
             val safeStart = startMs.coerceAtLeast(0L)
             val endMs = safeStart + clipDurationMs.coerceAtLeast(1_000L)
@@ -461,6 +474,16 @@ class CustomAudioPreviewPlayer {
                 }
             } catch (_: Exception) {
             }
+        }
+    }
+
+    fun seekToVideoStart() {
+        val mp = mediaPlayer ?: return
+        try {
+            val target = currentStartMs.coerceAtMost(mp.duration.toLong().coerceAtLeast(0L)).toInt()
+            mp.seekTo(target)
+            if (!mp.isPlaying) mp.start()
+        } catch (_: Exception) {
         }
     }
 

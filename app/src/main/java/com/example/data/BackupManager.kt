@@ -449,8 +449,8 @@ object BackupManager {
                         pauseAtPhotos = cObj.optBoolean("pauseAtPhotos", true),
                         pauseAtPeak = cObj.optBoolean("pauseAtPeak", true),
                         soundtrack = runCatching {
-                            VideoSoundtrack.valueOf(cObj.optString("soundtrack", VideoSoundtrack.CAIRN_DRUMS.name))
-                        }.getOrDefault(VideoSoundtrack.CAIRN_DRUMS),
+                            VideoSoundtrack.valueOf(cObj.optString("soundtrack", VideoSoundtrack.RIDGE_HORIZON.name))
+                        }.getOrDefault(VideoSoundtrack.RIDGE_HORIZON),
                         soundtrackVolume = cObj.optDouble("soundtrackVolume", 0.65).toFloat().coerceIn(0f, 1f),
                         mapZoomOffset = cObj.optDouble("mapZoomOffset", 0.0).toFloat()
                             .coerceIn(VideoExportConfig.MIN_MAP_ZOOM_OFFSET, VideoExportConfig.MAX_MAP_ZOOM_OFFSET),
